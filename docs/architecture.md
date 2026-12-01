@@ -1,0 +1,66 @@
+# Architecture (v1, frozen 2026-12-01)
+
+Cordin AI is a multi-tenant, API-first platform for building, testing, evaluating,
+approving, publishing and rolling back AI agents that use governed tools with per-user
+delegated credentials. Agents run on Amazon Bedrock AgentCore Harness (powered by
+Strands Agents). Users never see that stack; the public API speaks only in product terms.
+
+The full task plan is in [plan.md](plan.md). Decisions are recorded in [adr/](adr/).
+
+```mermaid
+flowchart TB
+    C["Client (curl now, UI later)"] -->|"opaque session token"| BFF
+    subgraph BFF["Cordin backend (FastAPI)"]
+        API["API: agents, versions, publish, chat, connectors, usage"]
+        VAL["Strict request schemas (extra=forbid, no override fields)"]
+        CMP["Compiler: AgentSpec + pinned revisions -> Harness config"]
+        RUN["Runner: LocalStrands | Harness"]
+        OWN["Session ownership + deployment manifests"]
+    end
+    COG["Cognito (federated IdPs)"] <-->|"auth code + PKCE, confidential client"| BFF
+    BFF -->|"user's Cognito JWT, server-side only"| H["Harness per agent; endpoints live / previous / candidate"]
+    H --> HOOK["before_tool_call Lambda: ownership lookup -> pinned policy -> allow/deny"]
+    HOOK --> OWN
+    H -->|"user identity (R2 to prove)"| GW["Gateway (JWT inbound) + Cedar"]
+    GW --> AID["AgentCore Identity token vault"]
+    CP["Consent Portal"] --> AID
+    GW --> EXT["Slack / GitHub / Jira / custom MCP"]
+    BFF --> DDB["DynamoDB single table"]
+```
+
+## Key design points
+
+1. We own the agent format (`AgentSpec`). AgentCore config is generated at publish time
+   by a pure compiler, so AgentCore is a replaceable backend.
+2. A `Runner` interface with `LocalStrandsRunner` (dev and tests) and `HarnessRunner`,
+   both emitting normalized `RunEvent`s. Contract tests run identical cases on both.
+3. Only the backend calls AgentCore. Public API schemas have no override fields.
+4. Publishing is asynchronous and tolerates ~4-minute harness builds.
+5. Rollback uses pre-built endpoints plus an atomic routing pointer (DynamoDB conditional
+   write with a generation number). External side effects are never rolled back.
+6. Every run is budget-checked first, metered from usage events, and linked to its
+   deployment manifest. Tokens, secrets and sensitive payloads are never logged.
+7. `ModelRef` uses our provider names (`bedrock|openai|gemini|litellm`) with typed
+   inference parameters. Capabilities live in a registry backed by R1 test results.
+8. `AgentVersion` pins config, prompt hash, model, connector and policy revisions, tool
+   schema hashes, skills hash, harness version and secret *references*. The knowledge base
+   is a declared mutable dependency.
+
+## Decision register
+
+| Decision | Evidence level | Resolved by |
+|---|---|---|
+| Backend stack (ADR-0001) | Validated | Task 1 tests |
+| Harness JWT inbound with `allowedClients`; versions and endpoints; lifecycle hooks; session-binding API; OBO needs an inbound IdP token | Documented | R1, R2 |
+| Cognito federation + BFF | Accepted design | R2, Task 5 |
+| Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Accepted design | Task 10c |
+| Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
+| Version pinning + deployment manifests; KB as mutable dependency | Accepted design | R4, Task 7 |
+| One harness per agent | Accepted design | R1 |
+| Harness session pinning on Runtime V2 | **Unvalidated** | R2 |
+| User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Unvalidated** | R2 |
+| Consent Portal covers our per-user OAuth flow | **Unvalidated** | R2 |
+| Endpoint / snapshot retention cost | **Unvalidated** | R1 |
+| Cognito account linking | **Unvalidated** | R2 |
+
+Out of v1 and unvalidated by choice: Microsoft Entra on-behalf-of (no M365 tenant).

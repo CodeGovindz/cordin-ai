@@ -1,0 +1,50 @@
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from cordin.core.config import Environment, Settings
+from cordin.main import create_app
+
+
+def test_defaults() -> None:
+    settings = Settings()
+
+    assert settings.env is Environment.DEV
+    assert settings.log_level == "INFO"
+    assert settings.service_name == "cordin-api"
+
+
+def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CORDIN_ENV", "prod")
+    monkeypatch.setenv("CORDIN_LOG_LEVEL", "WARNING")
+
+    settings = Settings()
+
+    assert settings.env is Environment.PROD
+    assert settings.log_level == "WARNING"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("CORDIN_ENV", "staging"), ("CORDIN_LOG_LEVEL", "LOUD")]
+)
+def test_invalid_values_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_settings_are_immutable() -> None:
+    settings = Settings()
+
+    with pytest.raises(ValidationError):
+        settings.env = Environment.PROD  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(("env", "docs_status"), [(Environment.DEV, 200), (Environment.PROD, 404)])
+def test_api_docs_only_outside_production(env: Environment, docs_status: int) -> None:
+    with TestClient(create_app(Settings(env=env))) as client:
+        assert client.get("/docs").status_code == docs_status
+        assert client.get("/openapi.json").status_code == docs_status

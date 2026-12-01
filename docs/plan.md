@@ -1,0 +1,86 @@
+# Implementation Plan: Cordin AI v1 (governed agent platform)
+
+Approved 2026-12-01. Architecture is frozen; only the listed spikes may change it.
+Background research and the decision register are in [architecture.md](architecture.md).
+
+## Requirements
+
+- Python 3.12 + FastAPI. API-first, tested via curl/Swagger. Frontend later.
+- v1 = agents; workflows are Phase 3.
+- Strands and AgentCore are hidden from users; the API uses product terms only.
+- 5–10 hours/week; AWS spend under $20/month.
+- Fix root causes. When stuck, or when docs and behaviour disagree, stop and ask.
+- Resume-grade: AWS CDK (Python), GitHub Actions, tests, ADRs, runbooks.
+- Region us-east-1. One AgentCore Harness per agent.
+- Microsoft OBO is out of v1 and unvalidated (no M365 tenant). Per-user OAuth is tested with GitHub or Slack.
+- Identity: Cognito federation + Backend-for-Frontend. Users get only opaque session tokens.
+
+## Working rules
+
+- Every bug starts with a failing reproduction test; fix the root cause. No retry, sleep or broad-except workarounds without an ADR.
+- An Unvalidated decision blocks dependent implementation until its spike passes.
+- Spikes produce automated tests and recorded fixtures reused later.
+- AWS-spending tests use `@pytest.mark.aws` and run only manually.
+- The cross-tenant security suite starts in Task 5 and grows with every resource type, including Hypothesis property tests on tenant-scoped queries.
+- Confirm with the owner before any AWS-changing or hard-to-reverse action.
+- Each task ends with tests green, docs/ADR updated, and a runbook demo.
+- `maxTokens` on every model call; least-privilege IAM; confused-deputy conditions; secrets never in env vars, DynamoDB or logs; 7-day log retention.
+
+Every ADR states decision, alternatives, evidence, consequences, open uncertainties,
+acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-template.md)).
+
+## Tasks (base hours, before 25% contingency)
+
+### Stage A
+| Task | Hours | Summary | Status |
+|---|---|---|---|
+| 1 Repo, tooling, health | 8 | uv, FastAPI `/health`, settings, JSON logs + request ID, error shape, ruff, mypy strict, pytest, pre-commit, CI, ADR-0001 | Done |
+| 2 AWS safety, model access | 6 | Identity Center profile, Budgets $10/$20, `ping_model()` with `maxTokens`, admin `/health/deep`, model ID vs inference profile doc | |
+| R1 Harness + model spike | 18 | Build times; 2/3/5 retained endpoints and cost; session behaviour across endpoint switches; overrides without rebuild; Claude, Nova, one external provider (tools, streaming, structured output, errors, usage). Output ADR-0002, capability registry seed, event fixtures | |
+| R5 Competitor matrix | 12 | Workato, n8n, Copilot Studio: publishing, credentials, approvals, versioning, multi-tenancy, run history (primary docs only) | |
+
+### Stage B
+| Task | Hours | Depends on | Summary |
+|---|---|---|---|
+| 3 Domain model + agent CRUD | 15 | T1 | `AgentSpec`, `ModelRef`, single-table DynamoDB, tenant-scoped repository, DynamoDB Local, optimistic concurrency, dev-only tenant dependency |
+| 4 Runner + local Strands + SSE test chat | 18 | T3, R1 | `Runner` protocol, `RunEvent`s, SSE, `Run` records |
+| R2 Identity and consent proof | 38 | T2 | Cognito with 2 IdPs + account linking; BFF auth code + PKCE; harness JWT `allowedClients`; session pinning tests; identity to JWT Gateway (riskiest); Consent Portal vs standard callback; command-API and override negative tests; desk ADRs (SigV4 + User-Id, OBO). Output ADR-0003 |
+
+### Stage C
+| Task | Hours | Depends on | Summary |
+|---|---|---|---|
+| 5 BFF auth, sessions, ownership | 22 | R2 | AuthStack, opaque sessions, account linking, roles, `SessionOwnership`, cross-tenant suite starts |
+| 2b Public callback (conditional) | 8 | R2 | Only if the Consent Portal does not cover the flow |
+| R3 Connector strategy + Gateway topology | 10 | R2 | Connector contract; shared Gateway + Cedar vs per-tenant Gateway + portal. ADR-0004 |
+| R4 Lifecycle + governance | 8 | | States, approvals, pinning model, manifests, drift classes, retention policy. ADR-0005 |
+
+### Stage D
+| Task | Hours | Depends on | Summary |
+|---|---|---|---|
+| 6 Usage + budgets | 10 | T4 | Per-run usage, caps, pre-run check, rate limits |
+| 7 Versions, manifests, lifecycle, API keys | 20 | T3 (records), R4 (approval) | Immutable pins, manifests, review/approve, audit log, hashed API keys, `/v1/invoke` |
+| 8 HarnessRunner | 18 | R1, R2, T5 | JWT invocation, execution role, IAM denies, `before_tool_call` Lambda, manifest-linked runs |
+
+### Stage E
+| Task | Hours | Depends on | Summary |
+|---|---|---|---|
+| 9 Compiler + real publishing | 25 | T7, T8 | Pure compiler, async PublishJob, retained endpoints, atomic routing pointer. Deployment gate |
+| 10 Connectors v1 (shared creds) | 15 | R3 | Revisioned connectors via Gateway, schema fingerprints, drift check, SSRF validation |
+| 10b Per-user OAuth connectors | 20 | R2, T10 | Consent Portal or 2b flow. Consent gate |
+| 10c Tool policies | 20 | | Cedar on Gateway + hook for built-ins; tested tool inventory |
+| 10d Security audit | 10 | | Full suite, threat model. Security and Governance gates |
+
+**Resume milestone (end of 10d):** ~301h base, ~376h with contingency (~50 weeks at 7.5h/week).
+
+### After the milestone
+11 Built-in tools (8h) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h) ·
+14 Evaluation gate + correlation views (18h) · 15 Production hardening (18h).
+Total v1 ~377h base, ~470h with contingency. Phase 3 workflows ~125h with contingency.
+
+## Acceptance gates
+
+1. **Identity:** users access only their own delegated credentials.
+2. **Security:** direct harness access, cross-tenant access, session replay and both command APIs are blocked.
+3. **Deployment:** v2 failure → v1 restore with measured recovery time documented.
+4. **Governance:** published versions stay stable despite connector, schema and policy edits; drift is detected.
+5. **Consent:** the initiating and consenting user are verified identical.
