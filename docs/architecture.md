@@ -55,6 +55,7 @@ flowchart TB
 | Cognito federation + BFF | Accepted design | R2, Task 5 |
 | Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Accepted design | Task 10c |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
+| Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker; plus a few `@aws` tests on real DynamoDB | Accepted design | Task 3 |
 | Version pinning + deployment manifests; KB as mutable dependency | Accepted design | R4, Task 7 |
 | One harness per agent | Accepted design | R1 |
 | Harness session pinning on Runtime V2 | **Unvalidated** | R2 |
