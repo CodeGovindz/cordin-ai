@@ -9,7 +9,7 @@ UI comes later.
 | Stage | Task | State |
 |---|---|---|
 | A | Task 1: repo, tooling, health endpoint | Done |
-| A | Task 2: AWS account safety and model access | Next: switching to `aws login` credentials |
+| A | Task 2: AWS account safety and model access | Done except budget alerts |
 | A | R1: harness deployment and model spike | Planned |
 | A | R5: competitor mechanics matrix | Planned |
 

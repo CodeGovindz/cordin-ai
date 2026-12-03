@@ -1,9 +1,15 @@
+from typing import TYPE_CHECKING
+
 import pytest
+from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from cordin.core.config import Environment, Settings
 from cordin.main import create_app
+
+if TYPE_CHECKING:
+    from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
 
 
 def test_defaults() -> None:
@@ -44,7 +50,10 @@ def test_settings_are_immutable() -> None:
 
 
 @pytest.mark.parametrize(("env", "docs_status"), [(Environment.DEV, 200), (Environment.PROD, 404)])
-def test_api_docs_only_outside_production(env: Environment, docs_status: int) -> None:
-    with TestClient(create_app(Settings(env=env))) as client:
+def test_api_docs_only_outside_production(
+    env: Environment, docs_status: int, bedrock_stub: tuple["BedrockRuntimeClient", Stubber]
+) -> None:
+    app = create_app(Settings(env=env), bedrock_runtime=bedrock_stub[0])
+    with TestClient(app) as client:
         assert client.get("/docs").status_code == docs_status
         assert client.get("/openapi.json").status_code == docs_status

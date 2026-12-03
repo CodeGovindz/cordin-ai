@@ -3,6 +3,8 @@
 Run locally:  uv run uvicorn cordin.main:create_app --factory --no-access-log
 """
 
+from typing import TYPE_CHECKING
+
 from fastapi import FastAPI
 
 from cordin import __version__
@@ -11,9 +13,18 @@ from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
+from cordin.integrations.bedrock import create_runtime_client
+
+if TYPE_CHECKING:
+    from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    bedrock_runtime: "BedrockRuntimeClient | None" = None,
+) -> FastAPI:
+    """Build the app. Tests pass their own settings and stubbed AWS clients."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -29,8 +40,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     app.state.settings = settings
+    # botocore resolves the credential chain when the client is created (refreshable
+    # providers such as `aws login` fetch lazily), so this runs once at startup.
+    app.state.bedrock_runtime = bedrock_runtime or create_runtime_client(settings.aws_region)
 
     register_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)
+    if settings.deep_health_enabled:
+        app.include_router(health.deep_router)
     return app
