@@ -35,7 +35,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 | Task | Hours | Summary | Status |
 |---|---|---|---|
 | 1 Repo, tooling, health | 8 | uv, FastAPI `/health`, settings, JSON logs + request ID, error shape, ruff, mypy strict, pytest, pre-commit, CI, ADR-0001 | Done |
-| 2 AWS safety, model access | 6 | `cordin-dev` IAM user via `aws login` (owner chose this over Identity Center), root keys deleted, Budgets $10/$20, `ping_model()` with `maxTokens`, `/health/deep`, model ID vs inference profile doc | Done except Budgets |
+| 2 AWS safety, model access | 6 | `cordin-dev` IAM user via `aws login` (owner chose this over Identity Center), root keys deleted, Budgets $10/$20, `ping_model()` with `maxTokens`, `/health/deep`, model ID vs inference profile doc | Done |
 | R1 Harness + model spike | 18 | Build times; 2/3/5 retained endpoints and cost; session behaviour across endpoint switches; overrides without rebuild; Claude, Nova, one external provider (tools, streaming, structured output, errors, usage). Output ADR-0002, capability registry seed, event fixtures | |
 | R5 Competitor matrix | 12 | Workato, n8n, Copilot Studio: publishing, credentials, approvals, versioning, multi-tenancy, run history (primary docs only) | |
 
