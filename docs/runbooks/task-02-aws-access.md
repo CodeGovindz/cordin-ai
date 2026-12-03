@@ -8,7 +8,11 @@
 | Developer identity | IAM user `cordin-dev` with MFA, policies `AdministratorAccess` (to be narrowed) and `SignInLocalDevelopmentAccess` |
 | CLI credentials | `aws login --profile cordin-dev`: short-term, auto-refreshing for up to 12 hours; nothing stored as a key |
 | Root access keys | Deleted. `~/.aws/credentials` removed. The `default` profile has no credentials on purpose |
-| Budgets | Pending: alerts at $10 and $20 monthly spend |
+| Budget | `cordin-monthly`, $20/month cost budget. Emails `govindsharma2022btech@jklu.edu.in` when actual spend passes $10 or $20, or forecast passes $20 |
+
+Budget emails go straight to the address (no SNS topic, so there is no subscription to
+confirm). AWS evaluates budgets a few times a day, so alerts can lag spend by hours.
+They are a backstop, not a hard cap; per-run limits in our code are the real control.
 
 ## Daily use
 
@@ -36,6 +40,9 @@ IAM policies for a profile need **both** the profile ARN
 (`arn:aws:bedrock:<region>:<account>:inference-profile/<id>`) and the foundation model ARN
 with a wildcard region (`arn:aws:bedrock:*::foundation-model/<model-id>`). This matters in
 Task 8 when the harness execution role is scoped down.
+
+Anthropic models need a one-time use-case form (Bedrock console playground or the
+`PutUseCaseForModelAccess` API) before the first call.
 
 List current profiles: `aws bedrock list-inference-profiles --region us-east-1`.
 

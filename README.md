@@ -9,8 +9,8 @@ UI comes later.
 | Stage | Task | State |
 |---|---|---|
 | A | Task 1: repo, tooling, health endpoint | Done |
-| A | Task 2: AWS account safety and model access | Done except budget alerts |
-| A | R1: harness deployment and model spike | Planned |
+| A | Task 2: AWS account safety and model access | Done |
+| A | R1: harness deployment and model spike | Next (awaiting go-ahead) |
 | A | R5: competitor mechanics matrix | Planned |
 
 See [docs/plan.md](docs/plan.md) for every task and [docs/architecture.md](docs/architecture.md)
