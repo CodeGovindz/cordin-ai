@@ -1,0 +1,178 @@
+{
+  "meta": {
+    "session": "r1-db718ec3-f38b-495f-ac88-585ce7797186"
+  },
+  "events": [
+    {
+      "messageStart": {
+        "role": "assistant"
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": "A unit test is a method"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " of"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " testing"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " individual components or"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " units"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " of source"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " code to"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " verify that"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " each"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " part"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " functions correctly in isolation."
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " \n\n"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": "If"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " you need examples"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " or"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " further details"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": ","
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " feel free to ask!"
+        }
+      }
+    },
+    {
+      "contentBlockStop": {
+        "contentBlockIndex": 0
+      }
+    },
+    {
+      "messageStop": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "metadata": {
+        "usage": {
+          "inputTokens": 935,
+          "outputTokens": 40,
+          "totalTokens": 975
+        },
+        "metrics": {
+          "latencyMs": 552
+        }
+      }
+    }
+  ]
+}

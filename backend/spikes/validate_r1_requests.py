@@ -12,8 +12,9 @@ from botocore.validate import ParamValidator
 import r1_harness as r1
 
 HID = "cordin_r1_spike-abc1234567"
-ARN = f"arn:aws:bedrock-agentcore:{r1.REGION}:{r1.ACCOUNT}:harness/{HID}"
-ROLE = f"arn:aws:iam::{r1.ACCOUNT}:role/{r1.ROLE_NAME}"
+ACCOUNT = "123456789012"  # documentation example account; no AWS call is made
+ARN = f"arn:aws:bedrock-agentcore:{r1.REGION}:{ACCOUNT}:harness/{HID}"
+ROLE = f"arn:aws:iam::{ACCOUNT}:role/{r1.ROLE_NAME}"
 TOOL_RESULT = {"toolResult": {"toolUseId": "t1", "content": [{"text": "ok"}], "status": "success"}}
 
 REQUESTS: list[tuple[str, str, dict[str, Any]]] = [

@@ -22,6 +22,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,6 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 REGION = "us-east-1"
-ACCOUNT = "<ACCOUNT_ID>"
 HARNESS_NAME = "cordin_r1_spike"
 ROLE_NAME = "cordin-r1-harness-exec"
 TAGS = {"project": "cordin-ai", "purpose": "r1-spike"}
@@ -51,8 +51,6 @@ RESULTS = REPO / "docs" / "research" / "r1"
 FIXTURES = BACKEND / "tests" / "fixtures" / "harness"
 
 POLL_SECONDS = 10
-LOG_GROUPS = f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group"
-RUNTIME_LOGS = f"{LOG_GROUPS}:/aws/bedrock-agentcore/runtimes/*"
 BUILD_TIMEOUT_SECONDS = 20 * 60
 
 WEATHER_TOOL = {
@@ -78,6 +76,17 @@ def _session() -> boto3.session.Session:
     return boto3.session.Session(region_name=REGION)
 
 
+@cache
+def account_id() -> str:
+    """The signed-in account. Read at run time so no account ID is stored in the repo."""
+    return str(_session().client("sts").get_caller_identity()["Account"])
+
+
+def redact(text: str) -> str:
+    """Measurements are committed to a public repo; replace the account ID."""
+    return text.replace(account_id(), "<account_ID>")
+
+
 def _cfg(read_timeout: int = 60) -> Config:
     return Config(retries={"max_attempts": 3, "mode": "standard"}, read_timeout=read_timeout)
 
@@ -94,8 +103,8 @@ def record(kind: str, **fields: Any) -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     entry = {"at": datetime.now(UTC).isoformat(), "kind": kind, **fields}
     with (RESULTS / "measurements.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, default=str) + "\n")
-    print(json.dumps(entry, default=str))
+        fh.write(redact(json.dumps(entry, default=str)) + "\n")
+    print(redact(json.dumps(entry, default=str)))
 
 
 def new_session_id() -> str:
@@ -143,6 +152,8 @@ def model_config(key: str) -> dict[str, Any]:
 
 
 def role_documents() -> tuple[dict[str, Any], dict[str, Any]]:
+    account = account_id()
+    runtime_logs = f"arn:aws:logs:{REGION}:{account}:log-group:/aws/bedrock-agentcore/runtimes/*"
     trust = {
         "Version": "2012-10-17",
         "Statement": [
@@ -152,9 +163,14 @@ def role_documents() -> tuple[dict[str, Any], dict[str, Any]]:
                 "Action": "sts:AssumeRole",
                 # Confused-deputy protection: only harnesses in this account.
                 "Condition": {
-                    "StringEquals": {"aws:SourceAccount": ACCOUNT},
+                    "StringEquals": {"aws:SourceAccount": account},
                     "ArnLike": {
-                        "aws:SourceArn": f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:harness/*"
+                        "aws:SourceArn": [
+                            # The harness manages a Runtime, and the Runtime assumes
+                            # the role under its own runtime/ ARN (R1 finding).
+                            f"arn:aws:bedrock-agentcore:{REGION}:{account}:harness/*",
+                            f"arn:aws:bedrock-agentcore:{REGION}:{account}:runtime/*",
+                        ]
                     },
                 },
             }
@@ -170,7 +186,7 @@ def role_documents() -> tuple[dict[str, Any], dict[str, Any]]:
                 "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
                 "Resource": [
                     *(
-                        f"arn:aws:bedrock:{REGION}:{ACCOUNT}:inference-profile/{p}"
+                        f"arn:aws:bedrock:{REGION}:{account}:inference-profile/{p}"
                         for p in MODELS.values()
                     ),
                     *(f"arn:aws:bedrock:*::foundation-model/{m}" for m in model_ids),
@@ -197,19 +213,19 @@ def role_documents() -> tuple[dict[str, Any], dict[str, Any]]:
                 "Sid": "LogsGroup",
                 "Effect": "Allow",
                 "Action": ["logs:CreateLogGroup", "logs:DescribeLogStreams"],
-                "Resource": RUNTIME_LOGS,
+                "Resource": runtime_logs,
             },
             {
                 "Sid": "LogsDescribe",
                 "Effect": "Allow",
                 "Action": "logs:DescribeLogGroups",
-                "Resource": f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:*",
+                "Resource": f"arn:aws:logs:{REGION}:{account}:log-group:*",
             },
             {
                 "Sid": "LogsStream",
                 "Effect": "Allow",
                 "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
-                "Resource": f"{RUNTIME_LOGS}:log-stream:*",
+                "Resource": f"{runtime_logs}:log-stream:*",
             },
             {
                 "Sid": "LogsResourcePolicyForSpans",
@@ -232,8 +248,8 @@ def role_documents() -> tuple[dict[str, Any], dict[str, Any]]:
                     "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
                 ],
                 "Resource": [
-                    f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:workload-identity-directory/default",
-                    f"arn:aws:bedrock-agentcore:{REGION}:{ACCOUNT}:workload-identity-directory/default/workload-identity/harness_{HARNESS_NAME}-*",
+                    f"arn:aws:bedrock-agentcore:{REGION}:{account}:workload-identity-directory/default",
+                    f"arn:aws:bedrock-agentcore:{REGION}:{account}:workload-identity-directory/default/workload-identity/harness_{HARNESS_NAME}-*",
                 ],
             },
         ],
@@ -245,8 +261,14 @@ def ensure_role() -> str:
     iam = _session().client("iam")
     trust, permissions = role_documents()
     try:
-        arn = iam.get_role(RoleName=ROLE_NAME)["Role"]["Arn"]
-        iam.update_assume_role_policy(RoleName=ROLE_NAME, PolicyDocument=json.dumps(trust))
+        role = iam.get_role(RoleName=ROLE_NAME)["Role"]
+        arn = role["Arn"]
+        # Rewrite only on a real change. Every IAM write restarts propagation, and a
+        # harness created during propagation fails role validation (R1 finding).
+        if role["AssumeRolePolicyDocument"] != trust:
+            iam.update_assume_role_policy(RoleName=ROLE_NAME, PolicyDocument=json.dumps(trust))
+            record("role_trust_updated", note="wait ~60s for IAM propagation before create")
+            sys.exit("trust policy changed; re-run setup in about a minute")
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "NoSuchEntity":
             raise
@@ -263,10 +285,13 @@ def ensure_role() -> str:
 
 
 def ensure_transaction_search() -> None:
+    account = account_id()
     xray = _session().client("xray")
     current = xray.get_trace_segment_destination()
-    if current.get("Destination") == "CloudWatchLogs" and current.get("Status") == "ACTIVE":
-        record("transaction_search", state="already_active")
+    if current.get("Destination") == "CloudWatchLogs":
+        # PENDING means a previous run already switched it; updates are rejected
+        # until the switch finishes, and there is nothing further to change.
+        record("transaction_search", state=current.get("Status"))
         return
     logs = _session().client("logs")
     policy = {
@@ -278,12 +303,12 @@ def ensure_transaction_search() -> None:
                 "Principal": {"Service": "xray.amazonaws.com"},
                 "Action": "logs:PutLogEvents",
                 "Resource": [
-                    f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:aws/spans:*",
-                    f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:/aws/application-signals/data:*",
+                    f"arn:aws:logs:{REGION}:{account}:log-group:aws/spans:*",
+                    f"arn:aws:logs:{REGION}:{account}:log-group:/aws/application-signals/data:*",
                 ],
                 "Condition": {
-                    "ArnLike": {"aws:SourceArn": f"arn:aws:xray:{REGION}:{ACCOUNT}:*"},
-                    "StringEquals": {"aws:SourceAccount": ACCOUNT},
+                    "ArnLike": {"aws:SourceArn": f"arn:aws:xray:{REGION}:{account}:*"},
+                    "StringEquals": {"aws:SourceAccount": account},
                 },
             }
         ],
@@ -300,7 +325,13 @@ def cmd_setup(_: argparse.Namespace) -> None:
     record("role", arn=role_arn)
     ensure_transaction_search()
     cp = control()
-    if (existing := find_harness(cp)) is not None:
+    if (existing := find_harness(cp)) is not None and existing["status"] == "CREATE_FAILED":
+        cp.delete_harness(harnessId=existing["harnessId"])
+        while find_harness(cp) is not None:
+            time.sleep(POLL_SECONDS)
+        record("deleted_failed_harness", harness_id=existing["harnessId"])
+        existing = None
+    if existing is not None:
         record("harness_exists", harness_id=existing["harnessId"], status=existing["status"])
         return
     # A freshly created role can take a few seconds to become assumable (IAM is
@@ -405,7 +436,8 @@ def tool_input(events: list[dict[str, Any]], tool_use_id: str) -> dict[str, Any]
 def save_fixture(name: str, model: str, events: list[dict[str, Any]], meta: dict[str, Any]) -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     path = FIXTURES / f"{name}__{model}.json"
-    path.write_text(json.dumps({"meta": meta, "events": events}, indent=2, default=str), "utf-8")
+    body = json.dumps({"meta": meta, "events": events}, indent=2, default=str)
+    path.write_text(redact(body) + "\n", "utf-8")
 
 
 def invoke(
@@ -539,6 +571,11 @@ def cmd_invoke(_: argparse.Namespace) -> None:
 def cmd_versions(args: argparse.Namespace) -> None:
     cp = control()
     h = require_harness(cp)
+    # An update while a build is in flight returns ConflictException; settle first.
+    status, waited, _ = wait_for(
+        lambda: cp.get_harness(harnessId=h["harnessId"])["harness"], "pre-update settle"
+    )
+    record("pre_update_settle", status=status, seconds_waited=waited)
     for i in range(args.count):
         cp.update_harness(
             harnessId=h["harnessId"],
@@ -574,6 +611,8 @@ def cmd_endpoints(args: argparse.Namespace) -> None:
     cp, dp = control(), data_plane()
     h = require_harness(cp)
     hid = h["harnessId"]
+    status, waited, _ = wait_for(lambda: cp.get_harness(harnessId=hid)["harness"], "settle")
+    record("pre_endpoint_settle", status=status, seconds_waited=waited)
     versions = sorted(
         int(v["harnessVersion"])
         for v in cp.list_harness_versions(harnessId=hid).get("harnessVersions", [])
@@ -695,7 +734,30 @@ def cmd_teardown(_: argparse.Namespace) -> None:
     )
 
 
+def single_instance_lock() -> Any:
+    """Refuse to run if another spike process is active.
+
+    Two overlapping runs once interleaved harness updates and corrupted the timing
+    data. The OS releases the lock when the process exits, even if it is killed.
+    """
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    handle = (RESULTS / ".spike.lock").open("a+")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("another r1_harness.py process is running; stop it first")
+    return handle
+
+
 def main() -> None:
+    lock = single_instance_lock()  # held for the life of the process
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -712,6 +774,7 @@ def main() -> None:
     sub.add_parser("teardown").set_defaults(fn=cmd_teardown)
     args = parser.parse_args()
     args.fn(args)
+    lock.close()
 
 
 if __name__ == "__main__":

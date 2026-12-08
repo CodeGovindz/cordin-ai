@@ -1,0 +1,239 @@
+{
+  "meta": {
+    "session": "r1-6c13c5e4-76b4-428a-bc97-f377619e63a8",
+    "handoffs": 1
+  },
+  "events": [
+    {
+      "messageStart": {
+        "role": "assistant"
+      }
+    },
+    {
+      "contentBlockStart": {
+        "contentBlockIndex": 0,
+        "start": {
+          "toolUse": {
+            "toolUseId": "tooluse_GcGZS4Sm8bFYZWXOiL9PMN",
+            "name": "get_weather"
+          }
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "toolUse": {
+            "input": "{\"city\":\"Seattle\"}"
+          }
+        }
+      }
+    },
+    {
+      "contentBlockStop": {
+        "contentBlockIndex": 0
+      }
+    },
+    {
+      "contentBlockStart": {
+        "contentBlockIndex": 1,
+        "start": {
+          "toolUse": {
+            "toolUseId": "tooluse_7nDty1ywlB8ffKFKvnnuYg",
+            "name": "get_weather"
+          }
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 1,
+        "delta": {
+          "toolUse": {
+            "input": "{\"city\":\"Austin\"}"
+          }
+        }
+      }
+    },
+    {
+      "contentBlockStop": {
+        "contentBlockIndex": 1
+      }
+    },
+    {
+      "messageStop": {
+        "stopReason": "tool_use"
+      }
+    },
+    {
+      "metadata": {
+        "usage": {
+          "inputTokens": 941,
+          "outputTokens": 46,
+          "totalTokens": 987
+        },
+        "metrics": {
+          "latencyMs": 540
+        }
+      }
+    },
+    {
+      "messageStart": {
+        "role": "user"
+      }
+    },
+    {
+      "contentBlockStart": {
+        "contentBlockIndex": 0,
+        "start": {
+          "toolResult": {
+            "toolUseId": "tooluse_GcGZS4Sm8bFYZWXOiL9PMN",
+            "status": "success"
+          }
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "toolResult": [
+            {
+              "text": "Seattle: 18C, light rain"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "contentBlockStop": {
+        "contentBlockIndex": 0
+      }
+    },
+    {
+      "contentBlockStart": {
+        "contentBlockIndex": 1,
+        "start": {
+          "toolResult": {
+            "toolUseId": "tooluse_7nDty1ywlB8ffKFKvnnuYg",
+            "status": "success"
+          }
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 1,
+        "delta": {
+          "toolResult": [
+            {
+              "text": "Austin: 18C, light rain"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "contentBlockStop": {
+        "contentBlockIndex": 1
+      }
+    },
+    {
+      "messageStop": {
+        "stopReason": "tool_result"
+      }
+    },
+    {
+      "messageStart": {
+        "role": "assistant"
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": "The"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " current weather in Seattle is "
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": "18\u00b0C with"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " light rain, and the"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " current"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " weather in Austin is also"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": " 18\u00b0C with light rain"
+        }
+      }
+    },
+    {
+      "contentBlockDelta": {
+        "contentBlockIndex": 0,
+        "delta": {
+          "text": "."
+        }
+      }
+    },
+    {
+      "contentBlockStop": {
+        "contentBlockIndex": 0
+      }
+    },
+    {
+      "messageStop": {
+        "stopReason": "end_turn"
+      }
+    },
+    {
+      "metadata": {
+        "usage": {
+          "inputTokens": 1039,
+          "outputTokens": 31,
+          "totalTokens": 1070
+        },
+        "metrics": {
+          "latencyMs": 549
+        }
+      }
+    }
+  ]
+}

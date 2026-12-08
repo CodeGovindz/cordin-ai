@@ -4,7 +4,7 @@
 
 | Item | State |
 |---|---|
-| Account | `<ACCOUNT_ID>`, region `us-east-1` |
+| Account | Your account (`aws sts get-caller-identity`), region `us-east-1` |
 | Developer identity | IAM user `cordin-dev` with MFA, policies `AdministratorAccess` (to be narrowed) and `SignInLocalDevelopmentAccess` |
 | CLI credentials | `aws login --profile cordin-dev`: short-term, auto-refreshing for up to 12 hours; nothing stored as a key |
 | Root access keys | Deleted. `~/.aws/credentials` removed. The `default` profile has no credentials on purpose |
