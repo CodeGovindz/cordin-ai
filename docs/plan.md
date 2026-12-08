@@ -36,13 +36,13 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 |---|---|---|---|
 | 1 Repo, tooling, health | 8 | uv, FastAPI `/health`, settings, JSON logs + request ID, error shape, ruff, mypy strict, pytest, pre-commit, CI, ADR-0001 | Done |
 | 2 AWS safety, model access | 6 | `cordin-dev` IAM user via `aws login` (owner chose this over Identity Center), root keys deleted, Budgets $10/$20, `ping_model()` with `maxTokens`, `/health/deep`, model ID vs inference profile doc | Done |
-| R1 Harness + model spike | 18 | Build times; 2/3/5 retained endpoints and cost; session behaviour across endpoint switches; overrides without rebuild; Claude, Nova, one external provider (tools, streaming, structured output, errors, usage). Output ADR-0002, capability registry seed, event fixtures | |
+| R1 Harness + model spike | 18 | Build times; 2/3/5 retained endpoints and cost; session behaviour across endpoint switches; overrides without rebuild; Claude, Nova, one external provider (tools, streaming, structured output, errors, usage). Output ADR-0002, capability registry seed, event fixtures | Runs done (Nova only; Claude and external provider deferred by owner). Waiting on idle-cost data (~10 Dec) and quota requests, then ADR-0002 and teardown |
 | R5 Competitor matrix | 12 | Workato, n8n, Copilot Studio: publishing, credentials, approvals, versioning, multi-tenancy, run history (primary docs only) | |
 
 ### Stage B
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
-| 3 Domain model + agent CRUD | 15 | T1 | `AgentSpec`, `ModelRef`, single-table DynamoDB, tenant-scoped repository, optimistic concurrency, dev-only tenant dependency. Tests run against DynamoDB Local as a JAR on Java 17 (no Docker), started by a pytest session fixture; a few `@aws` tests run against real DynamoDB (see ADR-0002a, written in Task 3) |
+| 3 Domain model + agent CRUD | 15 | T1 | `AgentSpec`, `ModelRef`, single-table DynamoDB, tenant-scoped repository, optimistic concurrency, dev-only tenant dependency. Tests run against DynamoDB Local as a JAR on Java 17 (no Docker), started by a pytest session fixture (ADR-0002a). **Done.** Stale updates return 412 (not 409) per HTTP; tool/knowledge refs deferred to Tasks 10/12; real-DynamoDB `@aws` tests deferred until the table exists in AWS (Task 15) |
 | 4 Runner + local Strands + SSE test chat | 18 | T3, R1 | `Runner` protocol, `RunEvent`s, SSE, `Run` records |
 | R2 Identity and consent proof | 38 | T2 | Cognito with 2 IdPs + account linking; BFF auth code + PKCE; harness JWT `allowedClients`; session pinning tests; identity to JWT Gateway (riskiest); Consent Portal vs standard callback; command-API and override negative tests; desk ADRs (SigV4 + User-Id, OBO). Output ADR-0003 |
 

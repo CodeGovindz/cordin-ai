@@ -19,6 +19,8 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    env:
+      CORDIN_DYNAMODB_LOCAL_DIR: /home/runner/.cache/cordin/dynamodb-local
     steps:
       # Actions are pinned to commit SHAs; the comment shows the release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,6 +34,20 @@ jobs:
 
       - name: Install dependencies (exactly as locked)
         run: uv sync --locked
+
+      # DynamoDB Local (AWS's emulator) is a Java app; tests start it in memory.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CORDIN_DYNAMODB_LOCAL_DIR }}
+          key: dynamodb-local-v3-${{ hashFiles('backend/scripts/dynamodb_local.py') }}
+
+      - name: Install DynamoDB Local (checksum-verified, skipped when cached)
+        run: uv run python scripts/dynamodb_local.py install
 
       - name: Format check
         run: uv run ruff format --check .

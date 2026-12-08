@@ -6,9 +6,9 @@ credentials come from IAM roles and AWS-managed secret stores.
 
 from enum import StrEnum
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,9 +40,28 @@ class Settings(BaseSettings):
         default="us.amazon.nova-micro-v1:0", pattern=r"^[a-z]{2,6}\.[a-z0-9-]+\.[a-z0-9.:-]+$"
     )
 
+    dynamodb_table: str = Field(default="cordin-dev", pattern=r"^[A-Za-z0-9_.-]{3,255}$")
+    # Set only for DynamoDB Local. Restricted to loopback so a misconfiguration can never
+    # send data, signed with throwaway credentials, to some other host.
+    dynamodb_endpoint_url: str | None = Field(
+        default=None, pattern=r"^http://(127\.0\.0\.1|localhost):\d{2,5}$"
+    )
+
+    @model_validator(mode="after")
+    def _no_local_endpoint_in_prod(self) -> Self:
+        if self.env is Environment.PROD and self.dynamodb_endpoint_url is not None:
+            raise ValueError("dynamodb_endpoint_url (DynamoDB Local) is not allowed in prod")
+        return self
+
     @property
     def docs_enabled(self) -> bool:
         """Interactive API docs are a development aid; they are off in production."""
+        return self.env is not Environment.PROD
+
+    @property
+    def dev_tenant_header_enabled(self) -> bool:
+        """Until Task 5 adds real authentication, outside production the tenant comes
+        from the X-Dev-Tenant-Id header. In production there is no way to supply one."""
         return self.env is not Environment.PROD
 
     @property

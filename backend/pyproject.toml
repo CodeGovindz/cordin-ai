@@ -19,8 +19,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "boto3-stubs[bedrock-runtime]>=1.44.18",
+    "boto3-stubs[bedrock-runtime,dynamodb]>=1.44.20",
     "httpx2>=2.17.0",
+    "hypothesis>=6.170.33",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
@@ -61,7 +62,7 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "src"
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

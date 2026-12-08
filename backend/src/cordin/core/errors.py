@@ -61,6 +61,25 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class UnauthenticatedError(AppError):
+    status_code = HTTPStatus.UNAUTHORIZED
+    code = "unauthenticated"
+
+
+class PreconditionFailedError(AppError):
+    """The resource changed since the client read it (If-Match did not match)."""
+
+    status_code = HTTPStatus.PRECONDITION_FAILED
+    code = "precondition_failed"
+
+
+class PreconditionRequiredError(AppError):
+    """An update was sent without If-Match, which would risk a lost update."""
+
+    status_code = HTTPStatus.PRECONDITION_REQUIRED
+    code = "precondition_required"
+
+
 # Stable codes for errors raised by the framework rather than by our code.
 _HTTP_STATUS_CODES: dict[int, str] = {
     HTTPStatus.BAD_REQUEST: "bad_request",
@@ -69,6 +88,8 @@ _HTTP_STATUS_CODES: dict[int, str] = {
     HTTPStatus.NOT_FOUND: "not_found",
     HTTPStatus.METHOD_NOT_ALLOWED: "method_not_allowed",
     HTTPStatus.CONFLICT: "conflict",
+    HTTPStatus.PRECONDITION_FAILED: "precondition_failed",
+    HTTPStatus.PRECONDITION_REQUIRED: "precondition_required",
     HTTPStatus.TOO_MANY_REQUESTS: "rate_limited",
 }
 

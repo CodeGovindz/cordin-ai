@@ -1,0 +1,134 @@
+"""Agent drafts: create, read, list, replace, delete.
+
+Concurrency uses HTTP's standard mechanism: every response carries an `ETag` (the
+revision), and `PUT` requires `If-Match` with that ETag. A stale ETag returns 412
+Precondition Failed; a missing one returns 428 Precondition Required.
+"""
+
+import re
+from datetime import datetime
+from http import HTTPStatus
+from typing import Annotated, Any, Final
+
+from fastapi import APIRouter, Header, Path, Query, Response
+from pydantic import BaseModel
+
+from cordin.api.deps import Agents
+from cordin.api.tenancy import CurrentTenant
+from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredError
+from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec
+from cordin.domain.models import ModelRef
+
+router = APIRouter(prefix="/v1/agents", tags=["agents"])
+
+_ETAG_RE: Final = re.compile(r'^"(\d{1,18})"$')
+
+AgentId = Annotated[str, Path(pattern=AGENT_ID_PATTERN)]
+
+
+class AgentResponse(BaseModel):
+    id: str
+    name: str
+    description: str
+    instructions: str
+    model: ModelRef
+    limits: AgentLimits
+    revision: int
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def of(cls, agent: Agent) -> "AgentResponse":
+        return cls(
+            id=agent.id,
+            **agent.spec.model_dump(),
+            revision=agent.revision,
+            created_at=agent.created_at,
+            updated_at=agent.updated_at,
+        )
+
+
+class AgentListResponse(BaseModel):
+    items: list[AgentResponse]
+    next_cursor: str | None
+
+
+class InvalidETagError(AppError):
+    code = "invalid_etag"
+
+
+def _etag(agent: Agent) -> str:
+    return f'"{agent.revision}"'
+
+
+def _expected_revision(if_match: str | None) -> int:
+    if if_match is None:
+        raise PreconditionRequiredError("Send If-Match with the agent's current ETag to update it.")
+    match = _ETAG_RE.fullmatch(if_match.strip())
+    if match is None:
+        raise InvalidETagError('If-Match must be the ETag returned by the API, e.g. "3".')
+    return int(match.group(1))
+
+
+_errors: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorResponse},
+    404: {"model": ErrorResponse},
+}
+
+
+@router.post("", status_code=HTTPStatus.CREATED, responses=_errors)
+def create_agent(
+    spec: AgentSpec, tenant: CurrentTenant, agents: Agents, response: Response
+) -> AgentResponse:
+    agent = agents.create(tenant, spec)
+    response.headers["ETag"] = _etag(agent)
+    response.headers["Location"] = f"/v1/agents/{agent.id}"
+    return AgentResponse.of(agent)
+
+
+@router.get("", responses=_errors)
+def list_agents(
+    tenant: CurrentTenant,
+    agents: Agents,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
+) -> AgentListResponse:
+    page = agents.list(tenant, limit=limit, cursor=cursor)
+    return AgentListResponse(
+        items=[AgentResponse.of(a) for a in page.items], next_cursor=page.next_cursor
+    )
+
+
+@router.get("/{agent_id}", responses=_errors)
+def get_agent(
+    agent_id: AgentId, tenant: CurrentTenant, agents: Agents, response: Response
+) -> AgentResponse:
+    agent = agents.get(tenant, agent_id)
+    response.headers["ETag"] = _etag(agent)
+    return AgentResponse.of(agent)
+
+
+@router.put(
+    "/{agent_id}",
+    responses={
+        **_errors,
+        412: {"model": ErrorResponse},
+        428: {"model": ErrorResponse},
+    },
+)
+def replace_agent(
+    agent_id: AgentId,
+    spec: AgentSpec,
+    tenant: CurrentTenant,
+    agents: Agents,
+    response: Response,
+    if_match: Annotated[str | None, Header(max_length=40)] = None,
+) -> AgentResponse:
+    agent = agents.replace(tenant, agent_id, spec, expected_revision=_expected_revision(if_match))
+    response.headers["ETag"] = _etag(agent)
+    return AgentResponse.of(agent)
+
+
+@router.delete("/{agent_id}", status_code=HTTPStatus.NO_CONTENT, responses=_errors)
+def delete_agent(agent_id: AgentId, tenant: CurrentTenant, agents: Agents) -> None:
+    agents.delete(tenant, agent_id)

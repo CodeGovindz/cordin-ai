@@ -22,7 +22,8 @@ def render(shape: Shape, depth: int, max_depth: int, seen: frozenset[str]) -> li
         union = " UNION" if shape.metadata.get("union") else ""
         for name, member in shape.members.items():
             flag = " *required" if name in required else ""
-            enum = f" enum={member.enum}" if getattr(member, "enum", None) else ""
+            member_enum = getattr(member, "enum", None)
+            enum = f" enum={member_enum}" if member_enum else ""
             lines.append(f"{pad}{name}: {member.type_name}<{member.name}>{flag}{enum}{union}")
             if isinstance(member, StructureShape | ListShape | MapShape):
                 lines += render(member, depth + 1, max_depth, seen)

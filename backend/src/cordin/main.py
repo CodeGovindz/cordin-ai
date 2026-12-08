@@ -8,23 +8,27 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 
 from cordin import __version__
-from cordin.api import health
+from cordin.api import agents, health
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
 from cordin.integrations.bedrock import create_runtime_client
+from cordin.integrations.dynamodb import create_dynamodb_client
+from cordin.repositories.agents import AgentRepository
 
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
+    from mypy_boto3_dynamodb import DynamoDBClient
 
 
 def create_app(
     settings: Settings | None = None,
     *,
     bedrock_runtime: "BedrockRuntimeClient | None" = None,
+    dynamodb: "DynamoDBClient | None" = None,
 ) -> FastAPI:
-    """Build the app. Tests pass their own settings and stubbed AWS clients."""
+    """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
@@ -40,13 +44,17 @@ def create_app(
         },
     )
     app.state.settings = settings
-    # botocore resolves the credential chain when the client is created (refreshable
+    # botocore resolves the credential chain when a client is created (refreshable
     # providers such as `aws login` fetch lazily), so this runs once at startup.
     app.state.bedrock_runtime = bedrock_runtime or create_runtime_client(settings.aws_region)
+    app.state.agent_repository = AgentRepository(
+        dynamodb or create_dynamodb_client(settings), settings.dynamodb_table
+    )
 
     register_error_handlers(app)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)
     if settings.deep_health_enabled:
         app.include_router(health.deep_router)
+    app.include_router(agents.router)
     return app
