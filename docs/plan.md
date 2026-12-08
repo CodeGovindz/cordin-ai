@@ -43,7 +43,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
 | 3 Domain model + agent CRUD | 15 | T1 | `AgentSpec`, `ModelRef`, single-table DynamoDB, tenant-scoped repository, optimistic concurrency, dev-only tenant dependency. Tests run against DynamoDB Local as a JAR on Java 17 (no Docker), started by a pytest session fixture (ADR-0002a). **Done.** Stale updates return 412 (not 409) per HTTP; tool/knowledge refs deferred to Tasks 10/12; real-DynamoDB `@aws` tests deferred until the table exists in AWS (Task 15) |
-| 4 Runner + local Strands + SSE test chat | 18 | T3, R1 | `Runner` protocol, `RunEvent`s, SSE, `Run` records |
+| 4 Runner + local Strands + SSE test chat | 18 | T3, R1 | `Runner` protocol, `RunEvent`s, SSE, `Run` records. **Done** (ADR-0002b). Harness event mapping also written and tested against R1 fixtures, ahead of Task 8 |
 | R2 Identity and consent proof | 38 | T2 | Cognito with 2 IdPs + account linking; BFF auth code + PKCE; harness JWT `allowedClients`; session pinning tests; identity to JWT Gateway (riskiest); Consent Portal vs standard callback; command-API and override negative tests; desk ADRs (SigV4 + User-Id, OBO). Output ADR-0003 |
 
 ### Stage C

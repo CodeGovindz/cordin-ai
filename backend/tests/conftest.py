@@ -53,6 +53,12 @@ def _isolate_env(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Non
 
 
 @pytest.fixture
+def anyio_backend() -> str:
+    """Async tests (@pytest.mark.anyio) run on asyncio, the loop uvicorn uses."""
+    return "asyncio"
+
+
+@pytest.fixture
 def settings() -> Settings:
     return Settings(
         env=Environment.TEST, log_level="DEBUG", health_model_id=MODEL_ID, dynamodb_table=TABLE

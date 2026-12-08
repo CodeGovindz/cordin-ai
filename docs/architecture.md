@@ -57,6 +57,7 @@ flowchart TB
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
 | Tenant-scoped single-table storage; ETag/If-Match concurrency (ADR-0002a) | Validated | Task 3 tests |
+| Normalized run events shared by both runners; local Strands runner; SSE test chat (ADR-0002b) | Validated | Task 4 tests, live test |
 | Version pinning + deployment manifests; KB as mutable dependency | Accepted design | R4, Task 7 |
 | One harness per agent | Accepted design | R1 |
 | Harness session pinning on Runtime V2 | **Unvalidated** | R2 |

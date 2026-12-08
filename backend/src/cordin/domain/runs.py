@@ -1,0 +1,65 @@
+"""Run records: one per agent execution, kept for history, metering and debugging.
+
+Task 7 adds the deployment manifest link (which published version and pinned
+dependencies ran). Test-chat runs record the draft revision they ran.
+"""
+
+import re
+import secrets
+from datetime import datetime
+from enum import StrEnum
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict, Field
+
+RUN_ID_PATTERN: Final = r"^run_[0-9a-f]{32}$"
+_RUN_ID_RE: Final = re.compile(RUN_ID_PATTERN)
+
+
+def new_run_id() -> str:
+    return f"run_{secrets.token_hex(16)}"
+
+
+def is_run_id(value: str) -> bool:
+    return _RUN_ID_RE.fullmatch(value) is not None
+
+
+class StopReason(StrEnum):
+    END_TURN = "end_turn"  # the agent finished normally
+    MAX_TOKENS = "max_tokens"  # one model response hit its output cap
+    MAX_ITERATIONS = "max_iterations"  # AgentLimits.max_iterations reached
+    TOKEN_BUDGET = "token_budget"  # noqa: S105 - not a secret; max_tokens_per_run reached
+    TIMEOUT = "timeout"  # AgentLimits.timeout_seconds reached
+    CANCELLED = "cancelled"  # client went away or the run was cancelled
+    CONTENT_FILTERED = "content_filtered"
+    TOOL_HANDOFF = "tool_handoff"  # paused for a client-side (inline) tool result
+    OTHER = "other"  # engine-specific reason we have not mapped; raw value is logged
+
+
+class RunStatus(StrEnum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"  # ended with `done` (any stop reason, including limits)
+    FAILED = "failed"  # ended with `error`
+    CANCELLED = "cancelled"  # the client disconnected before the end
+
+
+class RunKind(StrEnum):
+    TEST_CHAT = "test_chat"
+
+
+class Run(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=RUN_ID_PATTERN)
+    tenant_id: str
+    agent_id: str
+    agent_revision: int
+    kind: RunKind
+    runner: str
+    status: RunStatus
+    started_at: datetime
+    ended_at: datetime | None = None
+    stop_reason: StopReason | None = None
+    error_code: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0

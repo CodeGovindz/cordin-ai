@@ -3,6 +3,7 @@
 | Entity | PK              | SK               |
 |--------|-----------------|------------------|
 | Agent  | TENANT#<tenant> | AGENT#<agent_id> |
+| Run    | TENANT#<tenant> | RUN#<run_id>     |
 
 Every key is built from the caller's tenant ID, and every read is a GetItem or a Query on
 one partition. There are no scans, so a request cannot reach another tenant's items
@@ -28,6 +29,10 @@ def agent_sk(agent_id: str) -> str:
 
 
 AGENT_SK_PREFIX: Final = "AGENT#"
+
+
+def run_sk(run_id: str) -> str:
+    return f"RUN#{run_id}"
 
 
 def create_table(client: "DynamoDBClient", table_name: str) -> None:

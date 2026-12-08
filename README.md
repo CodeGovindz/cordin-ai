@@ -12,6 +12,7 @@ UI comes later.
 | A | Task 2: AWS account safety and model access | Done |
 | A | R1: harness deployment and model spike | Runs done; waiting on idle-cost data |
 | B | Task 3: domain model and agents CRUD API | Done |
+| B | Task 4: runner, local Strands, streaming test chat | Done |
 | A | R5: competitor mechanics matrix | Planned |
 
 See [docs/plan.md](docs/plan.md) for every task and [docs/architecture.md](docs/architecture.md)
