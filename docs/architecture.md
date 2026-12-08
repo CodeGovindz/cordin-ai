@@ -60,7 +60,9 @@ flowchart TB
 | Normalized run events shared by both runners; local Strands runner; SSE test chat (ADR-0002b) | Validated | Task 4 tests, live test |
 | Version pinning + deployment manifests; KB as mutable dependency | Accepted design | R4, Task 7 |
 | One harness per agent | Accepted design | R1 |
-| Harness session pinning on Runtime V2 | **Unvalidated** | R2 |
+| Harness session pinning on Runtime V2 | **Validated** (R2a F1) | R2a experiments 3, 12 |
+| Harness JWT inbound: `allowedClients`, issuer, expiry, signature checks | **Validated** (R2a F2) | R2a experiments 5–10 |
+| Users never hold a harness-accepted token; no command/shell path in the backend; per-agent least-privilege execution roles | **Accepted design, required** (R2a F3: token holders get root shell + role credentials) | Task 5, Task 8 |
 | User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Unvalidated** | R2 |
 | Consent Portal covers our per-user OAuth flow | **Unvalidated** | R2 |
 | Endpoint / snapshot retention cost | **Unvalidated** | R1 |

@@ -16,6 +16,7 @@ infra/cdk.out/
 
 # Spike runtime files
 docs/research/r1/.spike.lock
+docs/research/r2/.spike.lock
 
 # Local configuration and secrets: never commit
 .env
