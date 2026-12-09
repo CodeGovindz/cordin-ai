@@ -62,6 +62,7 @@ from r2b_consent import (
     require_pool,
     token_vault_statements,
 )
+from r2b_token_probe import PROBE_WORKLOAD
 
 RESOURCE_SERVER = "cordin-gateway"
 GATEWAY_SCOPE = f"{RESOURCE_SERVER}/invoke"
@@ -459,6 +460,13 @@ def cmd_teardown(_: argparse.Namespace) -> None:
     if (c := find_client(pool_id, EXCHANGE_CLIENT)) is not None:
         idp().delete_user_pool_client(UserPoolId=pool_id, ClientId=c["ClientId"])
         record("delete_client", name=EXCHANGE_CLIENT)
+    # Created by r2b_token_probe.py `token` (root-cause probe for F8).
+    try:
+        control().delete_workload_identity(name=PROBE_WORKLOAD)
+        record("delete_workload_identity", name=PROBE_WORKLOAD)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
 
 
 def main() -> None:

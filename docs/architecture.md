@@ -52,7 +52,8 @@ flowchart TB
 |---|---|---|
 | Backend stack (ADR-0001) | Validated | Task 1 tests |
 | Harness JWT inbound with `allowedClients`; versions and endpoints; lifecycle hooks; session-binding API; OBO needs an inbound IdP token | Documented | R1, R2 |
-| Cognito federation + BFF | Accepted design | R2, Task 5 |
+| Identity, sessions and delegated tool access: Cognito + BFF, JWT harness, token exchange to Gateway, Consent Portal, explicit linking (ADR-0003) | Accepted design, each hop proven in spikes (R2a–R2c) | Task 5, Task 8 acceptance tests |
+| SigV4 with a user-ID header rejected (ADR-0003a); Microsoft on-behalf-of deferred (ADR-0003b) | Documented | Desk review |
 | Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Accepted design | Task 10c |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |

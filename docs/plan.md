@@ -50,7 +50,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
 | 5 BFF auth, sessions, ownership | 22 | R2 | AuthStack, opaque sessions, account linking, roles, `SessionOwnership`, cross-tenant suite starts |
-| 2b Public callback (conditional) | 8 | R2 | Only if the Consent Portal does not cover the flow |
+| 2b Public callback (conditional) | 0 (was 8) | R2 | **Dropped**: the Consent Portal covers consent before and inside a chat (ADR-0003, R2b F13, F15) |
 | R3 Connector strategy + Gateway topology | 10 | R2 | Connector contract; shared Gateway + Cedar vs per-tenant Gateway + portal. ADR-0004 |
 | R4 Lifecycle + governance | 8 | | States, approvals, pinning model, manifests, drift classes, retention policy. ADR-0005 |
 
