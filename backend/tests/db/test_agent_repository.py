@@ -1,6 +1,7 @@
 """AgentRepository against DynamoDB Local."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 
 import pytest
 
@@ -11,6 +12,7 @@ from cordin.repositories.agents import (
     RevisionMismatchError,
 )
 from tests.support.agents import make_spec
+from tests.support.dynamodb import TABLE, LocalDynamo
 
 
 def test_create_then_get_round_trips(agent_repo: AgentRepository, tenant_id: str) -> None:
@@ -35,18 +37,20 @@ def test_get_missing_raises(agent_repo: AgentRepository, tenant_id: str) -> None
         agent_repo.get(tenant_id, "agt_" + "0" * 32)
 
 
-def test_replace_increments_revision(agent_repo: AgentRepository, tenant_id: str) -> None:
-    agent = agent_repo.create(tenant_id, make_spec())
+def test_replace_increments_revision(dynamodb_local: LocalDynamo, tenant_id: str) -> None:
+    # A controlled clock: the wall clock can return the same time for both writes
+    # (15.6 ms ticks on Windows with Python 3.12), which made this test flaky.
+    times = iter(datetime(2026, 1, 1, 12, 0, s, tzinfo=UTC) for s in range(10))
+    repo = AgentRepository(dynamodb_local.client, TABLE, clock=lambda: next(times))
+    agent = repo.create(tenant_id, make_spec())
 
-    updated = agent_repo.replace(
-        tenant_id, agent.id, make_spec(name="Renamed"), expected_revision=1
-    )
+    updated = repo.replace(tenant_id, agent.id, make_spec(name="Renamed"), expected_revision=1)
 
     assert updated.revision == 2
     assert updated.spec.name == "Renamed"
-    assert updated.created_at == agent.created_at
-    assert updated.updated_at > agent.updated_at
-    assert agent_repo.get(tenant_id, agent.id) == updated
+    assert updated.created_at == agent.created_at == datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+    assert updated.updated_at == datetime(2026, 1, 1, 12, 0, 1, tzinfo=UTC)
+    assert repo.get(tenant_id, agent.id) == updated
 
 
 def test_stale_revision_is_rejected_and_nothing_changes(

@@ -8,6 +8,7 @@ the revision the caller last read.
 import base64
 import binascii
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -90,7 +91,17 @@ def _decode_cursor(cursor: str) -> str:
 
 
 class AgentRepository:
-    def __init__(self, client: "DynamoDBClient", table_name: str) -> None:
+    def __init__(
+        self,
+        client: "DynamoDBClient",
+        table_name: str,
+        *,
+        clock: Callable[[], datetime] = _now,
+    ) -> None:
+        # Timestamps come from the clock so tests control them. Wall-clock time can repeat
+        # between two writes (Windows ticks every 15.6 ms on Python 3.12); ordering
+        # between versions is the revision number, not updated_at.
+        self._clock = clock
         self._client = client
         self._table = table_name
 
@@ -128,7 +139,7 @@ class AgentRepository:
     # ------------------------------------------------------------------ operations
 
     def create(self, tenant_id: str, spec: AgentSpec) -> Agent:
-        now = _now()
+        now = self._clock()
         agent = Agent(
             id=new_agent_id(),
             tenant_id=tenant_id,
@@ -178,7 +189,7 @@ class AgentRepository:
     def replace(
         self, tenant_id: str, agent_id: str, spec: AgentSpec, *, expected_revision: int
     ) -> Agent:
-        now = _now()
+        now = self._clock()
         try:
             resp = self._client.update_item(
                 TableName=self._table,
