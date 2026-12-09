@@ -21,7 +21,7 @@ flowchart TB
     BFF -->|"user's Cognito JWT, server-side only"| H["Harness per agent; endpoints live / previous / candidate"]
     H --> HOOK["before_tool_call Lambda: ownership lookup -> pinned policy -> allow/deny"]
     HOOK --> OWN
-    H -->|"user identity (R2 to prove)"| GW["Gateway (JWT inbound) + Cedar"]
+    H -->|"user identity via Cognito token exchange (R2b)"| GW["Gateway (JWT inbound) + Cedar"]
     GW --> AID["AgentCore Identity token vault"]
     CP["Consent Portal"] --> AID
     GW --> EXT["Slack / GitHub / Jira / custom MCP"]
@@ -63,8 +63,10 @@ flowchart TB
 | Harness session pinning on Runtime V2 | **Validated** (R2a F1) | R2a experiments 3, 12 |
 | Harness JWT inbound: `allowedClients`, issuer, expiry, signature checks | **Validated** (R2a F2) | R2a experiments 5–10 |
 | Users never hold a harness-accepted token; no command/shell path in the backend; per-agent least-privilege execution roles | **Accepted design, required** (R2a F3: token holders get root shell + role credentials) | Task 5, Task 8 |
-| User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Unvalidated** | R2 |
-| Consent Portal covers our per-user OAuth flow | **Unvalidated** | R2 |
+| User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Validated** via Cognito token exchange, `TOKEN_EXCHANGE` outbound auth (R2b F9); AUTHORIZATION_CODE is unsupported for harness to Gateway (F8) | R2b browser test |
+| User logins request the `cordin-gateway/invoke` scope; tool-load failures end the run (R2b F11) | Accepted design, required | Task 5, Task 8 |
+| Gateway accepts only exchanged tokens (`allowedClients` = exchange client, `allowedAudience`) | **Unvalidated** | R2b open item 2 |
+| Consent Portal covers our per-user OAuth flow | **Validated** for connecting ahead of a chat (R2b F13); consent inside a chat is **unvalidated** | R2b open item 1 |
 | Endpoint / snapshot retention cost | **Unvalidated** | R1 |
 | Cognito account linking | **Unvalidated** | R2 |
 

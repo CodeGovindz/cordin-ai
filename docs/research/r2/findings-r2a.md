@@ -74,9 +74,17 @@ the backend.
 `sub`), and it is moot: the harness accepts exactly one discovery URL, so a token from any
 other issuer is rejected before session pinning is consulted (experiment 6).
 
+**F7. Browser login through the backend works** (`spikes/r2_bff_login.py`, owner signed in
+on 2026-12-08). Authorization code + PKCE (S256) with a confidential client; the login
+`state` is bound to a short-lived HttpOnly cookie against login CSRF; the code exchange
+uses HTTP Basic client authentication. The browser held only the opaque `cordin_session`
+cookie; the harness answered using the server-held access token (scope
+`openid profile email`). After sign-out the session no longer existed. Not yet verified:
+the result of the refresh-token revocation call (the spike does not check it). Task 5 adds
+a test that a revoked session's tokens are rejected.
+
 ## Still open in R2
 
-- R2a: browser login through the backend (authorization code + PKCE, confidential client).
 - R2b: Consent Portal + JWT Gateway + per-user GitHub token; identity propagation from the
   harness to the Gateway.
 - R2c: Google federation and account linking.

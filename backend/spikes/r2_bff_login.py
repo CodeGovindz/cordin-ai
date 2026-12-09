@@ -35,6 +35,7 @@ from r2_identity import (
     find_pool,
     idp,
     invoke,
+    record,
 )
 from r2_identity import claims as decode_claims
 
@@ -90,7 +91,7 @@ def login() -> Response:
             "response_type": "code",
             "client_id": cfg.client_id,
             "redirect_uri": LOCAL_CALLBACK,
-            "scope": "openid email profile",
+            "scope": "openid email profile cordin-gateway/invoke",
             "state": state,
             "code_challenge": challenge.decode(),
             "code_challenge_method": "S256",
@@ -136,7 +137,7 @@ def callback(request: Request, code: str = "", state: str = "") -> Response:
         "scope": decode_claims(tokens["access_token"]).get("scope"),
         "runtime_session": f"bff-{uuid.uuid4()}",
     }
-    resp = RedirectResponse("/me", status_code=302)
+    resp = RedirectResponse("/github", status_code=302)
     resp.delete_cookie(STATE_COOKIE)
     resp.set_cookie(SESSION_COOKIE, session_id, httponly=True, samesite="lax", max_age=3600)
     return resp
@@ -167,6 +168,88 @@ def me(request: Request) -> Response:
       <p><b>Harness reply</b> (called with the token held on the server):<br>{result}</p>
       <p>Check your browser's cookies for localhost: only <code>{SESSION_COOKIE}</code>,
       an opaque random value. No Cognito token reaches the browser.</p>
+      <p><a href='/logout'>Sign out</a></p>""",
+    )
+
+
+def ask_with_trace(token: str, session_id: str, question: str) -> dict[str, Any]:
+    """Invoke the harness and keep a readable trace: text, tool calls, tool results."""
+    from botocore.exceptions import ClientError
+
+    trace: dict[str, Any] = {"text": "", "tool_calls": [], "tool_results": [], "stops": []}
+    try:
+        resp = bearer_client(token).invoke_harness(
+            harnessArn=cfg.harness_arn,
+            runtimeSessionId=session_id,
+            messages=[{"role": "user", "content": [{"text": question}]}],
+            maxIterations=4,
+            maxTokens=3000,
+            timeoutSeconds=120,
+        )
+        for event in resp["stream"]:
+            (kind,) = event.keys()
+            body = event[kind]
+            if kind == "contentBlockStart" and "toolUse" in body.get("start", {}):
+                trace["tool_calls"].append(body["start"]["toolUse"].get("name"))
+            elif kind == "contentBlockDelta":
+                delta = body.get("delta", {})
+                if "text" in delta:
+                    trace["text"] += delta["text"]
+                for part in delta.get("toolResult", []) or []:
+                    if "text" in part:
+                        trace["tool_results"].append(part["text"][:600])
+            elif kind == "messageStop":
+                trace["stops"].append(body.get("stopReason"))
+            elif kind.endswith(("Exception", "Error")):
+                trace["stream_error"] = {kind: body.get("message")}
+    except ClientError as exc:
+        trace["error"] = exc.response.get("Error", {})
+    return trace
+
+
+@app.get("/github")
+def github(request: Request) -> Response:
+    user = current(request)
+    if user is None:
+        return page("Not signed in", "<p><a href='/login'>Sign in</a></p>")
+    trace = ask_with_trace(
+        user["access"], f"bff-{uuid.uuid4()}", "Who am I on GitHub? Use the GitHub tool."
+    )
+    record("bff_github_question", user_sub=user["sub"], **trace)
+    errors = {k: trace[k] for k in ("error", "stream_error") if k in trace}
+    return page(
+        "Agent asked: who am I on GitHub?",
+        f"""
+      <p><b>Signed in as:</b> {escape(str(user["email"]))}</p>
+      <p><b>Agent answer:</b><br>{escape(trace["text"]) or "(none)"}</p>
+      <p><b>Tool calls:</b> {escape(json.dumps(trace["tool_calls"]))}<br>
+         <b>Stop reasons:</b> {escape(json.dumps(trace["stops"]))}</p>
+      <p><b>Tool results (truncated):</b></p>
+      <pre style='white-space:pre-wrap'>{escape(json.dumps(trace["tool_results"], indent=1))}</pre>
+      <p><b>Errors:</b> {escape(json.dumps(errors))}</p>
+      <p><a href='/logout'>Sign out</a></p>""",
+    )
+
+
+@app.get("/gateway")
+def gateway_direct(request: Request) -> Response:
+    """The backend calls the GitHub tool on the JWT Gateway with the user's server-held
+    token, without the harness."""
+    from r2b_token_probe import call_gateway
+
+    user = current(request)
+    if user is None:
+        return page("Not signed in", "<p><a href='/login'>Sign in</a></p>")
+    summary = call_gateway(user["access"])
+    record("gateway_direct_signed_in_user", user_sub=user["sub"], **summary)
+    tools = escape(json.dumps(summary["tools"]))
+    return page(
+        "Backend called the Gateway as you",
+        f"""
+      <p><b>Signed in as:</b> {escape(str(user["email"]))}</p>
+      <p><b>tools/list</b> status {summary["list_status"]}: {tools}</p>
+      <p><b>tools/call</b> status {summary["call_status"]}</p>
+      <pre style='white-space:pre-wrap'>{escape(summary["call_result"])}</pre>
       <p><a href='/logout'>Sign out</a></p>""",
     )
 
