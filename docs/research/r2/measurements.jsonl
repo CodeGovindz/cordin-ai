@@ -131,3 +131,17 @@
 {"at": "2026-12-09T16:43:33.222313+00:00", "kind": "bff_login", "user_sub": "54087448-60f1-70cd-58f2-7619e20d58d4", "username_kind": "federated profile", "identity_providers": ["Google"]}
 {"at": "2026-12-09T16:43:39.345298+00:00", "kind": "bff_github_question", "user_sub": "54087448-60f1-70cd-58f2-7619e20d58d4", "text": "To proceed, you must connect your GitHub account. Please visit the following URL for authorization:\n\nhttps://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/authorize?<query removed>\n\nOnce you've authorized, I can retrieve your GitHub login information.", "tool_calls": ["github___getAuthenticatedUser"], "tool_results": ["MCP Elicitation required: [This request requires more information.] with data [{\"mode\": \"url\", \"message\": \"Please login to this URL for authorization.\", \"url\": \"https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/authorize?<query removed>\", \"elicitation_id\": \"ab5c804b-a140-4016-b878-c044a3ba1685\"}]"], "stops": ["tool_use", "tool_result", "end_turn"]}
 {"at": "2026-12-09T16:44:47.226615+00:00", "kind": "federation_status", "google_profiles": [{"google_id_hash": "4f0fa8d4bdfb", "status": "EXTERNAL_PROVIDER", "sub": "54087448-60f1-70cd-58f2-7619e20d58d4", "has_email": true}], "native_user": {"sub": "747824d8-b091-709f-103a-5b089bca6c5f", "linked_providers": [], "email_still_example_com": false, "email_verified": "true", "status": "CONFIRMED"}}
+{"at": "2026-12-09T17:01:48.030884+00:00", "kind": "delete_provider", "name": "cordin-r2-cognito-obo"}
+{"at": "2026-12-09T17:01:55.357885+00:00", "kind": "delete_client", "name": "cordin-harness-exchange"}
+{"at": "2026-12-09T17:01:56.781221+00:00", "kind": "delete_workload_identity", "name": "cordin-r2-probe"}
+{"at": "2026-12-09T17:02:00.954500+00:00", "kind": "delete_portal"}
+{"at": "2026-12-09T17:02:10.682837+00:00", "kind": "delete_gateway"}
+{"at": "2026-12-09T17:02:12.783010+00:00", "kind": "delete_provider", "name": "cordin-r2-github"}
+{"at": "2026-12-09T17:02:14.797976+00:00", "kind": "delete_provider", "name": "cordin-r2-cognito"}
+{"at": "2026-12-09T17:02:16.862121+00:00", "kind": "delete_role", "name": "cordin-r2-gateway"}
+{"at": "2026-12-09T17:02:17.650606+00:00", "kind": "delete_role", "name": "cordin-r2-consent-portal"}
+{"at": "2026-12-09T17:02:23.301927+00:00", "kind": "delete_client", "name": "cordin-consent-portal"}
+{"at": "2026-12-09T17:06:11.572380+00:00", "kind": "delete_harness", "harness_id": "cordin_r2_jwt-TF56dDqFrZ"}
+{"at": "2026-12-09T17:06:19.054405+00:00", "kind": "delete_pool", "name": "cordin-r2"}
+{"at": "2026-12-09T17:06:23.733111+00:00", "kind": "delete_pool", "name": "cordin-r2-other-issuer"}
+{"at": "2026-12-09T17:06:25.489507+00:00", "kind": "delete_role", "name": "cordin-r2-harness-exec"}
