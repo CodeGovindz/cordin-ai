@@ -65,8 +65,10 @@ flowchart TB
 | Users never hold a harness-accepted token; no command/shell path in the backend; per-agent least-privilege execution roles | **Accepted design, required** (R2a F3: token holders get root shell + role credentials) | Task 5, Task 8 |
 | User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Validated** via Cognito token exchange, `TOKEN_EXCHANGE` outbound auth (R2b F9); AUTHORIZATION_CODE is unsupported for harness to Gateway (F8) | R2b browser test |
 | User logins request the `cordin-gateway/invoke` scope; tool-load failures end the run (R2b F11) | Accepted design, required | Task 5, Task 8 |
-| Gateway accepts only exchanged tokens (`allowedClients` = exchange client, `allowedAudience`) | **Unvalidated** | R2b open item 2 |
-| Consent Portal covers our per-user OAuth flow | **Validated** for connecting ahead of a chat (R2b F13); consent inside a chat is **unvalidated** | R2b open item 1 |
+| Gateway `allowedClients` = exchange client + Consent Portal client, no audience check; tokens the backend holds for users are rejected | **Validated** (R2b F14) | R2b hardening test |
+| Consent Portal covers our per-user OAuth flow, both ahead of a chat and inside one | **Validated** (R2b F13, F15) | R2b browser tests |
+| Consent URL reaches the UI as a structured `consent_required` run event, not through model text | Accepted design, required (R2b F15) | Task 8, Task 10b |
+| BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
 | Endpoint / snapshot retention cost | **Unvalidated** | R1 |
 | Cognito account linking | **Unvalidated** | R2 |
 

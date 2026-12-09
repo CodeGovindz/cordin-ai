@@ -80,15 +80,53 @@ URL. A direct call from our backend works, so the backend MCP proxy fallback is 
 GitHub on the portal, and the harness then used that token. Task 2b (our own callback) is
 not needed for this case.
 
-## Open (before R2 closes)
+**F14. The Gateway receives the exchanged token. The Consent Portal needs its client
+allowed and no audience check.** This proves the open part of F9.
 
-1. **Unconnected user with the gateway scope, through the harness.** Does the harness's MCP
-   client declare URL elicitation? Does the consent URL reach our event stream? Needs a
-   second browser user, such as `r2-user-b`.
-2. **Hardening.** Set `allowedClients` to the exchange client only and `allowedAudience` to
-   `cordin-gateway`. This should prove F9 (the Gateway receives the exchanged token). It also
-   shows whether the portal still works when its client is not allowed. Gateway
-   `allowedWorkloadConfiguration` could restrict callers to the harness.
-3. **Connector output.** `GET /user` with `read:user` returns the whole profile, including
-   private repository counts and plan. Filtering connector output and choosing scopes
-   belong to R3 and Task 10.
+| Gateway JWT settings | User's own BFF token, direct call | Harness, connected user | Portal sign-in |
+|---|---|---|---|
+| clients: BFF, portal, exchange | allowed | works | works |
+| clients: exchange; audience: `cordin-gateway` | **403** `insufficient_scope` | **works** | **rejected** (`?error=login_rejected`) |
+| clients: exchange, portal (final) | **403** | **works** | **works** |
+
+The portal validates the user's sign-in against the Gateway's inbound authorizer. Its
+Cognito access token has no `aud`, so any audience check rejects it. The Managed Login
+switch was not the cause: the portal works under the final settings.
+
+Final setting: the Gateway does not accept the token our backend holds for a user. Only an
+exchanged token reaches tools. Not tested: whether the portal ever exposes its own token to
+the browser.
+
+**F15. Consent inside a chat works end to end.** `r2-user-b` had never connected GitHub.
+
+1. The Gateway returned a URL elicitation (`-32042`).
+2. The harness's MCP client turned it into a tool result: `MCP Elicitation required: ...
+   {"mode": "url", "url": "https://bedrock-agentcore.../oauth2/authorize?request_uri=...",
+   "elicitation_id": ...}`. The run ended normally (`end_turn`).
+3. The model repeated the URL to the user.
+4. Opening the URL led through GitHub to the portal, signed in as B. The portal showed
+   "Connected".
+5. The next question returned the GitHub login.
+
+Design consequence: the consent URL must not depend on the model repeating it. A model can
+drop or change a URL, and the user can't tell a real one from a fake. `HarnessRunner`
+should read it from the tool result and emit a structured `consent_required` run event,
+which the UI shows as a "Connect GitHub" button. Records and logs must not keep the
+`request_uri`.
+
+**F16. An expired access token on harness invoke returns HTTP 500, not 401** (same as F4).
+B's 5-minute token expired between sign-in (15:59) and two requests at 16:03, which both
+failed with `500 Internal Server Error`. They worked after B signed in again. Task 5: the
+BFF refreshes the access token before each invoke, and maps a 500 from an expired token to
+"session expired".
+
+## Open
+
+1. **Connector output.** `GET /user` with `read:user` returns the whole profile, including
+   private repository counts and plan, and the model repeats it. Filtering connector output
+   and choosing scopes belong to R3 and Task 10.
+2. **Restrict Gateway callers further.** Gateway `allowedWorkloadConfiguration` could limit
+   callers to the harness's workload identity. Not tested.
+3. **Spike logging.** The spike recorder prints full records, including consent URLs and
+   profile data, to the server terminal. The committed file is cleaned. Product logging
+   (Task 5 onward) must never write these.

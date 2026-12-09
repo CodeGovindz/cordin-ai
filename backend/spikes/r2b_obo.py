@@ -14,6 +14,9 @@ Run in order:
     uv run python spikes/r2b_obo.py probe-exchange   # direct GetDerivedToken checks
     uv run python spikes/r2b_obo.py wire             # provider, gateway, harness tool
     uv run python spikes/r2b_obo.py test-a           # user A (no gateway scope) via harness
+    uv run python spikes/r2b_obo.py harden           # gateway accepts only exchanged tokens
+    uv run python spikes/r2b_obo.py harden-with-portal  # exchange + portal clients only
+    uv run python spikes/r2b_obo.py unharden         # undo `harden`
     uv run python spikes/r2b_obo.py teardown         # only what this script created
 
 Secrets: the exchange client's secret goes from Cognito to AgentCore Identity inside
@@ -309,6 +312,67 @@ def update_gateway(pool_id: str) -> None:
     )
 
 
+def set_gateway_jwt(clients: list[str], audience: list[str] | None, kind: str) -> None:
+    """Replace the Gateway's allowed clients and audience; everything else is kept."""
+    gateway = find_gateway()
+    if gateway is None:
+        sys.exit("gateway missing")
+    params = writable("bedrock-agentcore-control", "UpdateGateway", gateway, {"gatewayIdentifier"})
+    jwt = params["authorizerConfiguration"]["customJWTAuthorizer"]
+    jwt["allowedClients"] = sorted(clients)
+    if audience:
+        jwt["allowedAudience"] = audience
+    else:
+        jwt.pop("allowedAudience", None)
+    cp = control()
+    cp.update_gateway(gatewayIdentifier=gateway["gatewayId"], **params)
+    status, seconds, final = wait_for(
+        lambda: cp.get_gateway(gatewayIdentifier=gateway["gatewayId"]), "update gateway"
+    )
+    record(
+        kind,
+        status=status,
+        seconds=seconds,
+        allowed_clients=sorted(clients),
+        allowed_audience=audience,
+        failure=final.get("statusReasons"),
+    )
+
+
+def cmd_harden(_: argparse.Namespace) -> None:
+    """Accept only tokens from the exchange client that are bound to the gateway's
+    audience. The user's own access token (BFF client, no `aud`) must now be rejected."""
+    pool_id = require_pool()
+    exchange = find_client(pool_id, EXCHANGE_CLIENT)
+    if exchange is None:
+        sys.exit("exchange client missing")
+    set_gateway_jwt([exchange["ClientId"]], [RESOURCE_SERVER], "gateway_hardened")
+
+
+def cmd_harden_with_portal(_: argparse.Namespace) -> None:
+    """Variant of `harden`: the exchange client and the Consent Portal's client, no
+    audience check (Cognito access tokens from sign-in carry no `aud`). The BFF client,
+    whose tokens the backend holds for users, stays excluded."""
+    pool_id = require_pool()
+    ids = [
+        c["ClientId"]
+        for n in (CONSENT_CLIENT, EXCHANGE_CLIENT)
+        if (c := find_client(pool_id, n)) is not None
+    ]
+    set_gateway_jwt(ids, None, "gateway_hardened_with_portal")
+
+
+def cmd_unharden(_: argparse.Namespace) -> None:
+    """Undo `harden`: the three clients allowed before, no audience check."""
+    pool_id = require_pool()
+    ids = [
+        c["ClientId"]
+        for n in (CONSENT_CLIENT, BFF_CLIENT, EXCHANGE_CLIENT)
+        if (c := find_client(pool_id, n))
+    ]
+    set_gateway_jwt(ids, None, "gateway_unhardened")
+
+
 def update_harness(obo: dict[str, Any]) -> None:
     gateway, harness = find_gateway(), find_harness()
     cognito = find_provider(COGNITO_PROVIDER)
@@ -408,6 +472,9 @@ def main() -> None:
         ("probe-exchange", cmd_probe_exchange),
         ("wire", cmd_wire),
         ("test-a", cmd_test_a),
+        ("harden", cmd_harden),
+        ("harden-with-portal", cmd_harden_with_portal),
+        ("unharden", cmd_unharden),
         ("teardown", cmd_teardown),
     ):
         sub.add_parser(name).set_defaults(fn=fn)
