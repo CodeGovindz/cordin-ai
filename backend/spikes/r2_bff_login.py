@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx2
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from _common import REGION
@@ -80,23 +80,27 @@ def page(title: str, body: str) -> HTMLResponse:
     )
 
 
+LOGIN_PROVIDERS = {"Google"}  # `/login?idp=Google` skips the Cognito sign-in page
+
+
 @app.get("/login")
-def login() -> Response:
+def login(provider: str = Query("", alias="idp")) -> Response:
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
     pending[state] = {"verifier": verifier, "created": time.monotonic()}
-    query = urlencode(
-        {
-            "response_type": "code",
-            "client_id": cfg.client_id,
-            "redirect_uri": LOCAL_CALLBACK,
-            "scope": "openid email profile cordin-gateway/invoke",
-            "state": state,
-            "code_challenge": challenge.decode(),
-            "code_challenge_method": "S256",
-        }
-    )
+    params = {
+        "response_type": "code",
+        "client_id": cfg.client_id,
+        "redirect_uri": LOCAL_CALLBACK,
+        "scope": "openid email profile cordin-gateway/invoke",
+        "state": state,
+        "code_challenge": challenge.decode(),
+        "code_challenge_method": "S256",
+    }
+    if provider in LOGIN_PROVIDERS:
+        params["identity_provider"] = provider
+    query = urlencode(params)
     resp = RedirectResponse(f"{cfg.base}/oauth2/authorize?{query}", status_code=302)
     # Binds the login to this browser: a callback carrying someone else's state is refused
     # (login CSRF).
@@ -127,12 +131,23 @@ def callback(request: Request, code: str = "", state: str = "") -> Response:
         return page("Login failed", f"<p>Token exchange returned {token_resp.status_code}.</p>")
     tokens = token_resp.json()
     id_claims = decode_claims(tokens["id_token"])
+    # `identities` is present only for federated or linked users; it names the providers.
+    providers = [i.get("providerName") for i in id_claims.get("identities", [])]
+    username = str(id_claims.get("cognito:username", ""))
+    record(
+        "bff_login",
+        user_sub=id_claims["sub"],
+        username_kind="federated profile" if "_" in username else "native profile",
+        identity_providers=providers,
+    )
     session_id = secrets.token_urlsafe(32)
     sessions[session_id] = {
         "access": tokens["access_token"],
         "refresh": tokens.get("refresh_token"),
         "sub": id_claims["sub"],
         "email": id_claims.get("email"),
+        "username": username,
+        "providers": providers,
         "access_claims": sorted(decode_claims(tokens["access_token"])),
         "scope": decode_claims(tokens["access_token"]).get("scope"),
         "runtime_session": f"bff-{uuid.uuid4()}",
@@ -163,7 +178,9 @@ def me(request: Request) -> Response:
     return page(
         "Signed in through the backend",
         f"""
-      <p><b>Email:</b> {escape(str(user["email"]))}<br><b>Cognito sub:</b> {escape(user["sub"])}</p>
+      <p><b>Email:</b> {escape(str(user["email"]))}<br><b>Cognito sub:</b> {escape(user["sub"])}<br>
+      <b>Cognito username:</b> {escape(user["username"])}<br>
+      <b>Linked providers:</b> {escape(", ".join(user["providers"]) or "none")}</p>
       <p><b>Access token scope:</b> {escape(str(user["scope"]))}</p>
       <p><b>Harness reply</b> (called with the token held on the server):<br>{result}</p>
       <p>Check your browser's cookies for localhost: only <code>{SESSION_COOKIE}</code>,

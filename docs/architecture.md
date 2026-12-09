@@ -70,6 +70,10 @@ flowchart TB
 | Consent URL reaches the UI as a structured `consent_required` run event, not through model text | Accepted design, required (R2b F15) | Task 8, Task 10b |
 | BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
 | Endpoint / snapshot retention cost | **Unvalidated** | R1 |
-| Cognito account linking | **Unvalidated** | R2 |
+| Google sign-in through Cognito; connections stay per Cognito sub | **Validated** (R2c F17) | R2c G1 |
+| Cognito account linking (keeps one sub, so connections carry over) | **Validated**, only before the Google identity's first sign-in (R2c F18) | R2c G2 |
+| Federated `email` never mapped onto a linkable account's `email`; no automatic linking by email | Accepted design, required (R2c F19: a linked sign-in renamed the local account) | ADR-0003, Task 5 |
+| Linking and unlinking are explicit account events; ownership keys on Cognito sub, never on email | Accepted design, required (R2c F20, F21) | ADR-0003, Task 5 |
+| Product linking flow: delete-then-link by the backend vs pre sign-up trigger | **Open** | ADR-0003 |
 
 Out of v1 and unvalidated by choice: Microsoft Entra on-behalf-of (no M365 tenant).
