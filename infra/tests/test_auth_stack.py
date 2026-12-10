@@ -1,0 +1,154 @@
+"""AuthStack template tests. Each pins a setting that ADR-0003 or an R2 finding depends on.
+
+Synthesis only: no AWS credentials or calls.
+"""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import aws_cdk as cdk
+import pytest
+from aws_cdk.assertions import Match, Template
+
+from app import build_app
+from cordin_infra.auth_stack import GATEWAY_RESOURCE_SERVER, AuthStack
+from cordin_infra.config import DEV, REGION
+
+
+@pytest.fixture(scope="module")
+def template() -> Template:
+    app = cdk.App()
+    stack = AuthStack(app, "test-auth", stage=DEV, env=cdk.Environment(region=REGION))
+    return Template.from_stack(stack)
+
+
+def only(template: Template, resource_type: str) -> dict[str, Any]:
+    found = template.find_resources(resource_type)
+    assert len(found) == 1, f"expected one {resource_type}, found {len(found)}"
+    props: dict[str, Any] = next(iter(found.values()))["Properties"]
+    return props
+
+
+# ----------------------------------------------------------------- user pool
+
+
+def test_pool_is_essentials_with_email_sign_in(template: Template) -> None:
+    pool = only(template, "AWS::Cognito::UserPool")
+    assert pool["UserPoolTier"] == "ESSENTIALS"  # token exchange needs it (R2b F10)
+    assert pool["UsernameAttributes"] == ["email"]
+    assert pool["AdminCreateUserConfig"]["AllowAdminCreateUserOnly"] is False
+    assert pool["AutoVerifiedAttributes"] == ["email"]
+
+
+def test_email_attribute_is_not_required(template: Template) -> None:
+    """R2c F19: a required attribute must be mapped from every federated provider, and
+    mapping a provider's email onto `email` lets a linked sign-in rename the account.
+    Cognito cannot change this after the pool exists."""
+    pool = only(template, "AWS::Cognito::UserPool")
+    email = next(a for a in pool["Schema"] if a["Name"] == "email")
+    assert email["Required"] is False
+
+
+def test_password_policy_and_recovery(template: Template) -> None:
+    pool = only(template, "AWS::Cognito::UserPool")
+    policy = pool["Policies"]["PasswordPolicy"]
+    assert policy["MinimumLength"] >= 12
+    assert all(
+        policy[k]
+        for k in ("RequireLowercase", "RequireUppercase", "RequireNumbers", "RequireSymbols")
+    )
+    assert pool["AccountRecoverySetting"]["RecoveryMechanisms"] == [
+        {"Name": "verified_email", "Priority": 1}
+    ]
+    assert pool["MfaConfiguration"] == "OPTIONAL"
+    assert pool["EnabledMfas"] == ["SOFTWARE_TOKEN_MFA"]  # no SMS: no SNS cost or role
+
+
+def test_domain_uses_managed_login(template: Template) -> None:
+    domain = only(template, "AWS::Cognito::UserPoolDomain")
+    assert domain["ManagedLoginVersion"] == 2  # token exchange at /oauth2/token needs v2
+
+
+def test_gateway_scope_exists(template: Template) -> None:
+    server = only(template, "AWS::Cognito::UserPoolResourceServer")
+    assert server["Identifier"] == GATEWAY_RESOURCE_SERVER
+    assert [s["ScopeName"] for s in server["Scopes"]] == ["invoke"]
+
+
+# ----------------------------------------------------------------- BFF client
+
+
+def test_bff_client_is_confidential_code_flow_only(template: Template) -> None:
+    client = only(template, "AWS::Cognito::UserPoolClient")
+    assert client["GenerateSecret"] is True
+    assert client["AllowedOAuthFlows"] == ["code"]
+    assert client["AllowedOAuthFlowsUserPoolClient"] is True
+    # No password, SRP or custom-auth APIs: passwords only reach Cognito's pages.
+    assert client["ExplicitAuthFlows"] == ["ALLOW_REFRESH_TOKEN_AUTH"]
+    assert client["SupportedIdentityProviders"] == ["COGNITO"]
+    assert client["PreventUserExistenceErrors"] == "ENABLED"
+
+
+def test_bff_client_requests_gateway_scope(template: Template) -> None:
+    client = only(template, "AWS::Cognito::UserPoolClient")
+    scopes = client["AllowedOAuthScopes"]
+    assert {"openid", "email", "profile"} <= {s for s in scopes if isinstance(s, str)}
+    joined = [s for s in scopes if not isinstance(s, str)]
+    assert len(joined) == 1
+    assert "/invoke" in json.dumps(joined[0])  # <resource server id>/invoke (R2b F11)
+
+
+def test_bff_tokens_are_short_lived_revocable_and_rotated(template: Template) -> None:
+    client = only(template, "AWS::Cognito::UserPoolClient")
+    assert client["TokenValidityUnits"]["AccessToken"] == "minutes"
+    assert client["AccessTokenValidity"] == 15
+    assert client["IdTokenValidity"] == 15
+    assert client["EnableTokenRevocation"] is True
+    assert client["RefreshTokenRotation"] == {"Feature": "ENABLED", "RetryGracePeriodSeconds": 30}
+
+
+def test_bff_client_cannot_write_verification_or_custom_attributes(template: Template) -> None:
+    client = only(template, "AWS::Cognito::UserPoolClient")
+    assert sorted(client["WriteAttributes"]) == ["email", "name"]
+
+
+def test_callbacks_are_the_configured_ones(template: Template) -> None:
+    template.has_resource_properties(
+        "AWS::Cognito::UserPoolClient",
+        {
+            "CallbackURLs": list(DEV.callback_urls),
+            "LogoutURLs": list(DEV.logout_urls),
+        },
+    )
+
+
+def test_bff_client_has_a_login_page_style(template: Template) -> None:
+    template.has_resource_properties(
+        "AWS::Cognito::ManagedLoginBranding",
+        {"ClientId": Match.any_value(), "UseCognitoProvidedValues": True},
+    )
+
+
+def test_outputs_never_include_the_client_secret(template: Template) -> None:
+    outputs = json.dumps(template.to_json().get("Outputs", {}))
+    assert "ClientSecret" not in outputs
+
+
+# ----------------------------------------------------------------- whole app
+
+
+def test_app_synthesizes_with_no_unacknowledged_security_findings(tmp_path: Path) -> None:
+    app = build_app()
+    assembly = app.synth()
+    report = json.loads((Path(assembly.directory) / "validation-report.json").read_text())
+    violations = [v for r in report["pluginReports"] for v in r["violations"]]
+    assert violations == [], [v["ruleName"] for v in violations]
+
+
+def test_template_names_no_aws_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CDK_DEFAULT_ACCOUNT", raising=False)
+    assembly = build_app().synth()
+    for path in Path(assembly.directory).glob("*.template.json"):
+        assert not re.search(r"\b\d{12}\b", path.read_text()), path.name

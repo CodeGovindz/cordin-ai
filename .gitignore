@@ -13,6 +13,7 @@ build/
 
 # CDK
 infra/cdk.out/
+infra/node_modules/
 
 # Spike runtime files
 docs/research/r1/.spike.lock

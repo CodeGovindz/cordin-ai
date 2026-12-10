@@ -61,3 +61,35 @@ jobs:
       # pyproject's default `-m "not aws"` keeps AWS-spending tests out of CI.
       - name: Tests
         run: uv run pytest
+
+  # Infrastructure code is checked here; nothing is deployed from CI (no AWS credentials).
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: infra/uv.lock
+      - name: Install dependencies (exactly as locked)
+        run: uv sync --locked
+      - name: Format check
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Type check
+        run: uv run mypy
+      # Template tests, including the cdk-nag security rules (unacknowledged finding = fail).
+      - name: Tests
+        run: uv run pytest
+      # The CDK CLI at the exact version in package-lock.json (Node is on the runner image).
+      - name: Install CDK CLI (exactly as locked)
+        run: npm ci --no-fund --no-audit
+      - name: Synthesize
+        run: npx cdk synth --quiet

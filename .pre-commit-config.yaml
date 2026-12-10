@@ -1,5 +1,5 @@
 # Python checks run through `uv run`, so they use exactly the tool versions pinned in
-# backend/uv.lock, the same versions CI uses. No second set of versions to drift.
+# backend/uv.lock and infra/uv.lock, the same versions CI uses. No second set to drift.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -35,3 +35,21 @@ repos:
         language: system
         pass_filenames: false
         files: ^backend/.*\.py$
+      - id: infra-ruff-format
+        name: ruff format (infra)
+        entry: uv run --directory infra ruff format
+        language: system
+        pass_filenames: false
+        files: ^infra/.*\.py$
+      - id: infra-ruff-check
+        name: ruff check (infra)
+        entry: uv run --directory infra ruff check --fix
+        language: system
+        pass_filenames: false
+        files: ^infra/.*\.py$
+      - id: infra-mypy
+        name: mypy (strict, infra)
+        entry: uv run --directory infra mypy
+        language: system
+        pass_filenames: false
+        files: ^infra/.*\.py$
