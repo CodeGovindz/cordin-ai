@@ -120,12 +120,17 @@ class AuthStack(cdk.Stack):
             ),
         )
         self.bff_client.node.add_dependency(gateway_server)
-        # With no flows set, CDK omits ExplicitAuthFlows, and Cognito then defaults to
-        # allowing SRP and custom auth as well. State "refresh only" explicitly.
+        # Disable the user-pool sign-in APIs (SRP, password, choice-based) on this client.
+        # Cognito has no "none" value: an omitted or empty list means its defaults, which
+        # include SRP (probed after the first deploy, 2026-12-09), and
+        # ALLOW_REFRESH_TOKEN_AUTH is rejected when refresh token rotation is on. The
+        # narrowest accepted value is custom auth alone, which cannot run because the pool
+        # has no custom-auth challenge triggers (a test keeps it that way). The BFF
+        # refreshes at /oauth2/token with the refresh_token grant.
         bff_cfn = self.bff_client.node.default_child
         if not isinstance(bff_cfn, cognito.CfnUserPoolClient):
             raise TypeError("unexpected construct under the BFF client")
-        bff_cfn.explicit_auth_flows = ["ALLOW_REFRESH_TOKEN_AUTH"]
+        bff_cfn.explicit_auth_flows = ["ALLOW_CUSTOM_AUTH"]
 
         # Managed Login shows a sign-in page only for clients that have a style.
         branding = cognito.CfnManagedLoginBranding(

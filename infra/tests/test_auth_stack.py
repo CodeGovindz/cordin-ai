@@ -66,6 +66,15 @@ def test_password_policy_and_recovery(template: Template) -> None:
     assert pool["EnabledMfas"] == ["SOFTWARE_TOKEN_MFA"]  # no SMS: no SNS cost or role
 
 
+def test_pool_has_no_custom_auth_challenge_triggers(template: Template) -> None:
+    """The BFF client allows only ALLOW_CUSTOM_AUTH, which is inert without these
+    triggers. Adding them would open an API sign-in path on that client."""
+    pool = only(template, "AWS::Cognito::UserPool")
+    triggers = pool.get("LambdaConfig", {})
+    for name in ("DefineAuthChallenge", "CreateAuthChallenge", "VerifyAuthChallengeResponse"):
+        assert name not in triggers
+
+
 def test_domain_uses_managed_login(template: Template) -> None:
     domain = only(template, "AWS::Cognito::UserPoolDomain")
     assert domain["ManagedLoginVersion"] == 2  # token exchange at /oauth2/token needs v2
@@ -85,8 +94,9 @@ def test_bff_client_is_confidential_code_flow_only(template: Template) -> None:
     assert client["GenerateSecret"] is True
     assert client["AllowedOAuthFlows"] == ["code"]
     assert client["AllowedOAuthFlowsUserPoolClient"] is True
-    # No password, SRP or custom-auth APIs: passwords only reach Cognito's pages.
-    assert client["ExplicitAuthFlows"] == ["ALLOW_REFRESH_TOKEN_AUTH"]
+    # No password, SRP or choice-based sign-in APIs: passwords only reach Cognito's pages.
+    # An empty or omitted list means Cognito's defaults, which include SRP.
+    assert client["ExplicitAuthFlows"] == ["ALLOW_CUSTOM_AUTH"]
     assert client["SupportedIdentityProviders"] == ["COGNITO"]
     assert client["PreventUserExistenceErrors"] == "ENABLED"
 
@@ -107,6 +117,8 @@ def test_bff_tokens_are_short_lived_revocable_and_rotated(template: Template) ->
     assert client["IdTokenValidity"] == 15
     assert client["EnableTokenRevocation"] is True
     assert client["RefreshTokenRotation"] == {"Feature": "ENABLED", "RetryGracePeriodSeconds": 30}
+    # Cognito rejects this flow on clients with rotation (first deploy failed on it).
+    assert "ALLOW_REFRESH_TOKEN_AUTH" not in client["ExplicitAuthFlows"]
 
 
 def test_bff_client_cannot_write_verification_or_custom_attributes(template: Template) -> None:
