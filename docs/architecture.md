@@ -52,8 +52,10 @@ flowchart TB
 |---|---|---|
 | Backend stack (ADR-0001) | Validated | Task 1 tests |
 | Harness JWT inbound with `allowedClients`; versions and endpoints; lifecycle hooks; session-binding API; OBO needs an inbound IdP token | Documented | R1, R2 |
-| Identity, sessions and delegated tool access: Cognito + BFF, JWT harness, token exchange to Gateway, Consent Portal, explicit linking (ADR-0003) | Accepted design, each hop proven in spikes (R2a–R2c) | Task 5, Task 8 acceptance tests |
+| Identity, sessions and delegated tool access: Cognito + BFF, JWT harness, token exchange to Gateway, Consent Portal, explicit linking (ADR-0003) | Accepted design, each hop proven in spikes (R2aï¿½R2c) | Task 5, Task 8 acceptance tests |
 | SigV4 with a user-ID header rejected (ADR-0003a); Microsoft on-behalf-of deferred (ADR-0003b) | Documented | Desk review |
+| Infrastructure as code: CDK (Python) in `infra/`, cdk-nag in CI, deploys only by the owner after `cdk diff` | Validated (`infra/tests/`, `cordin-dev-auth` deployed) | Task 5a |
+| BFF client has no usable sign-in API flow (only inert `ALLOW_CUSTOM_AUTH`; empty means Cognito defaults) | Validated (live probe, Task 5a runbook) | Task 5a |
 | Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Accepted design | Task 10c |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
