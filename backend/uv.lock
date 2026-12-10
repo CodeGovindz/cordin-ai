@@ -129,20 +129,23 @@ crt = [
 
 [[package]]
 name = "boto3-stubs"
-version = "1.44.20"
+version = "1.44.22"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "botocore-stubs" },
     { name = "types-s3transfer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d3/95/85b5b7ed5b71853cc2af41b0ec0c8add7e9d285756d3d9ba3f32bc5ae747/boto3_stubs-1.44.20.tar.gz", hash = "sha256:743b2e986d983b3f3853eafbdbbbd3c71a962e887fe6fecc58e7665105c9b6ad", size = 109363, upload-time = "2026-12-07T23:28:12.846Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/08/aa/76e890dd9e23c35e1591990e228d8094ad1d10be153bcc4ccd22857cd840/boto3_stubs-1.44.22.tar.gz", hash = "sha256:676dd1ce8561352704b15e7f62a02b0b71130f328cd2c981ad64d7c561e7e7b5", size = 109538, upload-time = "2026-12-10T08:04:52.929Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/73/ac7c9d14f0839c37a054b0f46fb10c7628f56de538475f553844fff5419e/boto3_stubs-1.44.20-py3-none-any.whl", hash = "sha256:2f2a14b97e96977e9bd8f73f6340e75c61639a1daba2cae9f8ae2f2b1d3bc393", size = 74090, upload-time = "2026-12-07T23:28:09.292Z" },
+    { url = "https://files.pythonhosted.org/packages/29/bb/e623aaa75605e0be1e4a1bfef41592c54fcb5cc48ad704e8b2bd66f11283/boto3_stubs-1.44.22-py3-none-any.whl", hash = "sha256:467ccf2f3fa0f62a0c735c4bffe93e573b1e0013aa0437dda42c5fe70587fd51", size = 74173, upload-time = "2026-12-10T08:04:50.187Z" },
 ]
 
 [package.optional-dependencies]
 bedrock-runtime = [
     { name = "mypy-boto3-bedrock-runtime" },
+]
+cognito-idp = [
+    { name = "mypy-boto3-cognito-idp" },
 ]
 dynamodb = [
     { name = "mypy-boto3-dynamodb" },
@@ -242,15 +245,16 @@ source = { editable = "." }
 dependencies = [
     { name = "boto3", extra = ["crt"] },
     { name = "fastapi" },
+    { name = "httpx2" },
     { name = "pydantic-settings" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "strands-agents" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "boto3-stubs", extra = ["bedrock-runtime", "dynamodb"] },
-    { name = "httpx2" },
+    { name = "boto3-stubs", extra = ["bedrock-runtime", "cognito-idp", "dynamodb"] },
     { name = "hypothesis" },
     { name = "mypy" },
     { name = "pre-commit" },
@@ -262,15 +266,16 @@ dev = [
 requires-dist = [
     { name = "boto3", extras = ["crt"], specifier = ">=1.44.18" },
     { name = "fastapi", specifier = ">=0.165.0" },
+    { name = "httpx2", specifier = ">=2.17.0" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
     { name = "strands-agents", specifier = ">=1.69.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "boto3-stubs", extras = ["bedrock-runtime", "dynamodb"], specifier = ">=1.44.20" },
-    { name = "httpx2", specifier = ">=2.17.0" },
+    { name = "boto3-stubs", extras = ["bedrock-runtime", "cognito-idp", "dynamodb"], specifier = ">=1.44.20" },
     { name = "hypothesis", specifier = ">=6.170.33" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pre-commit", specifier = ">=4.7.0" },
@@ -693,6 +698,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/51/2a/94f764c7bc1deb4ecccad92510ddff90cd22b74c0e39bcf3d49ef38c8353/mypy_boto3_bedrock_runtime-1.44.8.tar.gz", hash = "sha256:9096147504c87bff54db7b2508ebee74a48dcee2c97ebbb88e6bb48bff501640", size = 31694, upload-time = "2026-11-20T21:38:31.888Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/af/4b/04c50838d8cff08be78e6e51d023a082a36d01f370985f05a256831c8265/mypy_boto3_bedrock_runtime-1.44.8-py3-none-any.whl", hash = "sha256:a9e7f480be733a959cba3ffc0857c453d1687a800c32fbf16c90fe063dca72dc", size = 38097, upload-time = "2026-11-20T21:38:30.542Z" },
+]
+
+[[package]]
+name = "mypy-boto3-cognito-idp"
+version = "1.44.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/aa/36f0af7b4e1932afefa6d990a549c7066bf95784a88a7f58af93b9c27d42/mypy_boto3_cognito_idp-1.44.7.tar.gz", hash = "sha256:a83cea3414bac9a47b8680d4e8d0add78099dbf9e959ef938290a900db810847", size = 62541, upload-time = "2026-11-19T23:47:13.023Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/76/b05323479355bdbbdbf442e181b234c74d72d016042f1349ac3b9e29faca/mypy_boto3_cognito_idp-1.44.7-py3-none-any.whl", hash = "sha256:0448b93e24c3b7de485e2b5ceeb5f4cd6322facd3e6e06fb8a5c05449ca41433", size = 69451, upload-time = "2026-11-19T23:47:11.156Z" },
 ]
 
 [[package]]

@@ -56,6 +56,7 @@ flowchart TB
 | SigV4 with a user-ID header rejected (ADR-0003a); Microsoft on-behalf-of deferred (ADR-0003b) | Documented | Desk review |
 | Infrastructure as code: CDK (Python) in `infra/`, cdk-nag in CI, deploys only by the owner after `cdk diff` | Validated (`infra/tests/`, `cordin-dev-auth` deployed) | Task 5a |
 | BFF client has no usable sign-in API flow (only inert `ALLOW_CUSTOM_AUTH`; empty means Cognito defaults) | Validated (live probe, Task 5a runbook) | Task 5a |
+| BFF sessions: hashed cookie key in DynamoDB, PKCE + state cookie + nonce, verified tokens, idle 8 h / absolute 7 d, CSRF header on writes, refresh with rotation and version-checked save, revoke on sign-out | Validated offline (`tests/db/test_auth_flow.py`); live rotation and revocation pending owner sign-in | Task 5b |
 | Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Accepted design | Task 10c |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |

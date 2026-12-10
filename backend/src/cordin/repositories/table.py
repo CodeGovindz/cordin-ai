@@ -4,9 +4,12 @@
 |--------|-----------------|------------------|
 | Agent  | TENANT#<tenant> | AGENT#<agent_id> |
 | Run    | TENANT#<tenant> | RUN#<run_id>     |
+| Session (signed in) | SESSION#<sha256 of cookie> | SESSION |
+| Login in progress   | LOGIN#<sha256 of state>    | LOGIN   |
 
-Every key is built from the caller's tenant ID, and every read is a GetItem or a Query on
-one partition. There are no scans, so a request cannot reach another tenant's items
+Every tenant-owned key is built from the caller's tenant ID, and every read is a GetItem
+or a Query on one partition. Sign-in records are looked up only by the hash of a secret
+random value the caller holds. There are no scans, so a request cannot reach another tenant's items
 through this layer. Production creates the table with CDK (Task 15) using the same
 definition as `create_table` below.
 """
@@ -33,6 +36,23 @@ AGENT_SK_PREFIX: Final = "AGENT#"
 
 def run_sk(run_id: str) -> str:
     return f"RUN#{run_id}"
+
+
+# Sign-in records are keyed by a SHA-256 of the browser's random value, never the value
+# itself, so a copy of the table cannot be turned back into working cookies.
+SESSION_SK: Final = "SESSION"
+LOGIN_SK: Final = "LOGIN"
+# DynamoDB deletes items some time after this epoch-seconds attribute passes (enabled on
+# the deployed table). Code never relies on it: every read checks expiry itself.
+TTL_ATTRIBUTE: Final = "expires_at_epoch"
+
+
+def session_pk(session_hash: str) -> str:
+    return f"SESSION#{session_hash}"
+
+
+def login_pk(state_hash: str) -> str:
+    return f"LOGIN#{state_hash}"
 
 
 def create_table(client: "DynamoDBClient", table_name: str) -> None:

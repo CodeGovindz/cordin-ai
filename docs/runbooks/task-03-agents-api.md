@@ -1,5 +1,7 @@
 # Runbook: agents API with DynamoDB Local (Task 3)
 
+> **Superseded for sign-in (Task 5b):** the `X-Dev-Tenant-Id` header is gone. Sign in in a browser as described in [task-05b-sessions.md](task-05b-sessions.md); the demo commands below that send the header now return 401.
+
 Requires Java 17+ (`java -version`). No Docker.
 
 ## Tests

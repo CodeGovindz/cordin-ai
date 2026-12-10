@@ -21,6 +21,18 @@ _EXCLUDED_ATTRS: Final = frozenset(
 )
 
 
+_PAYLOAD_LOGGERS: Final = (
+    "boto3",
+    "botocore",
+    "s3transfer",
+    "urllib3",
+    "httpx2",
+    "httpcore",
+    "awscrt",
+    "strands",
+)
+
+
 class RequestIdFilter(logging.Filter):
     """Adds the current request ID unless the caller already supplied one."""
 
@@ -63,3 +75,8 @@ def configure_logging(level: str) -> None:
         uvicorn_logger.handlers = []
         uvicorn_logger.propagate = True
     logging.getLogger("uvicorn.access").disabled = True
+    # SDK and HTTP-client loggers print request and response bodies at DEBUG (botocore:
+    # DynamoDB items holding session tokens) and URLs at INFO (httpx2). They are capped at
+    # WARNING whatever the app's level, so a debug setting can never write a secret.
+    for name in _PAYLOAD_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)

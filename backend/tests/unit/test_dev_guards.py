@@ -40,17 +40,44 @@ def test_dynamodb_local_endpoint_forbidden_in_prod() -> None:
         Settings(env=Environment.PROD, dynamodb_endpoint_url="http://127.0.0.1:8000")
 
 
-def test_dev_tenant_header_ignored_in_prod(
-    bedrock_stub: tuple["BedrockRuntimeClient", Stubber], unreachable_dynamodb: "DynamoDBClient"
+@pytest.mark.parametrize("env", [Environment.DEV, Environment.PROD])
+def test_without_sign_in_configured_nothing_is_reachable(
+    env: Environment,
+    bedrock_stub: tuple["BedrockRuntimeClient", Stubber],
+    unreachable_dynamodb: "DynamoDBClient",
 ) -> None:
-    # Storage is unreachable: a 401 proves the request stopped before any DB call.
+    # The old X-Dev-Tenant-Id header is gone in every environment. Storage is unreachable:
+    # a 401 proves the request stopped before any DB call.
     app = create_app(
-        Settings(env=Environment.PROD),
-        bedrock_runtime=bedrock_stub[0],
-        dynamodb=unreachable_dynamodb,
+        Settings(env=env), bedrock_runtime=bedrock_stub[0], dynamodb=unreachable_dynamodb
     )
     with TestClient(app) as client:
         response = client.get("/v1/agents", headers={"X-Dev-Tenant-Id": "acme"})
 
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Authentication is not configured."
+
+
+def test_prod_requires_https_redirect_when_sign_in_is_configured() -> None:
+    with pytest.raises(ValidationError, match="https in prod"):
+        Settings(
+            env=Environment.PROD,
+            auth_user_pool_id="us-east-1_Abc123",
+            auth_client_id="abc123",
+            auth_domain_url="https://x.auth.us-east-1.amazoncognito.com",
+            auth_redirect_uri="http://example.com/auth/callback",
+        )
+
+
+def test_auth_settings_are_all_or_nothing() -> None:
+    with pytest.raises(ValidationError, match="go together"):
+        Settings(auth_user_pool_id="us-east-1_Abc123")
+
+
+def test_user_pool_must_be_in_the_configured_region() -> None:
+    with pytest.raises(ValidationError, match="different region"):
+        Settings(
+            auth_user_pool_id="eu-west-1_Abc123",
+            auth_client_id="abc123",
+            auth_domain_url="https://x.auth.eu-west-1.amazoncognito.com",
+        )

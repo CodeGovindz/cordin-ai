@@ -1,5 +1,7 @@
 # Runbook: streaming test chat (Task 4)
 
+> **Superseded for sign-in (Task 5b):** the `X-Dev-Tenant-Id` header is gone. Sign in in a browser as described in [task-05b-sessions.md](task-05b-sessions.md); the demo commands below that send the header now return 401.
+
 Prerequisites: the Task 3 setup (DynamoDB Local) and AWS sign-in
 (`aws login --profile cordin-dev`). Each chat costs a fraction of a cent on Nova 2 Lite.
 

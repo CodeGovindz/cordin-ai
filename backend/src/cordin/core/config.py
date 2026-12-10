@@ -47,21 +47,55 @@ class Settings(BaseSettings):
         default=None, pattern=r"^http://(127\.0\.0\.1|localhost):\d{2,5}$"
     )
 
+    # ---------------------------------------------------------------- sign-in (ADR-0003)
+    # Cognito identifiers are not secret. The app client's secret is read from Cognito at
+    # startup (DescribeUserPoolClient), never from configuration.
+    auth_user_pool_id: str | None = Field(
+        default=None, pattern=r"^[a-z]{2}(-[a-z]+)+-\d_[A-Za-z0-9]{1,55}$"
+    )
+    auth_client_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,128}$")
+    # Managed Login base URL, e.g. https://cordin-dev-auth.auth.us-east-1.amazoncognito.com
+    auth_domain_url: str | None = Field(
+        default=None, pattern=r"^https://[a-z0-9-]{1,63}\.auth\.[a-z0-9-]+\.amazoncognito\.com$"
+    )
+    auth_redirect_uri: str = Field(
+        default="http://localhost:8000/auth/callback", pattern=r"^https?://[^\s?#]+$"
+    )
+    auth_post_logout_uri: str = Field(
+        default="http://localhost:8000/", pattern=r"^https?://[^\s?#]+$"
+    )
+    session_idle_minutes: int = Field(default=480, ge=5, le=24 * 60)
+    # Cannot outlive the refresh token (7 days in AuthStack); rotation does not extend it.
+    session_absolute_hours: int = Field(default=168, ge=1, le=168)
+
     @model_validator(mode="after")
     def _no_local_endpoint_in_prod(self) -> Self:
         if self.env is Environment.PROD and self.dynamodb_endpoint_url is not None:
             raise ValueError("dynamodb_endpoint_url (DynamoDB Local) is not allowed in prod")
         return self
 
+    @model_validator(mode="after")
+    def _auth_all_or_nothing(self) -> Self:
+        given = [self.auth_user_pool_id, self.auth_client_id, self.auth_domain_url]
+        if any(v is not None for v in given) and not all(v is not None for v in given):
+            raise ValueError("auth_user_pool_id, auth_client_id and auth_domain_url go together")
+        if (
+            self.env is Environment.PROD
+            and self.auth_enabled
+            and not self.auth_redirect_uri.startswith("https://")
+        ):
+            raise ValueError("auth_redirect_uri must use https in prod")
+        if self.auth_user_pool_id and not self.auth_user_pool_id.startswith(f"{self.aws_region}_"):
+            raise ValueError("auth_user_pool_id is in a different region than aws_region")
+        return self
+
+    @property
+    def auth_enabled(self) -> bool:
+        return self.auth_user_pool_id is not None
+
     @property
     def docs_enabled(self) -> bool:
         """Interactive API docs are a development aid; they are off in production."""
-        return self.env is not Environment.PROD
-
-    @property
-    def dev_tenant_header_enabled(self) -> bool:
-        """Until Task 5 adds real authentication, outside production the tenant comes
-        from the X-Dev-Tenant-Id header. In production there is no way to supply one."""
         return self.env is not Environment.PROD
 
     @property

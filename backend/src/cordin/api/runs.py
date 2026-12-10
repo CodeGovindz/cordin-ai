@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cordin.api.agents import AgentId
-from cordin.api.tenancy import CurrentTenant
+from cordin.api.security import CurrentTenant
 from cordin.core.errors import ErrorResponse
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
 from cordin.repositories.runs import RunRepository

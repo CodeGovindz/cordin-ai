@@ -2,8 +2,9 @@ import os
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from botocore.stub import Stubber
@@ -13,7 +14,16 @@ from fastapi.testclient import TestClient
 from cordin.core.config import Environment, Settings
 from cordin.main import create_app
 from cordin.repositories.agents import AgentRepository
+from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.table import create_table
+from tests.support.auth import (
+    FakeClock,
+    FakeCognito,
+    SignedIn,
+    browser,
+    build_auth_service,
+    sign_in,
+)
 from tests.support.bedrock import MODEL_ID, offline_runtime_client
 from tests.support.dynamodb import TABLE, LocalDynamo, local_client, running_dynamodb_local
 
@@ -134,13 +144,61 @@ def client(app: FastAPI) -> Iterator[TestClient]:
         yield test_client
 
 
+# ----------------------------------------------------------------------- sign-in
+
+
 @pytest.fixture
-def api(
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def cognito(clock: FakeClock) -> FakeCognito:
+    return FakeCognito(clock=clock)
+
+
+@pytest.fixture
+def sessions(dynamodb_local: LocalDynamo) -> SessionRepository:
+    return SessionRepository(dynamodb_local.client, TABLE)
+
+
+def make_auth_app(
+    settings: Settings,
+    bedrock: "BedrockRuntimeClient",
+    dynamodb: LocalDynamo,
+    cognito: FakeCognito,
+    **kwargs: Any,
+) -> FastAPI:
+    sessions = SessionRepository(dynamodb.client, TABLE)
+    service = build_auth_service(
+        cognito, sessions, idle=timedelta(hours=8), absolute=timedelta(days=7)
+    )
+    return create_app(
+        settings, bedrock_runtime=bedrock, dynamodb=dynamodb.client, auth_service=service, **kwargs
+    )
+
+
+@pytest.fixture
+def auth_app(
     settings: Settings,
     bedrock_stub: tuple["BedrockRuntimeClient", Stubber],
     dynamodb_local: LocalDynamo,
-) -> Iterator[TestClient]:
-    """The API backed by DynamoDB Local."""
-    app = create_app(settings, bedrock_runtime=bedrock_stub[0], dynamodb=dynamodb_local.client)
-    with TestClient(app) as test_client:
+    cognito: FakeCognito,
+) -> FastAPI:
+    """The API backed by DynamoDB Local, with sign-in against the fake Cognito."""
+    return make_auth_app(settings, bedrock_stub[0], dynamodb_local, cognito)
+
+
+@pytest.fixture
+def api(auth_app: FastAPI) -> Iterator[TestClient]:
+    """A browser that has not signed in."""
+    with browser(auth_app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def user(auth_app: FastAPI, cognito: FakeCognito) -> Iterator[SignedIn]:
+    """A signed-in browser with its own (personal) tenant."""
+    signed_in = sign_in(auth_app, cognito)
+    with signed_in.client:
+        yield signed_in

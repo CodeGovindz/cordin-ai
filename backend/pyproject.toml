@@ -9,7 +9,9 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "boto3[crt]>=1.44.18",
     "fastapi>=0.165.0",
+    "httpx2>=2.17.0",
     "pydantic-settings>=2.16.3",
+    "pyjwt[crypto]>=2.10",
     "strands-agents>=1.69.0",
     "uvicorn[standard]>=0.55.0",
 ]
@@ -20,8 +22,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "boto3-stubs[bedrock-runtime,dynamodb]>=1.44.20",
-    "httpx2>=2.17.0",
+    "boto3-stubs[bedrock-runtime,cognito-idp,dynamodb]>=1.44.20",
     "hypothesis>=6.170.33",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",

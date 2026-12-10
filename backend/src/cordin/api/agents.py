@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, Path, Query, Response
 from pydantic import BaseModel
 
 from cordin.api.deps import Agents
-from cordin.api.tenancy import CurrentTenant
+from cordin.api.security import CurrentTenant
 from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredError
 from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec
 from cordin.domain.models import ModelRef
