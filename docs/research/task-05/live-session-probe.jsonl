@@ -1,0 +1,5 @@
+{"at": "2026-12-10T17:34:14.244599+00:00", "kind": "probe_started", "user_sub": "84f84478-0021-7088-c35c-2a4dd3ea900f", "session_ended": true}
+{"at": "2026-12-10T17:34:14.593870+00:00", "kind": "refresh_token_auth", "refused": true, "code": "NotAuthorizedException", "message": "Unable to verify secret hash for client 52dpuec7pk4k5qvv1t2o6bs1l8"}
+{"at": "2026-12-10T17:34:16.750956+00:00", "kind": "token_endpoint_refresh", "status": 200, "new_refresh_token": true, "returned": ["access_token", "id_token", "refresh_token"]}
+{"at": "2026-12-10T17:34:52.850392+00:00", "kind": "old_refresh_token_after_grace", "status": 400, "error": "invalid_grant"}
+{"at": "2026-12-10T17:34:57.170061+00:00", "kind": "revocation", "user_info_before": 200, "revoke_status": 200, "refresh_after_revoke": 400, "refresh_error": "invalid_grant", "user_info_after": 401}

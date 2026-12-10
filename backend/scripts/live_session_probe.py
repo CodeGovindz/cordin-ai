@@ -18,6 +18,9 @@ Only outcomes are printed and recorded; no token is printed.
     uv run python scripts/live_session_probe.py
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import sys
 import time
@@ -84,12 +87,18 @@ def main() -> None:
     )
     record("probe_started", user_sub=user_sub, session_ended=True)
 
-    # 1. The user-pool API refresh flow is not enabled for this client.
+    # 1. The user-pool API refresh flow is not enabled for this client. A correct
+    # SECRET_HASH (HMAC of username + client ID; the username is the sub in an
+    # email-sign-in pool) so that only the flow setting can cause a refusal.
+    digest = hmac.new(secret.encode(), (user_sub + client_id).encode(), hashlib.sha256).digest()
     try:
         idp.initiate_auth(
             ClientId=client_id,
             AuthFlow="REFRESH_TOKEN_AUTH",
-            AuthParameters={"REFRESH_TOKEN": original, "SECRET_HASH": "unused"},
+            AuthParameters={
+                "REFRESH_TOKEN": original,
+                "SECRET_HASH": base64.b64encode(digest).decode(),
+            },
         )
         record("refresh_token_auth", refused=False)
     except ClientError as exc:
