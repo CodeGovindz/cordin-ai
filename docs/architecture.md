@@ -77,7 +77,7 @@ flowchart TB
 | Consent Portal covers our per-user OAuth flow, both ahead of a chat and inside one | **Validated** (R2b F13, F15) | R2b browser tests |
 | Consent URL reaches the UI as a structured `consent_required` run event, not through model text | Accepted design, required (R2b F15) | Task 8, Task 10b |
 | BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
-| Endpoint / snapshot retention cost | **Unvalidated** | R1 |
+| Harness versions, pre-built endpoints and pointer-based rollback (ADR-0002); retained versions and endpoints cost nothing idle | **Validated** (R1; Cost Explorer: $0.00 AgentCore on idle days 2026-12-10/11) | ADR-0002 |
 | Google sign-in through Cognito; connections stay per Cognito sub | **Validated** (R2c F17) | R2c G1 |
 | Cognito account linking (keeps one sub, so connections carry over) | **Validated**, only before the Google identity's first sign-in (R2c F18) | R2c G2 |
 | Federated `email` never mapped onto a linkable account's `email`; no automatic linking by email | **Validated** live (Task 5c: linked Google sign-in kept the account's email; Google's address only in `custom:google_email`) | `docs/research/task-05/findings-5c.md` |
