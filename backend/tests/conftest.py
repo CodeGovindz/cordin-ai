@@ -16,6 +16,7 @@ from cordin.main import create_app
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.table import create_table
+from cordin.repositories.workspaces import WorkspaceRepository
 from tests.support.auth import (
     FakeClock,
     FakeCognito,
@@ -170,8 +171,9 @@ def make_auth_app(
     **kwargs: Any,
 ) -> FastAPI:
     sessions = SessionRepository(dynamodb.client, TABLE)
+    workspaces = WorkspaceRepository(dynamodb.client, TABLE)
     service = build_auth_service(
-        cognito, sessions, idle=timedelta(hours=8), absolute=timedelta(days=7)
+        cognito, sessions, workspaces, idle=timedelta(hours=8), absolute=timedelta(days=7)
     )
     return create_app(
         settings, bedrock_runtime=bedrock, dynamodb=dynamodb.client, auth_service=service, **kwargs

@@ -3,6 +3,7 @@
 Run locally:  uv run uvicorn cordin.main:create_app --factory --no-access-log
 """
 
+from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -11,11 +12,12 @@ import httpx2
 from fastapi import FastAPI
 
 from cordin import __version__
-from cordin.api import agents, auth, health, runs
+from cordin.api import agents, auth, health, runs, workspaces
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
+from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.bedrock import create_runtime_client
 from cordin.integrations.cognito import (
     CognitoConfig,
@@ -29,6 +31,7 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
+from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.runners.base import Runner
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
@@ -70,8 +73,9 @@ def create_app(
     app.state.agent_repository = AgentRepository(dynamodb, settings.dynamodb_table)
     app.state.run_repository = RunRepository(dynamodb, settings.dynamodb_table)
     sessions = SessionRepository(dynamodb, settings.dynamodb_table)
+    app.state.workspaces = WorkspaceRepository(dynamodb, settings.dynamodb_table)
     if auth_service is None and settings.auth_enabled:
-        auth_service = build_auth_service(settings, sessions)
+        auth_service = build_auth_service(settings, sessions, app.state.workspaces)
     app.state.auth = auth_service
     app.state.test_chat = TestChatService(
         app.state.agent_repository,
@@ -85,12 +89,24 @@ def create_app(
     if settings.deep_health_enabled:
         app.include_router(health.deep_router)
     app.include_router(auth.router)
+    app.include_router(workspaces.router)
     app.include_router(agents.router)
     app.include_router(runs.router)
     return app
 
 
-def build_auth_service(settings: Settings, sessions: SessionRepository) -> AuthService:
+def default_workspace_provisioner(
+    repo: WorkspaceRepository,
+) -> "Callable[[str, str | None], str]":
+    def provision(user_sub: str, email: str | None) -> str:
+        return repo.ensure_default(user_sub, email, DEFAULT_WORKSPACE_NAME)
+
+    return provision
+
+
+def build_auth_service(
+    settings: Settings, sessions: SessionRepository, workspaces: WorkspaceRepository
+) -> AuthService:
     """Cognito-backed sign-in. Reads the app client's secret from Cognito once, at
     startup (it is never configuration), and verifies tokens against the pool's keys."""
     pool_id, client_id, domain_url = (
@@ -116,6 +132,7 @@ def build_auth_service(settings: Settings, sessions: SessionRepository) -> AuthS
             issuer=config.issuer, client_id=client_id, keys=JwksSigningKeys(config.jwks_url)
         ),
         sessions,
+        provision=default_workspace_provisioner(workspaces),
         idle_timeout=timedelta(minutes=settings.session_idle_minutes),
         absolute_timeout=timedelta(hours=settings.session_absolute_hours),
         directory=CognitoUserDirectory(idp, pool_id),

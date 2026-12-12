@@ -119,7 +119,7 @@ class MeSession(BaseModel):
 
 class MeResponse(BaseModel):
     user: MeUser
-    tenant_id: str
+    default_workspace_id: str
     session: MeSession
 
 
@@ -128,7 +128,7 @@ def me(session: CurrentSession, response: Response) -> MeResponse:
     response.headers.update(_NO_STORE)
     return MeResponse(
         user=MeUser(id=session.user_sub, email=session.email),
-        tenant_id=session.tenant_id,
+        default_workspace_id=session.tenant_id,
         session=MeSession(expires_at=session.expires_at, csrf_token=session.csrf_token),
     )
 

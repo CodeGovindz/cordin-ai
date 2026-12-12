@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, Path, Query, Response
 from pydantic import BaseModel
 
 from cordin.api.deps import Agents
-from cordin.api.security import CurrentTenant
+from cordin.api.security import AgentReader, AgentWriter
 from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredError
 from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec
 from cordin.domain.models import ModelRef
@@ -72,13 +72,14 @@ def _expected_revision(if_match: str | None) -> int:
 
 _errors: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorResponse},
+    403: {"model": ErrorResponse},
     404: {"model": ErrorResponse},
 }
 
 
 @router.post("", status_code=HTTPStatus.CREATED, responses=_errors)
 def create_agent(
-    spec: AgentSpec, tenant: CurrentTenant, agents: Agents, response: Response
+    spec: AgentSpec, tenant: AgentWriter, agents: Agents, response: Response
 ) -> AgentResponse:
     agent = agents.create(tenant, spec)
     response.headers["ETag"] = _etag(agent)
@@ -88,7 +89,7 @@ def create_agent(
 
 @router.get("", responses=_errors)
 def list_agents(
-    tenant: CurrentTenant,
+    tenant: AgentReader,
     agents: Agents,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: Annotated[str | None, Query(max_length=512)] = None,
@@ -101,7 +102,7 @@ def list_agents(
 
 @router.get("/{agent_id}", responses=_errors)
 def get_agent(
-    agent_id: AgentId, tenant: CurrentTenant, agents: Agents, response: Response
+    agent_id: AgentId, tenant: AgentReader, agents: Agents, response: Response
 ) -> AgentResponse:
     agent = agents.get(tenant, agent_id)
     response.headers["ETag"] = _etag(agent)
@@ -119,7 +120,7 @@ def get_agent(
 def replace_agent(
     agent_id: AgentId,
     spec: AgentSpec,
-    tenant: CurrentTenant,
+    tenant: AgentWriter,
     agents: Agents,
     response: Response,
     if_match: Annotated[str | None, Header(max_length=40)] = None,
@@ -130,5 +131,5 @@ def replace_agent(
 
 
 @router.delete("/{agent_id}", status_code=HTTPStatus.NO_CONTENT, responses=_errors)
-def delete_agent(agent_id: AgentId, tenant: CurrentTenant, agents: Agents) -> None:
+def delete_agent(agent_id: AgentId, tenant: AgentWriter, agents: Agents) -> None:
     agents.delete(tenant, agent_id)

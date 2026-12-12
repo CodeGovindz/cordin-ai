@@ -4,6 +4,12 @@
 |--------|-----------------|------------------|
 | Agent  | TENANT#<tenant> | AGENT#<agent_id> |
 | Run    | TENANT#<tenant> | RUN#<run_id>     |
+| Workspace           | TENANT#<ws>                | WORKSPACE |
+| Member (by workspace) | TENANT#<ws>              | MEMBER#<sub> |
+| Member (by user)    | USER#<sub>                 | MEMBER#<ws> |
+| User's default workspace | USER#<sub>            | PROFILE |
+| Invite (by workspace) | TENANT#<ws>              | INVITE#<invite_id> |
+| Invite (by invitee) | INVITEE#<sha256 of email>  | INVITE#<ws>#<invite_id> |
 | Session (signed in) | SESSION#<sha256 of cookie> | SESSION |
 | Login in progress   | LOGIN#<sha256 of state>    | LOGIN   |
 
@@ -36,6 +42,28 @@ AGENT_SK_PREFIX: Final = "AGENT#"
 
 def run_sk(run_id: str) -> str:
     return f"RUN#{run_id}"
+
+
+WORKSPACE_SK: Final = "WORKSPACE"
+PROFILE_SK: Final = "PROFILE"
+MEMBER_SK_PREFIX: Final = "MEMBER#"
+INVITE_SK_PREFIX: Final = "INVITE#"
+
+
+def user_pk(user_sub: str) -> str:
+    return f"USER#{user_sub}"
+
+
+def member_sk(id_: str) -> str:
+    return f"{MEMBER_SK_PREFIX}{id_}"
+
+
+def invite_sk(invite_id: str) -> str:
+    return f"{INVITE_SK_PREFIX}{invite_id}"
+
+
+def invitee_pk(email_hash: str) -> str:
+    return f"INVITEE#{email_hash}"
 
 
 # Sign-in records are keyed by a SHA-256 of the browser's random value, never the value

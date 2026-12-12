@@ -1,0 +1,206 @@
+"""Cross-tenant security suite (plan: starts in Task 5, grows with every resource type).
+
+Workspace A holds one of every resource. An outsider, signed in with their own workspace,
+calls every `/v1` route aimed at A's resources: through the `X-Workspace-Id` header,
+through A's path, and with A's IDs inside their own workspace. Nothing of A's may come
+back, and nothing of A's may change.
+
+`test_every_v1_route_is_covered` fails when a route is added without a case here, so
+the suite has to grow with the API.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx2 import Response
+
+from cordin.api.security import WORKSPACE_HEADER
+from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
+from cordin.repositories.runs import RunRepository
+from tests.db.test_workspaces_api import invite_and_join
+from tests.support.agents import spec_payload
+from tests.support.auth import FakeCognito, SignedIn, sign_in
+from tests.support.dynamodb import TABLE, LocalDynamo
+
+
+@dataclass
+class Victim:
+    owner: SignedIn
+    member: SignedIn
+    workspace_id: str
+    agent_id: str
+    run_id: str
+    invite_id: str
+
+    @property
+    def secrets(self) -> list[str]:
+        return [self.agent_id, self.run_id, self.invite_id, self.member.sub, "Acme secret"]
+
+
+@pytest.fixture
+def victim(auth_app: FastAPI, cognito: FakeCognito, dynamodb_local: LocalDynamo) -> Victim:
+    owner = sign_in(auth_app, cognito)
+    ws = owner.client.post("/v1/workspaces", json={"name": "Acme secret"}).json()["id"]
+    owner.client.headers[WORKSPACE_HEADER] = ws
+    agent = owner.client.post("/v1/agents", json=spec_payload(name="Acme secret agent")).json()
+    run = Run(
+        id=new_run_id(),
+        tenant_id=ws,
+        agent_id=agent["id"],
+        agent_revision=1,
+        kind=RunKind.TEST_CHAT,
+        runner="local",
+        status=RunStatus.RUNNING,
+        started_at=datetime.now(UTC),
+    )
+    RunRepository(dynamodb_local.client, TABLE).create(run)
+    member = invite_and_join(owner, auth_app, cognito, "builder", workspace=ws)
+    invite = owner.client.post(
+        f"/v1/workspaces/{ws}/invites", json={"email": "pending@example.com", "role": "viewer"}
+    ).json()
+    return Victim(owner, member, ws, agent["id"], run.id, invite["id"])
+
+
+@pytest.fixture
+def outsider(auth_app: FastAPI, cognito: FakeCognito) -> TestClient:
+    return sign_in(auth_app, cognito).client
+
+
+Attack = Callable[[TestClient, Victim], list[Response]]
+
+
+def both_ways(
+    method: str, path: str, *, headers: dict[str, str] | None = None, **kwargs: object
+) -> Attack:
+    """Aimed at A through the header, and with A's IDs inside the outsider's workspace."""
+
+    def attack(c: TestClient, v: Victim) -> list[Response]:
+        url = path.format(agent=v.agent_id, run=v.run_id)
+        extra = headers or {}
+        return [
+            c.request(method, url, headers={**extra, WORKSPACE_HEADER: v.workspace_id}, **kwargs),  # type: ignore[arg-type]
+            c.request(method, url, headers=extra, **kwargs),  # type: ignore[arg-type]
+        ]
+
+    return attack
+
+
+def via_path(method: str, path: str, **kwargs: object) -> Attack:
+    def attack(c: TestClient, v: Victim) -> list[Response]:
+        url = path.format(ws=v.workspace_id, member=v.member.sub, invite=v.invite_id)
+        return [c.request(method, url, **kwargs)]  # type: ignore[arg-type]
+
+    return attack
+
+
+def accept_victims_invite(c: TestClient, v: Victim) -> list[Response]:
+    return [c.post(f"/v1/me/invites/{v.invite_id}/accept")]
+
+
+ATTACKS: dict[tuple[str, str], Attack] = {
+    ("GET", "/v1/agents"): both_ways("GET", "/v1/agents"),
+    ("POST", "/v1/agents"): both_ways("POST", "/v1/agents", json=spec_payload()),
+    ("GET", "/v1/agents/{agent_id}"): both_ways("GET", "/v1/agents/{agent}"),
+    ("PUT", "/v1/agents/{agent_id}"): both_ways(
+        "PUT", "/v1/agents/{agent}", json=spec_payload(name="pwned"), headers={"If-Match": '"1"'}
+    ),
+    ("DELETE", "/v1/agents/{agent_id}"): both_ways("DELETE", "/v1/agents/{agent}"),
+    ("POST", "/v1/agents/{agent_id}/test-chat"): both_ways(
+        "POST", "/v1/agents/{agent}/test-chat", json={"message": "x"}
+    ),
+    ("GET", "/v1/runs/{run_id}"): both_ways("GET", "/v1/runs/{run}"),
+    ("GET", "/v1/workspaces/{workspace_id}"): via_path("GET", "/v1/workspaces/{ws}"),
+    ("GET", "/v1/workspaces/{workspace_id}/members"): via_path(
+        "GET", "/v1/workspaces/{ws}/members"
+    ),
+    ("PATCH", "/v1/workspaces/{workspace_id}/members/{user_id}"): via_path(
+        "PATCH", "/v1/workspaces/{ws}/members/{member}", json={"role": "owner"}
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/members/{user_id}"): via_path(
+        "DELETE", "/v1/workspaces/{ws}/members/{member}"
+    ),
+    ("POST", "/v1/workspaces/{workspace_id}/invites"): via_path(
+        "POST", "/v1/workspaces/{ws}/invites", json={"email": "me@example.com", "role": "owner"}
+    ),
+    ("GET", "/v1/workspaces/{workspace_id}/invites"): via_path(
+        "GET", "/v1/workspaces/{ws}/invites"
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/invites/{invite_id}"): via_path(
+        "DELETE", "/v1/workspaces/{ws}/invites/{invite}"
+    ),
+    ("POST", "/v1/me/invites/{invite_id}/accept"): accept_victims_invite,
+}
+
+# Routes that act only on the caller's own account, with no tenant-owned input.
+OWN_ACCOUNT_ONLY = {
+    ("GET", "/v1/me"),
+    ("GET", "/v1/me/identities"),
+    ("POST", "/v1/me/identities/google"),
+    ("DELETE", "/v1/me/identities/google"),
+    ("GET", "/v1/me/invites"),
+    ("GET", "/v1/workspaces"),
+    ("POST", "/v1/workspaces"),
+}
+
+
+def test_every_v1_route_is_covered(auth_app: FastAPI) -> None:
+    # FastAPI 0.165 nests included routers, so app.routes does not list them flat; the
+    # OpenAPI document does. (Hidden routes would escape this check: none is under /v1,
+    # and test_no_hidden_v1_routes keeps it so.)
+    paths = auth_app.openapi()["paths"]
+    routes = {
+        (method.upper(), path)
+        for path, operations in paths.items()
+        if path.startswith("/v1")
+        for method in operations
+    }
+    missing = routes - set(ATTACKS) - OWN_ACCOUNT_ONLY
+    stale = (set(ATTACKS) | OWN_ACCOUNT_ONLY) - routes
+    assert not missing, f"add a cross-tenant case for: {sorted(missing)}"
+    assert not stale, f"remove cases for routes that no longer exist: {sorted(stale)}"
+
+
+def test_no_hidden_v1_routes() -> None:
+    """A route hidden from OpenAPI would escape the coverage check above."""
+    src = Path(__file__).resolve().parents[2] / "src" / "cordin"
+    for path in src.rglob("*.py"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "include_in_schema=False" in line:
+                assert '"/v1' not in line, f"{path.name}: hidden /v1 route"
+
+
+@pytest.mark.parametrize("route", sorted(ATTACKS), ids=lambda r: f"{r[0]} {r[1]}")
+def test_outsider_gets_nothing_of_another_workspace(
+    route: tuple[str, str], victim: Victim, outsider: TestClient
+) -> None:
+    for resp in ATTACKS[route](outsider, victim):
+        body = resp.text
+        for secret in victim.secrets:
+            assert secret not in body, f"{route} leaked {secret!r}: {resp.status_code} {body[:200]}"
+        if resp.status_code < 300:
+            # Only acting in the outsider's own workspace may succeed (e.g. listing it).
+            assert resp.request.headers.get(WORKSPACE_HEADER) is None, (route, resp.status_code)
+        else:
+            assert resp.status_code in (404, 422), (route, resp.status_code, body[:200])
+
+
+def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> None:
+    for attack in ATTACKS.values():
+        attack(outsider, victim)
+    owner = victim.owner.client
+
+    agent = owner.get(f"/v1/agents/{victim.agent_id}")
+    assert (agent.status_code, agent.json()["revision"]) == (200, 1)
+    assert owner.get(f"/v1/runs/{victim.run_id}").status_code == 200
+    members = owner.get(f"/v1/workspaces/{victim.workspace_id}/members").json()["items"]
+    assert {(m["user_id"], m["role"]) for m in members} == {
+        (victim.owner.sub, "owner"),
+        (victim.member.sub, "builder"),
+    }
+    invites = owner.get(f"/v1/workspaces/{victim.workspace_id}/invites").json()["items"]
+    assert [i["id"] for i in invites] == [victim.invite_id]

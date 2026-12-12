@@ -37,7 +37,7 @@ class Session:
     session_hash: str
     user_sub: str
     email: str | None
-    tenant_id: str
+    tenant_id: str  # the user's default workspace; requests may name another (5d)
     csrf_token: str = field(repr=False)
     access_token: str = field(repr=False)
     refresh_token: str = field(repr=False)
@@ -49,6 +49,9 @@ class Session:
     # The Cognito username (`cognito:username`), which admin calls need. For password
     # users in an email-sign-in pool it is a UUID; for Google-only users `google_<id>`.
     username: str = ""
+    # True only for an address Cognito verified (`email_verified`); a Google-only
+    # account's display email (custom:google_email) is not. Invites need True.
+    email_verified: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +190,7 @@ class SessionRepository:
             **self._session_key(s.session_hash),
             "user_sub": _s(s.user_sub),
             "username": _s(s.username or s.user_sub),
+            "email_verified": {"BOOL": s.email_verified},
             "tenant_id": _s(s.tenant_id),
             "csrf_token": _s(s.csrf_token),
             "access_token": _s(s.access_token),
@@ -220,4 +224,5 @@ class SessionRepository:
             # Sessions created before Task 5c have no username; for password users it
             # equals the sub in this pool.
             username=item["username"]["S"] if "username" in item else item["user_sub"]["S"],
+            email_verified=bool(item.get("email_verified", {}).get("BOOL", False)),
         )

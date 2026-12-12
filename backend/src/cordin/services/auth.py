@@ -30,7 +30,7 @@ from http import HTTPStatus
 from typing import Final
 
 from cordin.core.errors import AppError, UnauthenticatedError
-from cordin.domain.identity import personal_tenant_id
+from cordin.domain.identity import is_cognito_sub
 from cordin.integrations.cognito import (
     CognitoOAuth,
     IdentityProviderError,
@@ -114,17 +114,17 @@ def _random_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def _display_email(identity: dict[str, object]) -> str | None:
-    """A verified Cognito email; for Google-only accounts, the Google address (which never
-    becomes the profile's `email`, R2c F19)."""
+def _display_email(identity: dict[str, object]) -> tuple[str | None, bool]:
+    """(email, verified). A Cognito-verified email, else for Google-only accounts the
+    Google address (which never becomes the profile's `email`, R2c F19), unverified."""
     email = identity.get("email")
     if email and identity.get("email_verified") is True:
-        return str(email)
+        return str(email), True
     google_email = identity.get(GOOGLE_EMAIL)
     linked = parse_identities(identity.get("identities"))
     if google_email and any(i.provider == GOOGLE for i in linked):
-        return str(google_email)
-    return None
+        return str(google_email), False
+    return None, False
 
 
 def safe_return_to(value: str | None) -> str:
@@ -142,10 +142,13 @@ class AuthService:
         *,
         idle_timeout: timedelta,
         absolute_timeout: timedelta,
+        provision: "Callable[[str, str | None], str]",
         directory: UserDirectory | None = None,
         google_enabled: bool = False,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
+        # (user_sub, email) -> the user's default workspace, created on first sign-in.
+        self._provision = provision
         self._directory = directory
         self._google = google_enabled and directory is not None
         self._oauth = oauth
@@ -252,7 +255,8 @@ class AuthService:
             access = self._verifier.verify_access_token(tokens.access_token)
             if access["sub"] != identity["sub"]:
                 raise InvalidTokenError("ID and access tokens name different users")
-            tenant_id = personal_tenant_id(str(identity["sub"]))
+            if not is_cognito_sub(str(identity["sub"])):
+                raise ValueError("not a Cognito sub")
         except (InvalidTokenError, ValueError) as exc:
             logger.warning("sign-in token rejected", extra={"reason": str(exc)})
             raise LoginFailedError("Sign-in could not be verified. Start again.") from None
@@ -262,13 +266,16 @@ class AuthService:
                 pending, identity, tokens.refresh_token, session_cookie
             )
 
+        email, email_verified = _display_email(identity)
+        tenant_id = self._provision(str(identity["sub"]), email)
         session_id = _random_token()
         self._sessions.create(
             Session(
                 session_hash=secret_hash(session_id),
                 user_sub=str(identity["sub"]),
                 username=str(identity.get("cognito:username") or identity["sub"]),
-                email=_display_email(identity),
+                email=email,
+                email_verified=email_verified,
                 tenant_id=tenant_id,
                 csrf_token=_random_token(),
                 access_token=tokens.access_token,

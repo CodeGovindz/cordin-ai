@@ -66,6 +66,13 @@ class UnauthenticatedError(AppError):
     code = "unauthenticated"
 
 
+class ForbiddenError(AppError):
+    """Signed in, but the caller's role does not allow this."""
+
+    status_code = HTTPStatus.FORBIDDEN
+    code = "forbidden"
+
+
 class PreconditionFailedError(AppError):
     """The resource changed since the client read it (If-Match did not match)."""
 

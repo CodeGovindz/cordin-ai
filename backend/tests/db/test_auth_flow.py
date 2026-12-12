@@ -2,6 +2,7 @@
 client and token verification) -> DynamoDB Local. ADR-0003 decision 2."""
 
 import logging
+import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -51,7 +52,7 @@ def test_sign_in_creates_a_session_and_no_token_reaches_the_browser(
     assert me.status_code == 200
     body = me.json()
     assert body["user"] == {"id": "0f5e2b1c-1111-4222-8333-944455556666", "email": "a@example.com"}
-    assert body["tenant_id"] == "u-0f5e2b1c-1111-4222-8333-944455556666"
+    assert re.fullmatch(r"ws-[0-9a-f]{24}", body["default_workspace_id"])  # created at sign-in
     assert me.headers["cache-control"] == "no-store"
 
     seen = done.text + str(done.headers) + me.text + str(me.headers) + str(dict(client.cookies))

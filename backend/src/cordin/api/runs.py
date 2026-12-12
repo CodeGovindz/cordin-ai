@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cordin.api.agents import AgentId
-from cordin.api.security import CurrentTenant
+from cordin.api.security import AgentTester, RunReader
 from cordin.core.errors import ErrorResponse
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
 from cordin.repositories.runs import RunRepository
@@ -26,6 +26,7 @@ router = APIRouter(tags=["runs"])
 _event_adapter: TypeAdapter[RunEvent] = TypeAdapter(RunEvent)
 _errors: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorResponse},
+    403: {"model": ErrorResponse},
     404: {"model": ErrorResponse},
 }
 
@@ -79,7 +80,7 @@ def _runs(request: Request) -> RunRepository:
     response_class=StreamingResponse,
 )
 async def test_chat(
-    agent_id: AgentId, body: TestChatRequest, tenant: CurrentTenant, request: Request
+    agent_id: AgentId, body: TestChatRequest, tenant: AgentTester, request: Request
 ) -> StreamingResponse:
     service = _service(request)
     prepared = await service.prepare(tenant, agent_id)
@@ -97,7 +98,7 @@ async def test_chat(
 
 @router.get("/v1/runs/{run_id}", responses=_errors)
 async def get_run(
-    run_id: Annotated[str, Path(pattern=RUN_ID_PATTERN)], tenant: CurrentTenant, request: Request
+    run_id: Annotated[str, Path(pattern=RUN_ID_PATTERN)], tenant: RunReader, request: Request
 ) -> RunResponse:
     run = await anyio.to_thread.run_sync(_runs(request).get, tenant, run_id)
     return RunResponse.of(run)

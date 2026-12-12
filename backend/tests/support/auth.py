@@ -23,6 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from cordin.api.security import CSRF_HEADER
+from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.cognito import (
     CognitoConfig,
     CognitoOAuth,
@@ -38,6 +39,7 @@ from cordin.integrations.cognito_admin import (
     UserNotFoundError,
 )
 from cordin.repositories.sessions import SessionRepository
+from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.services.auth import AuthService
 
 REGION = "us-east-1"
@@ -333,6 +335,7 @@ class FakeCognito:
 def build_auth_service(
     fake: FakeCognito,
     sessions: SessionRepository,
+    workspaces: WorkspaceRepository,
     *,
     idle: timedelta,
     absolute: timedelta,
@@ -353,6 +356,7 @@ def build_auth_service(
             issuer=ISSUER, client_id=CLIENT_ID, keys=StaticSigningKeys(JWKS), clock=fake.clock
         ),
         sessions,
+        provision=lambda sub, email: workspaces.ensure_default(sub, email, DEFAULT_WORKSPACE_NAME),
         idle_timeout=idle,
         absolute_timeout=absolute,
         directory=fake.directory,
@@ -397,5 +401,8 @@ def sign_in(
     body = me.json()
     client.headers[CSRF_HEADER] = body["session"]["csrf_token"]
     return SignedIn(
-        client=client, sub=sub, tenant_id=body["tenant_id"], csrf=body["session"]["csrf_token"]
+        client=client,
+        sub=sub,
+        tenant_id=body["default_workspace_id"],
+        csrf=body["session"]["csrf_token"],
     )

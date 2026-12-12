@@ -19,6 +19,7 @@ from cordin.core.config import Settings
 from cordin.integrations.cognito_admin import GOOGLE, GOOGLE_EMAIL, LinkedIdentity
 from cordin.main import create_app
 from cordin.repositories.sessions import SessionRepository
+from cordin.repositories.workspaces import WorkspaceRepository
 from tests.support.auth import (
     FakeClock,
     FakeCognito,
@@ -87,6 +88,7 @@ def test_google_off_means_no_google_sign_in(
     service = build_auth_service(
         cognito,
         SessionRepository(dynamodb_local.client, TABLE),
+        WorkspaceRepository(dynamodb_local.client, TABLE),
         idle=timedelta(hours=8),
         absolute=timedelta(days=7),
         google=False,
@@ -108,7 +110,7 @@ def test_first_google_sign_in_is_its_own_account(auth_app: FastAPI, cognito: Fak
     me = client.get("/v1/me").json()
     profile = cognito.directory.users[f"google_{GOOGLE_ID}"]
     assert me["user"] == {"id": profile.sub, "email": GMAIL}  # from custom:google_email
-    assert me["tenant_id"] == f"u-{profile.sub}"
+    assert me["default_workspace_id"].startswith("ws-")
     assert "email" not in profile.attributes  # Google's email never lands on `email`
     assert client.get("/v1/me/identities").json() == {"password": False, "google": True}
 
@@ -145,7 +147,7 @@ def test_link_google_then_google_signs_in_as_the_same_account(
 
     again = google_sign_in(auth_app, cognito).get("/v1/me").json()
     assert again["user"]["id"] == user.sub
-    assert again["tenant_id"] == user.tenant_id
+    assert again["default_workspace_id"] == user.tenant_id
     # R2c F19 fix: the linked Google sign-in did not rename the account.
     assert again["user"]["email"] == native_email
     assert native.attributes["email"] == native_email
