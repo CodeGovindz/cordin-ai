@@ -46,6 +46,19 @@ def _clear_cookie(response: Response, name: str) -> None:
     response.delete_cookie(name, path="/", secure=True, httponly=True, samesite="lax")
 
 
+class HomeResponse(BaseModel):
+    service: str
+    sign_in: str
+    me: str
+
+
+@router.get("/", include_in_schema=False)
+def home() -> HomeResponse:
+    """Where Cognito sends the browser after sign-out (AuthStack logout URL). Replaced by
+    the frontend later; until then it says where to go next."""
+    return HomeResponse(service="cordin-api", sign_in="/auth/login", me="/v1/me")
+
+
 @router.get("/auth/login", status_code=HTTPStatus.FOUND, responses=_errors)
 def login(
     request: Request,

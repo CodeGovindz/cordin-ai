@@ -77,8 +77,8 @@ flowchart TB
 | Endpoint / snapshot retention cost | **Unvalidated** | R1 |
 | Google sign-in through Cognito; connections stay per Cognito sub | **Validated** (R2c F17) | R2c G1 |
 | Cognito account linking (keeps one sub, so connections carry over) | **Validated**, only before the Google identity's first sign-in (R2c F18) | R2c G2 |
-| Federated `email` never mapped onto a linkable account's `email`; no automatic linking by email | Accepted design, required (R2c F19: a linked sign-in renamed the local account) | ADR-0003, Task 5 |
+| Federated `email` never mapped onto a linkable account's `email`; no automatic linking by email | **Validated** live (Task 5c: linked Google sign-in kept the account's email; Google's address only in `custom:google_email`) | `docs/research/task-05/findings-5c.md` |
 | Linking and unlinking are explicit account events; ownership keys on Cognito sub, never on email | Accepted design, required (R2c F20, F21) | ADR-0003, Task 5 |
-| Product linking flow: delete-then-link by the backend vs pre sign-up trigger | **Open** | ADR-0003 |
+| Product linking flow: delete-then-link by the backend, only for a profile created by that sign-in, in the same browser session | **Validated** live and offline (`tests/db/test_google_linking.py`) | Task 5c |
 
 Out of v1 and unvalidated by choice: Microsoft Entra on-behalf-of (no M365 tenant).

@@ -372,3 +372,11 @@ def test_no_token_or_cookie_value_is_logged(
     assert "signed out" in logged
     for secret in [*cognito.issued, raw, signed.csrf]:
         assert secret not in logged
+
+
+def test_post_logout_landing_page_exists(api: TestClient) -> None:
+    """Cognito's logout redirect goes to `/`; it must not be a 404."""
+    resp = api.get("/")
+
+    assert resp.status_code == 200
+    assert resp.json()["sign_in"] == "/auth/login"
