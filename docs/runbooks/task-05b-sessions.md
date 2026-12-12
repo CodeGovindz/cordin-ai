@@ -68,3 +68,27 @@ uv run python scripts/live_session_probe.py
 `tests/db/test_auth_flow.py` runs the whole flow offline: the production HTTP client and
 token verification against `tests/support/auth.py` (a fake Cognito that signs RS256
 tokens, binds codes to PKCE and rotates refresh tokens), with sessions in DynamoDB Local.
+
+## Google sign-in and linking (Task 5c)
+
+| Route | What it does |
+|---|---|
+| `GET /auth/login?provider=google` | Straight to Google (skips Cognito's page). A first Google sign-in is its own account (`google_<id>` profile). |
+| `GET /v1/me/identities` | `{"password": bool, "google": bool}` for this account. |
+| `POST /v1/me/identities/google?return_to=/path` | Needs CSRF. Returns `redirect_url`; navigate to it. Google signs in, and `/auth/callback` links that Google identity to the signed-in account. No new session: the current one continues. |
+| `DELETE /v1/me/identities/google` | Needs CSRF. Unlinks Google and clears `custom:google_email`. The next Google sign-in is a new, separate account (R2c F20, F21). |
+
+Linking rules (`services/auth.py`):
+- The callback must arrive in the same browser session that started linking.
+- The Google profile is deleted and linked only if it was created by this very sign-in
+  (status `EXTERNAL_PROVIDER`, created after linking started). A Google account that
+  already has its own Cordin account is never deleted: `409 link_refused`.
+- The linking sign-in's tokens are revoked; it never becomes a session.
+- Google-only accounts cannot link or unlink Google (`409`).
+- Google's email maps only to `custom:google_email` (AuthStack), so a linked sign-in
+  leaves the account's email and password sign-in unchanged (R2c F19).
+
+The backend needs `cognito-idp:AdminGetUser`, `AdminDeleteUser`,
+`AdminLinkProviderForUser`, `AdminDisableProviderForUser` and
+`AdminDeleteUserAttributes` on the pool, plus `DescribeUserPoolClient` (Task 15 IAM).
+`scripts/auth_env.py` also sets `CORDIN_AUTH_GOOGLE_ENABLED` from the stack output.

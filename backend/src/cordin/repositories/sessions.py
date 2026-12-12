@@ -46,6 +46,9 @@ class Session:
     last_seen_at: datetime
     expires_at: datetime  # absolute end; idle expiry is computed from last_seen_at
     version: int = 1
+    # The Cognito username (`cognito:username`), which admin calls need. For password
+    # users in an email-sign-in pool it is a UUID; for Google-only users `google_<id>`.
+    username: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +58,10 @@ class PendingLogin:
     nonce: str = field(repr=False)
     return_to: str
     expires_at: datetime
+    started_at: datetime
+    # "sign_in", or "link_google": add the Google identity to the session below.
+    purpose: str = "sign_in"
+    link_session_hash: str | None = None
 
 
 def _s(value: str) -> "AttributeValueTypeDef":
@@ -133,6 +140,13 @@ class SessionRepository:
                 "nonce": _s(login.nonce),
                 "return_to": _s(login.return_to),
                 "expires_at": _ts(login.expires_at),
+                "started_at": _ts(login.started_at),
+                "purpose": _s(login.purpose),
+                **(
+                    {"link_session_hash": _s(login.link_session_hash)}
+                    if login.link_session_hash
+                    else {}
+                ),
                 TTL_ATTRIBUTE: _epoch(login.expires_at),
             },
             ConditionExpression="attribute_not_exists(#pk)",
@@ -155,6 +169,11 @@ class SessionRepository:
             nonce=item["nonce"]["S"],
             return_to=item["return_to"]["S"],
             expires_at=_read_ts(item, "expires_at"),
+            started_at=_read_ts(item, "started_at"),
+            purpose=item["purpose"]["S"],
+            link_session_hash=item["link_session_hash"]["S"]
+            if "link_session_hash" in item
+            else None,
         )
 
     # ------------------------------------------------------------------ mapping
@@ -167,6 +186,7 @@ class SessionRepository:
         item: dict[str, AttributeValueTypeDef] = {
             **self._session_key(s.session_hash),
             "user_sub": _s(s.user_sub),
+            "username": _s(s.username or s.user_sub),
             "tenant_id": _s(s.tenant_id),
             "csrf_token": _s(s.csrf_token),
             "access_token": _s(s.access_token),
@@ -197,4 +217,7 @@ class SessionRepository:
             last_seen_at=_read_ts(item, "last_seen_at"),
             expires_at=_read_ts(item, "expires_at"),
             version=int(item["version"]["N"]),
+            # Sessions created before Task 5c have no username; for password users it
+            # equals the sub in this pool.
+            username=item["username"]["S"] if "username" in item else item["user_sub"]["S"],
         )

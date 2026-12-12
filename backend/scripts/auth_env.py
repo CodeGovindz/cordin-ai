@@ -31,6 +31,8 @@ def main() -> None:
         if key not in values:
             sys.exit(f"stack output {key} missing")
         print(f"$env:{env} = '{values[key]}'")
+    google = "true" if values.get("GoogleSignIn") == "enabled" else "false"
+    print(f"$env:CORDIN_AUTH_GOOGLE_ENABLED = '{google}'")
 
 
 if __name__ == "__main__":

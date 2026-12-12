@@ -84,20 +84,28 @@ class CognitoOAuth:
     def config(self) -> CognitoConfig:
         return self._config
 
-    def authorize_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
-        query = urlencode(
-            {
-                "response_type": "code",
-                "client_id": self._config.client_id,
-                "redirect_uri": self._config.redirect_uri,
-                "scope": " ".join(SCOPES),
-                "state": state,
-                "nonce": nonce,
-                "code_challenge": code_challenge,
-                "code_challenge_method": "S256",
-            }
-        )
-        return f"{self._config.domain_url}/oauth2/authorize?{query}"
+    def authorize_url(
+        self,
+        *,
+        state: str,
+        nonce: str,
+        code_challenge: str,
+        identity_provider: str | None = None,
+    ) -> str:
+        params = {
+            "response_type": "code",
+            "client_id": self._config.client_id,
+            "redirect_uri": self._config.redirect_uri,
+            "scope": " ".join(SCOPES),
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        if identity_provider is not None:
+            # Skips Cognito's page and goes straight to that provider.
+            params["identity_provider"] = identity_provider
+        return f"{self._config.domain_url}/oauth2/authorize?{urlencode(params)}"
 
     def logout_url(self) -> str:
         """Ends Cognito's own sign-in session too, so the next login asks again."""

@@ -24,6 +24,7 @@ from cordin.integrations.cognito import (
     TokenVerifier,
     load_client_secret,
 )
+from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.runs import RunRepository
@@ -117,4 +118,6 @@ def build_auth_service(settings: Settings, sessions: SessionRepository) -> AuthS
         sessions,
         idle_timeout=timedelta(minutes=settings.session_idle_minutes),
         absolute_timeout=timedelta(hours=settings.session_absolute_hours),
+        directory=CognitoUserDirectory(idp, pool_id),
+        google_enabled=settings.auth_google_enabled,
     )

@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     auth_post_logout_uri: str = Field(
         default="http://localhost:8000/", pattern=r"^https?://[^\s?#]+$"
     )
+    # Google sign-in and linking; AuthStack must have the Google provider (stack output).
+    auth_google_enabled: bool = False
     session_idle_minutes: int = Field(default=480, ge=5, le=24 * 60)
     # Cannot outlive the refresh token (7 days in AuthStack); rotation does not extend it.
     session_absolute_hours: int = Field(default=168, ge=1, le=168)

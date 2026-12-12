@@ -29,6 +29,14 @@ from cordin.integrations.cognito import (
     StaticSigningKeys,
     TokenVerifier,
 )
+from cordin.integrations.cognito_admin import (
+    GOOGLE,
+    GOOGLE_EMAIL,
+    DirectoryError,
+    DirectoryUser,
+    LinkedIdentity,
+    UserNotFoundError,
+)
 from cordin.repositories.sessions import SessionRepository
 from cordin.services.auth import AuthService
 
@@ -71,9 +79,98 @@ def sign(claims: dict[str, Any], *, kid: str = KID, other_key: bool = False) -> 
 
 
 @dataclass
+class Profile:
+    username: str
+    sub: str
+    status: str
+    created_at: datetime
+    identities: list[LinkedIdentity] = field(default_factory=list)
+    attributes: dict[str, str] = field(default_factory=dict)
+
+
+class FakeDirectory:
+    """Cognito user profiles, with the linking rules R2c observed (AdminLinkProviderForUser
+    refuses an identity that already has a profile)."""
+
+    def __init__(self, clock: "FakeClock") -> None:
+        self.clock = clock
+        self.users: dict[str, Profile] = {}
+        self.calls: list[str] = []
+
+    def by_sub(self, sub: str) -> Profile | None:
+        return next((u for u in self.users.values() if u.sub == sub), None)
+
+    def native(self, sub: str, email: str) -> Profile:
+        profile = self.by_sub(sub)
+        if profile is None:
+            profile = Profile(
+                username=sub,
+                sub=sub,
+                status="CONFIRMED",
+                created_at=self.clock(),
+                attributes={"email": email, "email_verified": "true"},
+            )
+            self.users[profile.username] = profile
+        return profile
+
+    def google_sign_in(self, google_id: str, email: str) -> Profile:
+        """What Cognito does when a Google identity signs in."""
+        identity = LinkedIdentity(GOOGLE, google_id)
+        profile = next((u for u in self.users.values() if identity in u.identities), None)
+        if profile is None:
+            profile = Profile(
+                username=f"google_{google_id}",
+                sub=str(uuid.uuid4()),
+                status="EXTERNAL_PROVIDER",
+                created_at=self.clock(),
+                identities=[identity],
+            )
+            self.users[profile.username] = profile
+        profile.attributes[GOOGLE_EMAIL] = email  # the only mapping (AuthStack)
+        return profile
+
+    # UserDirectory
+
+    def get_user(self, username: str) -> DirectoryUser:
+        self.calls.append("get_user")
+        profile = self.users.get(username)
+        if profile is None:
+            raise UserNotFoundError(username)
+        return DirectoryUser(
+            username=profile.username,
+            sub=profile.sub,
+            status=profile.status,
+            created_at=profile.created_at,
+            identities=tuple(profile.identities),
+        )
+
+    def delete_user(self, username: str) -> None:
+        self.calls.append("delete_user")
+        if self.users.pop(username, None) is None:
+            raise DirectoryError("UserNotFoundException")
+
+    def link_provider(self, destination_username: str, provider: str, user_id: str) -> None:
+        self.calls.append("link_provider")
+        identity = LinkedIdentity(provider, user_id)
+        if any(identity in u.identities for u in self.users.values()):
+            raise DirectoryError("InvalidParameterException")  # the source user exists
+        self.users[destination_username].identities.append(identity)
+
+    def unlink_provider(self, provider: str, user_id: str) -> None:
+        self.calls.append("unlink_provider")
+        for profile in self.users.values():
+            if LinkedIdentity(provider, user_id) in profile.identities:
+                profile.identities.remove(LinkedIdentity(provider, user_id))
+
+    def delete_attributes(self, username: str, names: list[str]) -> None:
+        self.calls.append("delete_attributes")
+        for name in names:
+            self.users[username].attributes.pop(name, None)
+
+
+@dataclass
 class _Code:
     sub: str
-    email: str
     nonce: str
     challenge: str
     redirect_uri: str
@@ -82,13 +179,13 @@ class _Code:
 @dataclass
 class _Refresh:
     sub: str
-    email: str
     family: str
 
 
 @dataclass
 class FakeCognito:
     clock: FakeClock
+    directory: FakeDirectory = field(init=False)
     codes: dict[str, _Code] = field(default_factory=dict)
     refresh_tokens: dict[str, _Refresh] = field(default_factory=dict)
     revoked_families: set[str] = field(default_factory=set)
@@ -100,18 +197,34 @@ class FakeCognito:
     wrong_signing_key: bool = False  # sign tokens with a key the pool does not publish
     issued: list[str] = field(default_factory=list)  # every token handed out
 
+    def __post_init__(self) -> None:
+        self.directory = FakeDirectory(self.clock)
+
     # ------------------------------------------------------------------ the "user"
 
     def approve(self, authorize_url: str, *, sub: str, email: str) -> str:
-        """What Cognito does after the user signs in on its page: returns the code."""
+        """A password sign-in on Cognito's page: returns the code."""
+        query = self._check(authorize_url)
+        assert "identity_provider" not in query
+        return self._code(query, self.directory.native(sub, email).sub)
+
+    def approve_google(self, authorize_url: str, *, google_id: str, email: str) -> str:
+        """A Google sign-in (the URL names the Google provider): returns the code."""
+        query = self._check(authorize_url)
+        assert query.get("identity_provider") == GOOGLE
+        return self._code(query, self.directory.google_sign_in(google_id, email).sub)
+
+    def _check(self, authorize_url: str) -> dict[str, str]:
         query = {k: v[0] for k, v in parse_qs(urlparse(authorize_url).query).items()}
         assert query["client_id"] == CLIENT_ID
         assert query["code_challenge_method"] == "S256"
         assert "cordin-gateway/invoke" in query["scope"].split()
+        return query
+
+    def _code(self, query: dict[str, str], sub: str) -> str:
         code = secrets.token_urlsafe(24)
         self.codes[code] = _Code(
             sub=sub,
-            email=email,
             nonce=query["nonce"],
             challenge=query["code_challenge"],
             redirect_uri=query["redirect_uri"],
@@ -151,25 +264,26 @@ class FakeCognito:
             if base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != code.challenge:
                 return invalid
             family = uuid.uuid4().hex
-            return self._issue(code.sub, code.email, family, nonce=code.nonce, with_id=True)
+            return self._issue(code.sub, family, nonce=code.nonce, with_id=True)
         if form.get("grant_type") == "refresh_token":
             entry = self.refresh_tokens.pop(form.get("refresh_token", ""), None)
             if (
                 entry is None
                 or entry.family in self.revoked_families
                 or entry.sub in self.disabled_users
+                or self.directory.by_sub(entry.sub) is None  # deleted user
             ):
                 return invalid
-            return self._issue(entry.sub, entry.email, entry.family, nonce=None, with_id=False)
+            return self._issue(entry.sub, entry.family, nonce=None, with_id=False)
         return httpx2.Response(400, json={"error": "unsupported_grant_type"})
 
-    def _issue(
-        self, sub: str, email: str, family: str, *, nonce: str | None, with_id: bool
-    ) -> httpx2.Response:
+    def _issue(self, sub: str, family: str, *, nonce: str | None, with_id: bool) -> httpx2.Response:
+        profile = self.directory.by_sub(sub)
+        assert profile is not None
         now = int(self.clock().timestamp())
         exp = now + int(ACCESS_TTL.total_seconds())
         refresh = secrets.token_urlsafe(32)
-        self.refresh_tokens[refresh] = _Refresh(sub=sub, email=email, family=family)
+        self.refresh_tokens[refresh] = _Refresh(sub=sub, family=family)
         bad = self.wrong_signing_key
         body: dict[str, Any] = {
             "access_token": sign(
@@ -190,26 +304,39 @@ class FakeCognito:
             "refresh_token": refresh,
         }
         if with_id:
-            body["id_token"] = sign(
-                {
-                    "iss": ISSUER,
-                    "sub": sub,
-                    "aud": CLIENT_ID,
-                    "token_use": "id",
-                    "email": email,
-                    "email_verified": True,
-                    "nonce": self.id_token_nonce or nonce,
-                    "iat": now,
-                    "exp": exp,
-                },
-                other_key=bad,
-            )
+            claims: dict[str, Any] = {
+                "iss": ISSUER,
+                "sub": sub,
+                "aud": CLIENT_ID,
+                "token_use": "id",
+                "cognito:username": profile.username,
+                "nonce": self.id_token_nonce or nonce,
+                "iat": now,
+                "exp": exp,
+            }
+            attrs = profile.attributes
+            if "email" in attrs:
+                claims["email"] = attrs["email"]
+                claims["email_verified"] = attrs.get("email_verified") == "true"
+            if GOOGLE_EMAIL in attrs:
+                claims[GOOGLE_EMAIL] = attrs[GOOGLE_EMAIL]
+            if profile.identities:
+                claims["identities"] = [
+                    {"providerName": i.provider, "userId": i.user_id, "providerType": i.provider}
+                    for i in profile.identities
+                ]
+            body["id_token"] = sign(claims, other_key=bad)
         self.issued += [v for k, v in body.items() if k.endswith("_token") and k != "token_type"]
         return httpx2.Response(200, json=body)
 
 
 def build_auth_service(
-    fake: FakeCognito, sessions: SessionRepository, *, idle: timedelta, absolute: timedelta
+    fake: FakeCognito,
+    sessions: SessionRepository,
+    *,
+    idle: timedelta,
+    absolute: timedelta,
+    google: bool = True,
 ) -> AuthService:
     config = CognitoConfig(
         region=REGION,
@@ -228,6 +355,8 @@ def build_auth_service(
         sessions,
         idle_timeout=idle,
         absolute_timeout=absolute,
+        directory=fake.directory,
+        google_enabled=google,
         clock=fake.clock,
     )
 
