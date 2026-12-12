@@ -16,6 +16,10 @@ class StageConfig:
     domain_prefix: str
     # dev may be torn down; anything holding real users is protected.
     protect_user_pool: bool
+    # Secrets Manager secret holding {"client_id", "client_secret"} of the Google OAuth
+    # client (the owner stores it with backend/scripts/set_google_secret.py). None: no
+    # Google sign-in. CloudFormation resolves it at deploy time; it is never in a template.
+    google_secret_name: str | None = None
 
 
 DEV = StageConfig(
@@ -24,6 +28,7 @@ DEV = StageConfig(
     logout_urls=("http://localhost:8000/",),
     domain_prefix="cordin-dev-auth",
     protect_user_pool=False,
+    google_secret_name="cordin/dev/google-oauth",  # noqa: S106 (a secret's name)
 )
 
 STAGES = {s.name: s for s in (DEV,)}

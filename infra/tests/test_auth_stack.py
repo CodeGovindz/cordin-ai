@@ -5,6 +5,7 @@ Synthesis only: no AWS credentials or calls.
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -97,7 +98,7 @@ def test_bff_client_is_confidential_code_flow_only(template: Template) -> None:
     # No password, SRP or choice-based sign-in APIs: passwords only reach Cognito's pages.
     # An empty or omitted list means Cognito's defaults, which include SRP.
     assert client["ExplicitAuthFlows"] == ["ALLOW_CUSTOM_AUTH"]
-    assert client["SupportedIdentityProviders"] == ["COGNITO"]
+    assert client["SupportedIdentityProviders"] == ["COGNITO", "Google"]
     assert client["PreventUserExistenceErrors"] == "ENABLED"
 
 
@@ -121,9 +122,11 @@ def test_bff_tokens_are_short_lived_revocable_and_rotated(template: Template) ->
     assert "ALLOW_REFRESH_TOKEN_AUTH" not in client["ExplicitAuthFlows"]
 
 
-def test_bff_client_cannot_write_verification_or_custom_attributes(template: Template) -> None:
+def test_bff_client_writes_only_sign_up_and_mapped_attributes(template: Template) -> None:
+    """No email_verified, no other custom attribute. custom:google_email is writable only
+    because Cognito writes IdP-mapped attributes through the client (Task 5c)."""
     client = only(template, "AWS::Cognito::UserPoolClient")
-    assert sorted(client["WriteAttributes"]) == ["email", "name"]
+    assert sorted(client["WriteAttributes"]) == ["custom:google_email", "email", "name"]
 
 
 def test_callbacks_are_the_configured_ones(template: Template) -> None:
@@ -164,3 +167,56 @@ def test_template_names_no_aws_account(monkeypatch: pytest.MonkeyPatch) -> None:
     assembly = build_app().synth()
     for path in Path(assembly.directory).glob("*.template.json"):
         assert not re.search(r"\b\d{12}\b", path.read_text()), path.name
+
+
+# ----------------------------------------------------------------- Google (Task 5c)
+
+
+def test_google_email_never_maps_onto_email(template: Template) -> None:
+    """R2c F19: a linked sign-in would otherwise rename the local account."""
+    idp = only(template, "AWS::Cognito::UserPoolIdentityProvider")
+    assert idp["ProviderType"] == "Google"
+    assert idp["AttributeMapping"] == {"custom:google_email": "email"}
+    assert idp["ProviderDetails"]["authorize_scopes"] == "openid email profile"
+
+
+def test_google_secret_is_a_deploy_time_reference(template: Template) -> None:
+    idp = only(template, "AWS::Cognito::UserPoolIdentityProvider")
+    for key in ("client_id", "client_secret"):
+        value = idp["ProviderDetails"][key]
+        assert (
+            value == f"{{{{resolve:secretsmanager:{DEV.google_secret_name}:SecretString:{key}::}}}}"
+        )
+
+
+def test_google_email_attribute_is_mutable_and_client_writable(template: Template) -> None:
+    pool = only(template, "AWS::Cognito::UserPool")
+    attribute = next(a for a in pool["Schema"] if a["Name"] == "google_email")
+    assert attribute["Mutable"] is True  # Cognito rewrites it at each Google sign-in
+    client = only(template, "AWS::Cognito::UserPoolClient")
+    assert "custom:google_email" in client["WriteAttributes"]
+    assert "custom:google_email" in client["ReadAttributes"]
+
+
+def test_client_offers_google_after_the_provider_exists(template: Template) -> None:
+    clients = template.find_resources("AWS::Cognito::UserPoolClient")
+    (client,) = clients.values()
+    assert client["Properties"]["SupportedIdentityProviders"] == ["COGNITO", "Google"]
+    providers = template.find_resources("AWS::Cognito::UserPoolIdentityProvider")
+    assert set(providers) <= set(client["DependsOn"])
+
+
+def test_no_provider_maps_any_attribute_onto_email(template: Template) -> None:
+    for resource in template.find_resources("AWS::Cognito::UserPoolIdentityProvider").values():
+        assert "email" not in resource["Properties"].get("AttributeMapping", {})
+
+
+def test_stage_without_google_has_no_provider() -> None:
+    app = cdk.App()
+    stage = replace(DEV, google_secret_name=None)
+    stack = AuthStack(app, "no-google", stage=stage, env=cdk.Environment(region=REGION))
+    t = Template.from_stack(stack)
+    t.resource_count_is("AWS::Cognito::UserPoolIdentityProvider", 0)
+    t.has_resource_properties(
+        "AWS::Cognito::UserPoolClient", {"SupportedIdentityProviders": ["COGNITO"]}
+    )

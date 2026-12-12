@@ -11,6 +11,9 @@ What is here and why:
 - One confidential app client for the backend-for-frontend (BFF): authorization code flow
   only, no password or SRP flows, so only Cognito's login pages ever see passwords.
 - The `cordin-gateway/invoke` scope that every login requests (R2b F11).
+- Google sign-in (Task 5c). Google's email maps to `custom:google_email`, never onto
+  `email`, so a linked Google sign-in cannot rename a local account (R2c F19). Nothing
+  maps onto `email` from any provider. Linking is explicit and done by the backend.
 """
 
 from typing import Any
@@ -22,6 +25,7 @@ from constructs import Construct
 from cordin_infra.config import StageConfig
 
 GATEWAY_RESOURCE_SERVER = "cordin-gateway"
+GOOGLE_EMAIL_ATTRIBUTE = "google_email"  # custom:google_email
 GATEWAY_SCOPE_NAME = "invoke"
 BFF_CLIENT_NAME = "cordin-bff"
 
@@ -47,6 +51,12 @@ class AuthStack(cdk.Stack):
                 email=cognito.StandardAttribute(required=False, mutable=True),
                 fullname=cognito.StandardAttribute(required=False, mutable=True),
             ),
+            # Mapped from Google at each Google sign-in, so it must be mutable.
+            custom_attributes={
+                GOOGLE_EMAIL_ATTRIBUTE: cognito.StringAttribute(
+                    min_len=3, max_len=256, mutable=True
+                )
+            },
             password_policy=cognito.PasswordPolicy(
                 min_length=12,
                 require_lowercase=True,
@@ -83,6 +93,32 @@ class AuthStack(cdk.Stack):
             scopes=[gateway_scope],
         )
 
+        providers = [cognito.UserPoolClientIdentityProvider.COGNITO]
+        google: cognito.UserPoolIdentityProviderGoogle | None = None
+        if stage.google_secret_name is not None:
+            secret = stage.google_secret_name
+            google = cognito.UserPoolIdentityProviderGoogle(
+                self,
+                "Google",
+                user_pool=self.user_pool,
+                # Dynamic references: CloudFormation reads the secret at deploy time. The
+                # client ID is not secret (it appears in every Google sign-in URL); it is
+                # kept with the secret so the owner enters both in one place.
+                client_id=cdk.SecretValue.secrets_manager(
+                    secret, json_field="client_id"
+                ).unsafe_unwrap(),
+                client_secret_value=cdk.SecretValue.secrets_manager(
+                    secret, json_field="client_secret"
+                ),
+                scopes=["openid", "email", "profile"],
+                attribute_mapping=cognito.AttributeMapping(
+                    custom={
+                        f"custom:{GOOGLE_EMAIL_ATTRIBUTE}": cognito.ProviderAttribute.GOOGLE_EMAIL
+                    },
+                ),
+            )
+            providers.append(cognito.UserPoolClientIdentityProvider.GOOGLE)
+
         self.bff_client = self.user_pool.add_client(
             "BffClient",
             user_pool_client_name=BFF_CLIENT_NAME,
@@ -100,7 +136,7 @@ class AuthStack(cdk.Stack):
                 callback_urls=list(stage.callback_urls),
                 logout_urls=list(stage.logout_urls),
             ),
-            supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
+            supported_identity_providers=providers,
             # Short access tokens; the BFF refreshes them server-side before each call.
             access_token_validity=cdk.Duration.minutes(15),
             id_token_validity=cdk.Duration.minutes(15),
@@ -111,15 +147,22 @@ class AuthStack(cdk.Stack):
             auth_session_validity=cdk.Duration.minutes(3),
             enable_token_revocation=True,
             prevent_user_existence_errors=True,
-            read_attributes=cognito.ClientAttributes().with_standard_attributes(
-                email=True, email_verified=True, fullname=True
-            ),
-            # Sign-up on the managed pages writes these. Nothing else is user-writable.
-            write_attributes=cognito.ClientAttributes().with_standard_attributes(
-                email=True, fullname=True
-            ),
+            read_attributes=cognito.ClientAttributes()
+            .with_standard_attributes(email=True, email_verified=True, fullname=True)
+            .with_custom_attributes(GOOGLE_EMAIL_ATTRIBUTE),
+            # Sign-up on the managed pages writes email and name. Cognito writes attributes
+            # mapped from an IdP only if the client may write them, hence
+            # custom:google_email. Users cannot write it themselves: that needs an access
+            # token with aws.cognito.signin.user.admin, which this client never requests,
+            # or the SignUp API, which needs the client secret.
+            write_attributes=cognito.ClientAttributes()
+            .with_standard_attributes(email=True, fullname=True)
+            .with_custom_attributes(GOOGLE_EMAIL_ATTRIBUTE),
         )
         self.bff_client.node.add_dependency(gateway_server)
+        if google is not None:
+            # The client may name Google only once the provider exists.
+            self.bff_client.node.add_dependency(google)
         # Disable the user-pool sign-in APIs (SRP, password, choice-based) on this client.
         # Cognito has no "none" value: an omitted or empty list means its defaults, which
         # include SRP (probed after the first deploy, 2026-12-09), and
@@ -147,6 +190,7 @@ class AuthStack(cdk.Stack):
         cdk.CfnOutput(self, "BffClientId", value=self.bff_client.user_pool_client_id)
         cdk.CfnOutput(self, "AuthBaseUrl", value=base_url)
         cdk.CfnOutput(self, "IssuerUrl", value=self.user_pool.user_pool_provider_url)
+        cdk.CfnOutput(self, "GoogleSignIn", value="enabled" if google else "disabled")
 
         # Acknowledged security-rule findings (cdk-nag), each with its reason.
         cdk.Validations.of(self.user_pool).acknowledge(
