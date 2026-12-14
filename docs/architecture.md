@@ -62,6 +62,9 @@ flowchart TB
 | Cross-tenant suite over every `/v1` route, coverage enforced from OpenAPI | Validated (`tests/db/test_cross_tenant.py`; fails when the membership check is removed) | Task 5d |
 | Invites accepted only with a Cognito-verified email; Google-only accounts cannot accept yet | Accepted design; open whether to map Google's `email_verified` | Task 5d runbook |
 | Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Accepted design | Task 10c |
+| One shared Gateway and Consent Portal; workspace enablement compiled into exact `allowedTools` selectors; Cedar ENFORCE with member-sub policies for workspace-owned targets (ADR-0004) | **Validated** (R3 F22, F23: non-members denied and filtered from `tools/list`; removal applies in ~10–15 s) | R3 spike; Task 10 |
+| Runner sends no `InvokeHarness` overrides (`tools`, `allowedTools`, `model`, `systemPrompt`, `skills`) | Accepted design, required (R3 F24: an override widened tool access) | Task 8 |
+| Connector responses trimmed in our code; target response schemas do not trim | Accepted design, required (R3 F25) | Task 10 |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
 | Tenant-scoped single-table storage; ETag/If-Match concurrency (ADR-0002a) | Validated | Task 3 tests |
