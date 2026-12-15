@@ -151,6 +151,8 @@ Runs record the manifest ID (Task 7 already plans this).
 
 ## Decisions needed from the owner
 
+Owner's answers (2026-12-15): 1 (b), 2 builders too, 3 yes. Recorded in ADR-0005.
+
 1. **Approval rule.** Every workspace starts with a single owner, so a strict
    two-person rule would stop a solo user from ever publishing. Options:
    - (a) A builder or owner publishes directly; nothing is approved.

@@ -69,7 +69,10 @@ flowchart TB
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
 | Tenant-scoped single-table storage; ETag/If-Match concurrency (ADR-0002a) | Validated | Task 3 tests |
 | Normalized run events shared by both runners; local Strands runner; SSE test chat (ADR-0002b) | Validated | Task 4 tests, live test |
-| Version pinning + deployment manifests; KB as mutable dependency | Accepted design | R4, Task 7 |
+| Version pinning + deployment manifests; KB as mutable dependency | Accepted design (ADR-0005) | R4, Task 7 |
+| Lifecycle: immutable versions, deployments approved after the `candidate` build; `require_approval` workspace setting (off by default, needs two owners); builders may roll back (ADR-0005) | Accepted design | Task 7, Task 9 |
+| Connector revisions are immutable Gateway targets with static schemas; membership and kill-switch policies stay live (ADR-0005) | Accepted design | Task 10 |
+| Drift classes D1–D5 and retention: runs 90 days, audit log 400 days, harness versions cannot be deleted (ADR-0005) | Accepted design | Task 6, Task 7, Task 10 |
 | One harness per agent | Accepted design | R1 |
 | Harness session pinning on Runtime V2 | **Validated** (R2a F1) | R2a experiments 3, 12 |
 | Harness JWT inbound: `allowedClients`, issuer, expiry, signature checks | **Validated** (R2a F2) | R2a experiments 5–10 |
