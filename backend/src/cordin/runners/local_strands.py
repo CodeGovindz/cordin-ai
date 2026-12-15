@@ -23,7 +23,7 @@ from strands.types.exceptions import MaxTokensReachedException, ModelThrottledEx
 
 from cordin.domain.agents import AgentSpec
 from cordin.domain.models import ModelRef
-from cordin.runners.base import RunnerEvent
+from cordin.runners.base import RunnerEvent, UsageMeter
 from cordin.runners.events import (
     Done,
     RunError,
@@ -146,7 +146,9 @@ class LocalStrandsRunner:
     def name(self) -> str:
         return "local_strands"
 
-    async def run(self, spec: AgentSpec, message: str) -> AsyncGenerator[RunnerEvent, None]:
+    async def run(
+        self, spec: AgentSpec, message: str, meter: UsageMeter
+    ) -> AsyncGenerator[RunnerEvent, None]:
         agent = Agent(
             model=self._model_factory(spec.model),
             system_prompt=spec.instructions,
@@ -204,6 +206,10 @@ class LocalStrandsRunner:
             cancel.set()
             with contextlib.suppress(Exception):
                 await stream.aclose()
+            # Also runs when the caller closes this generator early (client disconnect),
+            # when no Usage event can be delivered any more.
+            usage = agent.event_loop_metrics.accumulated_usage
+            meter.record(usage["inputTokens"], usage["outputTokens"])
         if not terminal_seen:
             # Strands always ends with a result event; reaching here means it did not.
             logger.error(

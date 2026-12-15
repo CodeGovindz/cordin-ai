@@ -134,6 +134,10 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         "DELETE", "/v1/workspaces/{ws}/invites/{invite}"
     ),
     ("POST", "/v1/me/invites/{invite_id}/accept"): accept_victims_invite,
+    ("GET", "/v1/workspaces/{workspace_id}/usage"): via_path("GET", "/v1/workspaces/{ws}/usage"),
+    ("PUT", "/v1/workspaces/{workspace_id}/budget"): via_path(
+        "PUT", "/v1/workspaces/{ws}/budget", json={"monthly_micro_usd": 0}
+    ),
 }
 
 # Routes that act only on the caller's own account, with no tenant-owned input.
@@ -204,3 +208,5 @@ def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> 
     }
     invites = owner.get(f"/v1/workspaces/{victim.workspace_id}/invites").json()["items"]
     assert [i["id"] for i in invites] == [victim.invite_id]
+    usage = owner.get(f"/v1/workspaces/{victim.workspace_id}/usage").json()
+    assert usage["workspace"]["budget_micro_usd"] == 1_000_000

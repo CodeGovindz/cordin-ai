@@ -6,7 +6,7 @@ dependencies ran). Test-chat runs record the draft revision they ran.
 
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 RUN_ID_PATTERN: Final = r"^run_[0-9a-f]{32}$"
 _RUN_ID_RE: Final = re.compile(RUN_ID_PATTERN)
+# Run records are deleted by DynamoDB TTL this long after they start (ADR-0005).
+RUN_RETENTION: Final = timedelta(days=90)
 
 
 def new_run_id() -> str:
@@ -58,8 +60,14 @@ class Run(BaseModel):
     runner: str
     status: RunStatus
     started_at: datetime
+    started_by: str | None = None  # Cognito sub; None only for records from before Task 6
     ended_at: datetime | None = None
     stop_reason: StopReason | None = None
     error_code: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    # Estimated cost charged to budgets (ADR-0006). `usage_estimated` means the run ended
+    # without reporting its usage (for example the client disconnected mid-response), so
+    # it was charged its full reservation and the token counts are a lower bound.
+    cost_micro_usd: int = 0
+    usage_estimated: bool = False

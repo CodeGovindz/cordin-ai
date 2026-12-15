@@ -20,6 +20,15 @@ def test_defaults() -> None:
     assert settings.service_name == "cordin-api"
 
 
+def test_default_usage_limits_are_the_ones_tests_use() -> None:
+    """ADR-0006 defaults: $5 platform, $2 user, $1 workspace a month; 2/5 active runs;
+    10 starts a minute. Tests use `tests.support.usage.LIMITS`, which must match."""
+    from cordin.main import usage_limits
+    from tests.support.usage import LIMITS
+
+    assert usage_limits(Settings()) == LIMITS
+
+
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CORDIN_ENV", "prod")
     monkeypatch.setenv("CORDIN_LOG_LEVEL", "WARNING")

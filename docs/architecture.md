@@ -66,6 +66,8 @@ flowchart TB
 | Runner sends no `InvokeHarness` overrides (`tools`, `allowedTools`, `model`, `systemPrompt`, `skills`) | Accepted design, required (R3 F24: an override widened tool access) | Task 8 |
 | Connector responses trimmed in our code; target response schemas do not trim | Accepted design, required (R3 F25) | Task 10 |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
+| Usage in estimated micro-USD from registry prices; platform $5, user $2, workspace $1 monthly budgets; reserve-then-settle with expiring leases; unknown usage charged the full reservation; 2/5 active runs, 10 starts a minute (ADR-0006) | Validated offline (`tests/db/test_usage_repository.py`, `test_usage_api.py`, `test_test_chat_service.py`) | Task 6 |
+| Runners keep a `UsageMeter` current outside the event stream, so a closed stream still reports usage | Validated for the local runner; required for the harness runner | Task 6, Task 8 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
 | Tenant-scoped single-table storage; ETag/If-Match concurrency (ADR-0002a) | Validated | Task 3 tests |
 | Normalized run events shared by both runners; local Strands runner; SSE test chat (ADR-0002b) | Validated | Task 4 tests, live test |

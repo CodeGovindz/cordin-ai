@@ -11,6 +11,7 @@ from test results (R1, docs/research/r1/measurements.jsonl), not vendor claims.
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
 from typing import Final, Literal
 
@@ -40,6 +41,23 @@ class ModelCapability:
     json_by_prompt: bool
     verified_on: date
     notes: str
+    # On-demand USD per million tokens for this exact ID (inference profiles are priced
+    # per profile type), read from the AWS Price List API on `price_checked_on`. Used to
+    # estimate run cost for budgets (ADR-0006); the AWS bill stays authoritative.
+    input_usd_per_mtok: Decimal
+    output_usd_per_mtok: Decimal
+    price_checked_on: date
+
+    # USD per million tokens equals micro-USD per token, so no scaling is needed below.
+    def cost_micro_usd(self, input_tokens: int, output_tokens: int) -> int:
+        """Estimated cost in millionths of a dollar, rounded up to a whole micro-dollar."""
+        micro = input_tokens * self.input_usd_per_mtok + output_tokens * self.output_usd_per_mtok
+        return int(micro.to_integral_value(rounding=ROUND_CEILING))
+
+    def worst_case_micro_usd(self, total_tokens: int) -> int:
+        """Cost if every token of a run's budget were billed at the higher rate."""
+        rate = max(self.input_usd_per_mtok, self.output_usd_per_mtok)
+        return int((total_tokens * rate).to_integral_value(rounding=ROUND_CEILING))
 
 
 REGISTRY: Final[tuple[ModelCapability, ...]] = (
@@ -53,6 +71,10 @@ REGISTRY: Final[tuple[ModelCapability, ...]] = (
         json_by_prompt=False,
         verified_on=date(2026, 12, 8),
         notes="R1: clean answers; two tool calls in one step; JSON wrapped in code fences.",
+        # USE1-Nova2.0Lite-input-tokens / -output-tokens (the `us.` profile).
+        input_usd_per_mtok=Decimal("0.33"),
+        output_usd_per_mtok=Decimal("2.75"),
+        price_checked_on=date(2026, 12, 15),
     ),
     ModelCapability(
         provider="bedrock",
@@ -67,6 +89,10 @@ REGISTRY: Final[tuple[ModelCapability, ...]] = (
             "R1: leaked <thinking>/<response> tags into answers, refused plain questions "
             "when a tool was present, and denied having conversation history."
         ),
+        # USE1-NovaMicro-input-tokens / -output-tokens.
+        input_usd_per_mtok=Decimal("0.035"),
+        output_usd_per_mtok=Decimal("0.14"),
+        price_checked_on=date(2026, 12, 15),
     ),
 )
 

@@ -10,7 +10,7 @@ from strands.types.exceptions import ModelThrottledException
 
 from cordin.domain.agents import AgentLimits, AgentSpec
 from cordin.domain.models import ModelRef
-from cordin.runners.base import RunnerEvent
+from cordin.runners.base import RunnerEvent, UsageMeter
 from cordin.runners.events import Done, RunError, StopReason, TextDelta, ToolCall, ToolResult, Usage
 from cordin.runners.local_strands import LocalStrandsRunner, map_strands_event, strands_limits
 from tests.support.agents import make_spec
@@ -20,7 +20,7 @@ from tests.support.scripted_model import ScriptedModel, Turn
 async def collect(
     runner: LocalStrandsRunner, spec: AgentSpec, message: str = "hi"
 ) -> list[RunnerEvent]:
-    return [event async for event in runner.run(spec, message)]
+    return [event async for event in runner.run(spec, message, UsageMeter())]
 
 
 def runner_for(model: ScriptedModel, retries: int = 1) -> LocalStrandsRunner:
@@ -56,6 +56,31 @@ async def test_text_reply_streams_then_usage_then_done() -> None:
     ]
     assert model.calls[0]["system_prompt"] == "Be brief."
     assert model.calls[0]["messages"][-1]["content"] == [{"text": "Say hello"}]
+
+
+@pytest.mark.anyio
+async def test_meter_holds_usage_after_a_normal_run() -> None:
+    model = ScriptedModel([Turn(input_tokens=40, output_tokens=7)])
+    meter = UsageMeter()
+
+    _ = [e async for e in runner_for(model).run(make_spec(), "hi", meter)]
+
+    assert (meter.input_tokens, meter.output_tokens) == (40, 7)
+
+
+@pytest.mark.anyio
+async def test_meter_is_written_when_the_stream_is_closed_early() -> None:
+    """Closing the stream (a client disconnect) skips the final Usage event; the meter
+    must still get the runner's last known usage from its cleanup."""
+    model = ScriptedModel([Turn(chunks=["a", "b"], input_tokens=40, output_tokens=7)])
+    meter = UsageMeter(input_tokens=-1, output_tokens=-1)  # sentinel: must be overwritten
+
+    stream = runner_for(model).run(make_spec(), "hi", meter)
+    assert await anext(stream) == TextDelta(text="a")
+    await stream.aclose()
+
+    # The model call had not reported its usage yet, so Strands knows of 0 tokens.
+    assert (meter.input_tokens, meter.output_tokens) == (0, 0)
 
 
 @pytest.mark.anyio

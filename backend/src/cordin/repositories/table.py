@@ -12,6 +12,11 @@
 | Invite (by invitee) | INVITEE#<sha256 of email>  | INVITE#<ws>#<invite_id> |
 | Session (signed in) | SESSION#<sha256 of cookie> | SESSION |
 | Login in progress   | LOGIN#<sha256 of state>    | LOGIN   |
+| Usage, platform month  | PLATFORM#<platform id>  | USAGE#<yyyy-mm> |
+| Usage, user month      | USER#<sub>              | USAGE#<yyyy-mm> |
+| Usage, workspace month | TENANT#<ws>             | USAGE#<yyyy-mm> |
+| Workspace budget       | TENANT#<ws>             | BUDGET |
+| Run starts in a minute | USER#<sub>              | RATE#<epoch minute> |
 
 Every tenant-owned key is built from the caller's tenant ID, and every read is a GetItem
 or a Query on one partition. Sign-in records are looked up only by the hash of a secret
@@ -73,6 +78,21 @@ LOGIN_SK: Final = "LOGIN"
 # DynamoDB deletes items some time after this epoch-seconds attribute passes (enabled on
 # the deployed table). Code never relies on it: every read checks expiry itself.
 TTL_ATTRIBUTE: Final = "expires_at_epoch"
+
+
+BUDGET_SK: Final = "BUDGET"
+
+
+def platform_pk(platform_id: str) -> str:
+    return f"PLATFORM#{platform_id}"
+
+
+def usage_sk(month: str) -> str:
+    return f"USAGE#{month}"
+
+
+def rate_sk(epoch_minute: int) -> str:
+    return f"RATE#{epoch_minute}"
 
 
 def session_pk(session_hash: str) -> str:

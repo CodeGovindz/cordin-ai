@@ -50,14 +50,18 @@ class Permission(StrEnum):
     RUN_READ = "run:read"
     MEMBER_READ = "member:read"
     MEMBER_MANAGE = "member:manage"
+    USAGE_READ = "usage:read"
+    WORKSPACE_SETTINGS = "workspace:settings"  # budget now; require_approval with Task 7
 
 
-_VIEWER: Final = frozenset({Permission.AGENT_READ, Permission.RUN_READ, Permission.MEMBER_READ})
+_VIEWER: Final = frozenset(
+    {Permission.AGENT_READ, Permission.RUN_READ, Permission.MEMBER_READ, Permission.USAGE_READ}
+)
 _BUILDER: Final = _VIEWER | {Permission.AGENT_WRITE, Permission.AGENT_TEST}
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
     Role.VIEWER: _VIEWER,
     Role.BUILDER: _BUILDER,
-    Role.OWNER: _BUILDER | {Permission.MEMBER_MANAGE},
+    Role.OWNER: _BUILDER | {Permission.MEMBER_MANAGE, Permission.WORKSPACE_SETTINGS},
 }
 
 

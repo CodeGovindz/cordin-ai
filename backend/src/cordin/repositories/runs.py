@@ -6,14 +6,14 @@ from typing import TYPE_CHECKING, Any, Final
 from botocore.exceptions import ClientError
 
 from cordin.core.errors import ConflictError, NotFoundError
-from cordin.domain.runs import Run, RunStatus
-from cordin.repositories.table import PK, SK, run_sk, tenant_pk
+from cordin.domain.runs import RUN_RETENTION, Run, RunStatus
+from cordin.repositories.table import PK, SK, TTL_ATTRIBUTE, run_sk, tenant_pk
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
     from mypy_boto3_dynamodb.type_defs import AttributeValueTypeDef
 
-_OPTIONAL_STR: Final = ("stop_reason", "error_code")
+_OPTIONAL_STR: Final = ("stop_reason", "error_code", "started_by")
 
 
 class RunNotFoundError(NotFoundError):
@@ -49,7 +49,12 @@ class RunRepository:
             "started_at": {"S": run.started_at.isoformat()},
             "input_tokens": {"N": "0"},
             "output_tokens": {"N": "0"},
+            "cost_micro_usd": {"N": "0"},
+            "usage_estimated": {"BOOL": False},
+            TTL_ATTRIBUTE: {"N": str(int((run.started_at + RUN_RETENTION).timestamp()))},
         }
+        if run.started_by is not None:
+            item["started_by"] = {"S": run.started_by}
         self._client.put_item(
             TableName=self._table, Item=item, ConditionExpression="attribute_not_exists(PK)"
         )
@@ -63,6 +68,8 @@ class RunRepository:
         ended_at: datetime,
         input_tokens: int,
         output_tokens: int,
+        cost_micro_usd: int = 0,
+        usage_estimated: bool = False,
         stop_reason: str | None = None,
         error_code: str | None = None,
     ) -> None:
@@ -75,12 +82,16 @@ class RunRepository:
             ":ended": {"S": ended_at.isoformat()},
             ":in": {"N": str(input_tokens)},
             ":out": {"N": str(output_tokens)},
+            ":cost": {"N": str(cost_micro_usd)},
+            ":estimated": {"BOOL": usage_estimated},
         }
         sets = [
             "#status = :status",
             "ended_at = :ended",
             "input_tokens = :in",
             "output_tokens = :out",
+            "cost_micro_usd = :cost",
+            "usage_estimated = :estimated",
         ]
         for attr, value in (("stop_reason", stop_reason), ("error_code", error_code)):
             if value is not None:
@@ -121,6 +132,9 @@ class RunRepository:
             "started_at": item["started_at"]["S"],
             "input_tokens": int(item["input_tokens"]["N"]),
             "output_tokens": int(item["output_tokens"]["N"]),
+            # Records written before Task 6 have neither attribute.
+            "cost_micro_usd": int(item["cost_micro_usd"]["N"]) if "cost_micro_usd" in item else 0,
+            "usage_estimated": item.get("usage_estimated", {}).get("BOOL", False),
         }
         if "ended_at" in item:
             data["ended_at"] = item["ended_at"]["S"]

@@ -45,10 +45,27 @@ class AppError(Exception):
     status_code: int = HTTPStatus.BAD_REQUEST
     code: str = "bad_request"
 
-    def __init__(self, message: str, *, details: list[ErrorDetail] | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: list[ErrorDetail] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.details = details or []
+        self.headers = dict(headers or {})
+
+
+class TooManyRequestsError(AppError):
+    status_code = HTTPStatus.TOO_MANY_REQUESTS
+    code = "rate_limited"
+
+
+class ServiceBusyError(AppError):
+    status_code = HTTPStatus.SERVICE_UNAVAILABLE
+    code = "busy"
 
 
 class NotFoundError(AppError):
@@ -131,7 +148,7 @@ def _respond(
 async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     # Starlette dispatches by exception type, so the cast reflects the registration below.
     err = cast(AppError, exc)
-    return _respond(request, err.status_code, err.code, err.message, err.details)
+    return _respond(request, err.status_code, err.code, err.message, err.details, err.headers)
 
 
 async def _handle_http_error(request: Request, exc: Exception) -> JSONResponse:

@@ -16,6 +16,7 @@ from cordin.main import create_app
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.table import create_table
+from cordin.repositories.usage import UsageRepository
 from cordin.repositories.workspaces import WorkspaceRepository
 from tests.support.auth import (
     FakeClock,
@@ -174,6 +175,11 @@ def make_auth_app(
     workspaces = WorkspaceRepository(dynamodb.client, TABLE)
     service = build_auth_service(
         cognito, sessions, workspaces, idle=timedelta(hours=8), absolute=timedelta(days=7)
+    )
+    # DynamoDB Local lives for the whole session; a platform meter per app keeps one
+    # test's spend from counting against another's platform budget.
+    kwargs.setdefault(
+        "usage", UsageRepository(dynamodb.client, TABLE, platform_id=uuid.uuid4().hex)
     )
     return create_app(
         settings, bedrock_runtime=bedrock, dynamodb=dynamodb.client, auth_service=service, **kwargs

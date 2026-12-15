@@ -149,5 +149,6 @@ def _tenant(permission: Permission) -> Callable[..., str]:
 # The tenant (workspace ID) for a route, after the permission check.
 AgentReader = Annotated[str, Depends(_tenant(Permission.AGENT_READ))]
 AgentWriter = Annotated[str, Depends(_tenant(Permission.AGENT_WRITE))]
-AgentTester = Annotated[str, Depends(_tenant(Permission.AGENT_TEST))]
 RunReader = Annotated[str, Depends(_tenant(Permission.RUN_READ))]
+# Runs are charged to the user who starts them as well as the workspace (ADR-0006).
+AgentTester = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_TEST))]

@@ -57,7 +57,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 ### Stage D
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
-| 6 Usage + budgets | 10 | T4 | Per-run usage, caps, pre-run check, rate limits |
+| 6 Usage + budgets | 10 | T4 | Per-run usage, caps, pre-run check, rate limits. **Done** (ADR-0006, `docs/runbooks/task-06-usage-budgets.md`); fixed disconnected runs being recorded as free |
 | 7 Versions, manifests, lifecycle, API keys | 20 | T3 (records), R4 (approval) | Immutable pins, manifests, review/approve, audit log, hashed API keys, `/v1/invoke` |
 | 8 HarnessRunner | 18 | R1, R2, T5 | JWT invocation, execution role, IAM denies, `before_tool_call` Lambda, manifest-linked runs |
 

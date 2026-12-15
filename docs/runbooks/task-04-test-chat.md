@@ -67,4 +67,6 @@ Invoke-RestMethod http://127.0.0.1:8000/v1/runs/<run_id> -Headers $h
 | `done` | Finished; `stop_reason` is `end_turn`, `max_tokens`, `max_iterations`, `token_budget`, `timeout`, ... |
 | `error` | Failed; `code` is `throttled`, `model_access_denied`, `model_unreachable` or `internal_error` |
 
-If the client disconnects, the run is recorded as `cancelled`.
+If the client disconnects, the run is recorded as `cancelled`. Since Task 6 it is also
+charged its full reservation (`usage_estimated: true`); see
+[task-06-usage-budgets.md](task-06-usage-budgets.md).

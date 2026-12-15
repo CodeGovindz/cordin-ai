@@ -29,6 +29,14 @@ _errors: dict[int | str, dict[str, Any]] = {
     403: {"model": ErrorResponse},
     404: {"model": ErrorResponse},
 }
+_start_errors: dict[int | str, dict[str, Any]] = {
+    **_errors,
+    429: {
+        "model": ErrorResponse,
+        "description": "budget_exceeded, too_many_active_runs or rate_limited",
+    },
+    503: {"model": ErrorResponse, "description": "busy: usage changed concurrently; retry"},
+}
 
 
 class TestChatRequest(BaseModel):
@@ -48,6 +56,9 @@ class RunResponse(BaseModel):
     error_code: str | None
     input_tokens: int
     output_tokens: int
+    cost_micro_usd: int
+    usage_estimated: bool
+    started_by: str | None
     started_at: datetime
     ended_at: datetime | None
 
@@ -74,16 +85,16 @@ def _runs(request: Request) -> RunRepository:
 @router.post(
     "/v1/agents/{agent_id}/test-chat",
     responses={
-        **_errors,
+        **_start_errors,
         200: {"content": {"text/event-stream": {}}, "description": "Stream of run events"},
     },
     response_class=StreamingResponse,
 )
 async def test_chat(
-    agent_id: AgentId, body: TestChatRequest, tenant: AgentTester, request: Request
+    agent_id: AgentId, body: TestChatRequest, access: AgentTester, request: Request
 ) -> StreamingResponse:
     service = _service(request)
-    prepared = await service.prepare(tenant, agent_id)
+    prepared = await service.prepare(access.workspace_id, access.session.user_sub, agent_id)
 
     async def body_stream() -> AsyncIterator[bytes]:
         async for event in service.stream(prepared, body.message):

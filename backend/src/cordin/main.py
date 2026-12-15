@@ -4,7 +4,7 @@ Run locally:  uv run uvicorn cordin.main:create_app --factory --no-access-log
 """
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import boto3
@@ -13,10 +13,12 @@ from fastapi import FastAPI
 
 from cordin import __version__
 from cordin.api import agents, auth, health, runs, workspaces
+from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
+from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.bedrock import create_runtime_client
 from cordin.integrations.cognito import (
@@ -31,11 +33,12 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
+from cordin.repositories.usage import UsageRepository
 from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.runners.base import Runner
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
-from cordin.services.test_chat import TestChatService
+from cordin.services.test_chat import Clock, TestChatService
 
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
@@ -49,6 +52,8 @@ def create_app(
     dynamodb: "DynamoDBClient | None" = None,
     runner: Runner | None = None,
     auth_service: AuthService | None = None,
+    usage: UsageRepository | None = None,
+    clock: Clock | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -77,10 +82,16 @@ def create_app(
     if auth_service is None and settings.auth_enabled:
         auth_service = build_auth_service(settings, sessions, app.state.workspaces)
     app.state.auth = auth_service
+    app.state.usage = usage or UsageRepository(dynamodb, settings.dynamodb_table)
+    app.state.usage_limits = usage_limits(settings)
+    app.state.clock = clock or (lambda: datetime.now(UTC))
     app.state.test_chat = TestChatService(
         app.state.agent_repository,
         app.state.run_repository,
         runner or LocalStrandsRunner(bedrock_model_factory(settings.aws_region)),
+        app.state.usage,
+        app.state.usage_limits,
+        app.state.clock,
     )
 
     register_error_handlers(app)
@@ -92,7 +103,19 @@ def create_app(
     app.include_router(workspaces.router)
     app.include_router(agents.router)
     app.include_router(runs.router)
+    app.include_router(usage_api.router)
     return app
+
+
+def usage_limits(settings: Settings) -> UsageLimits:
+    return UsageLimits(
+        platform_monthly_micro_usd=usd_to_micro(settings.budget_platform_monthly_usd),
+        user_monthly_micro_usd=usd_to_micro(settings.budget_user_monthly_usd),
+        workspace_monthly_micro_usd=usd_to_micro(settings.budget_workspace_monthly_usd),
+        max_active_runs_per_user=settings.max_active_runs_per_user,
+        max_active_runs_per_workspace=settings.max_active_runs_per_workspace,
+        run_starts_per_minute_per_user=settings.run_starts_per_minute_per_user,
+    )
 
 
 def default_workspace_provisioner(

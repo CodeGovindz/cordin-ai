@@ -4,6 +4,7 @@ Secrets never belong here. Settings hold non-sensitive configuration only;
 credentials come from IAM roles and AWS-managed secret stores.
 """
 
+from decimal import Decimal
 from enum import StrEnum
 from functools import lru_cache
 from typing import Literal, Self
@@ -69,6 +70,17 @@ class Settings(BaseSettings):
     session_idle_minutes: int = Field(default=480, ge=5, le=24 * 60)
     # Cannot outlive the refresh token (7 days in AuthStack); rotation does not extend it.
     session_absolute_hours: int = Field(default=168, ge=1, le=168)
+
+    # ---------------------------------------------------------------- usage (ADR-0006)
+    # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
+    # protects the AWS bill; the user budget stops one person spreading runs over many
+    # workspaces. Owners may lower a workspace's budget, never raise it above this.
+    budget_platform_monthly_usd: Decimal = Field(default=Decimal(5), ge=0, le=1000)
+    budget_user_monthly_usd: Decimal = Field(default=Decimal(2), ge=0, le=1000)
+    budget_workspace_monthly_usd: Decimal = Field(default=Decimal(1), ge=0, le=1000)
+    max_active_runs_per_user: int = Field(default=2, ge=1, le=50)
+    max_active_runs_per_workspace: int = Field(default=5, ge=1, le=200)
+    run_starts_per_minute_per_user: int = Field(default=10, ge=1, le=600)
 
     @model_validator(mode="after")
     def _no_local_endpoint_in_prod(self) -> Self:
