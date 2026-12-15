@@ -122,6 +122,15 @@ All four spike questions are answered. Option A holds: one shared gateway and po
 with Cedar as the boundary for workspace-owned tools. ADR-0004 records the decision and
 F24's rule that the runner never sends invocation overrides.
 
+## Teardown
+
+2026-12-15. All spike resources are deleted: harness, gateway and targets, policy engine
+and policies, both credential providers, both IAM roles, both Cognito clients, both test
+users and the harness log group. A check afterwards found none of them, and no AgentCore
+log groups. The first teardown run was stopped after it deleted the harness, before it
+wrote the record, so `measurements.jsonl` has no `delete_harness` line; the second run
+deleted the rest.
+
 ## Not tested
 
 - A model calling a tool name it was not offered (see F24).
