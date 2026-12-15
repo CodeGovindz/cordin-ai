@@ -22,6 +22,7 @@ class RunStarted(_Event):
     run_id: str
     agent_id: str
     agent_revision: int
+    version: int | None = None  # set when a published version runs (invoke)
 
 
 class TextDelta(_Event):

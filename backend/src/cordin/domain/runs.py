@@ -46,7 +46,8 @@ class RunStatus(StrEnum):
 
 
 class RunKind(StrEnum):
-    TEST_CHAT = "test_chat"
+    TEST_CHAT = "test_chat"  # the draft, by a builder
+    INVOKE = "invoke"  # the live deployment, by a member or an API key
 
 
 class Run(BaseModel):
@@ -60,7 +61,11 @@ class Run(BaseModel):
     runner: str
     status: RunStatus
     started_at: datetime
-    started_by: str | None = None  # Cognito sub; None only for records from before Task 6
+    # Cognito sub, or `apikey:<key_id>`; None only for records from before Task 6.
+    started_by: str | None = None
+    # For invoke runs: which deployment (and so which manifest) and version ran.
+    deployment_id: str | None = None
+    version: int | None = None
     ended_at: datetime | None = None
     stop_reason: StopReason | None = None
     error_code: str | None = None

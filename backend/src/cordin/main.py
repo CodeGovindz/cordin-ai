@@ -12,7 +12,7 @@ import httpx2
 from fastapi import FastAPI
 
 from cordin import __version__
-from cordin.api import agents, auth, health, lifecycle, runs, workspaces
+from cordin.api import agents, api_keys, auth, health, lifecycle, runs, workspaces
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
@@ -31,6 +31,7 @@ from cordin.integrations.cognito import (
 from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
+from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
@@ -41,7 +42,7 @@ from cordin.runners.base import Runner
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
 from cordin.services.publishing import Builder, LocalBuilder, PublishingService
-from cordin.services.test_chat import Clock, TestChatService
+from cordin.services.runs import Clock, RunService
 
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
@@ -99,8 +100,10 @@ def create_app(
         app.state.workspaces,
         builder or LocalBuilder(),
     )
-    app.state.test_chat = TestChatService(
+    app.state.api_keys = ApiKeyRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
+    app.state.run_service = RunService(
         app.state.agent_repository,
+        app.state.lifecycle,
         app.state.run_repository,
         runner or LocalStrandsRunner(bedrock_model_factory(settings.aws_region)),
         app.state.usage,
@@ -119,6 +122,7 @@ def create_app(
     app.include_router(lifecycle.router)
     app.include_router(runs.router)
     app.include_router(usage_api.router)
+    app.include_router(api_keys.router)
     return app
 
 

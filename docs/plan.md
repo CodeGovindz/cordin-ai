@@ -58,7 +58,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
 | 6 Usage + budgets | 10 | T4 | Per-run usage, caps, pre-run check, rate limits. **Done** (ADR-0006, `docs/runbooks/task-06-usage-budgets.md`); fixed disconnected runs being recorded as free |
-| 7 Versions, manifests, lifecycle, API keys | 20 | T3 (records), R4 (approval) | Immutable pins, manifests, review/approve, audit log, hashed API keys, `/v1/invoke`. **7a done** (versions, deployments, approval, rollback, routing pointer moved here from Task 9, audit log; `docs/runbooks/task-07a-publishing.md`). 7b (API keys, invoke) next |
+| 7 Versions, manifests, lifecycle, API keys | 20 | T3 (records), R4 (approval) | Immutable pins, manifests, review/approve, audit log, hashed API keys, `/v1/invoke`. **Done.** 7a: versions, deployments, approval, rollback, routing pointer moved here from Task 9, audit log (`docs/runbooks/task-07a-publishing.md`). 7b: API keys and `POST /v1/agents/{id}/invoke` (ADR-0007, `docs/runbooks/task-07b-api-keys-invoke.md`) |
 | 8 HarnessRunner | 18 | R1, R2, T5 | JWT invocation, execution role, IAM denies, `before_tool_call` Lambda, manifest-linked runs |
 
 ### Stage E

@@ -19,6 +19,7 @@ from typing import Annotated, Final
 from fastapi import Cookie, Depends, Header, Path, Request
 
 from cordin.core.errors import AppError, ForbiddenError, UnauthenticatedError
+from cordin.domain.api_keys import ApiKey
 from cordin.domain.workspaces import (
     DEFAULT_WORKSPACE_NAME,
     WORKSPACE_ID_PATTERN,
@@ -26,6 +27,7 @@ from cordin.domain.workspaces import (
     Role,
     allows,
 )
+from cordin.repositories.api_keys import ApiKeyRepository, InvalidApiKeyError
 from cordin.repositories.sessions import Session
 from cordin.repositories.workspaces import WorkspaceNotFoundError, WorkspaceRepository
 from cordin.services.auth import AuthService
@@ -152,3 +154,55 @@ AgentWriter = Annotated[str, Depends(_tenant(Permission.AGENT_WRITE))]
 RunReader = Annotated[str, Depends(_tenant(Permission.RUN_READ))]
 # Runs are charged to the user who starts them as well as the workspace (ADR-0006).
 AgentTester = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_TEST))]
+
+
+# ---------------------------------------------------------------------- invoke (Task 7b)
+
+
+class AmbiguousCredentialsError(AppError):
+    code = "ambiguous_credentials"
+
+    def __init__(self) -> None:
+        super().__init__("Send either an API key or a session cookie, not both.")
+
+
+@dataclass(frozen=True, slots=True)
+class Invoker:
+    """Who is invoking a published agent: a signed-in member, or an API key."""
+
+    workspace_id: str
+    principal: str  # Cognito sub, or `apikey:<key_id>`
+    api_key: ApiKey | None
+
+
+def _invoker(
+    request: Request,
+    authorization: Annotated[str | None, Header(max_length=200)] = None,
+    session_id: Annotated[str | None, Cookie(alias=SESSION_COOKIE, max_length=64)] = None,
+    csrf_token: Annotated[str | None, Header(alias=CSRF_HEADER, max_length=64)] = None,
+    workspace_id: Annotated[
+        str | None, Header(alias=WORKSPACE_HEADER, pattern=WORKSPACE_ID_PATTERN)
+    ] = None,
+) -> Invoker:
+    """An API key (`Authorization: Bearer ck_...`) names its own workspace and needs no
+    CSRF token: browsers never attach it to cross-site requests by themselves."""
+    if authorization is None:
+        session = _current_session(request, session_id, csrf_token)
+        access = _check(
+            _access(workspace_repository(request), session, workspace_id),
+            Permission.AGENT_INVOKE,
+        )
+        return Invoker(access.workspace_id, session.user_sub, None)
+    if session_id is not None:
+        raise AmbiguousCredentialsError()
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not value.strip():
+        raise InvalidApiKeyError()
+    keys: ApiKeyRepository = request.app.state.api_keys
+    key = keys.authenticate(value.strip())
+    if workspace_id is not None and workspace_id != key.tenant_id:
+        raise WorkspaceNotFoundError()
+    return Invoker(key.tenant_id, key.principal, key)
+
+
+AgentInvoker = Annotated[Invoker, Depends(_invoker)]

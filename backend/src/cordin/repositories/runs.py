@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
     from mypy_boto3_dynamodb.type_defs import AttributeValueTypeDef
 
-_OPTIONAL_STR: Final = ("stop_reason", "error_code", "started_by")
+_OPTIONAL_STR: Final = ("stop_reason", "error_code", "started_by", "deployment_id")
 
 
 class RunNotFoundError(NotFoundError):
@@ -55,6 +55,10 @@ class RunRepository:
         }
         if run.started_by is not None:
             item["started_by"] = {"S": run.started_by}
+        if run.deployment_id is not None:
+            item["deployment_id"] = {"S": run.deployment_id}
+        if run.version is not None:
+            item["version"] = {"N": str(run.version)}
         self._client.put_item(
             TableName=self._table, Item=item, ConditionExpression="attribute_not_exists(PK)"
         )
@@ -138,6 +142,8 @@ class RunRepository:
         }
         if "ended_at" in item:
             data["ended_at"] = item["ended_at"]["S"]
+        if "version" in item:
+            data["version"] = int(item["version"]["N"])
         for attr in _OPTIONAL_STR:
             if attr in item:
                 data[attr] = item[attr]["S"]

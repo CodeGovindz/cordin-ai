@@ -1,25 +1,27 @@
-"""Test chat (Server-Sent Events) and run lookup.
+"""Test chat and invoke (Server-Sent Events or JSON), and run lookup.
 
 Each SSE message is `event: <type>` plus `data: <json>` with the same `type` inside, so
 clients can use either EventSource listeners or a single JSON parser.
 """
 
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from datetime import datetime
 from typing import Annotated, Any
 
 import anyio
-from fastapi import APIRouter, Path, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Header, Path, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cordin.api.agents import AgentId
-from cordin.api.security import AgentTester, RunReader
+from cordin.api.security import AgentInvoker, AgentTester, RunReader
 from cordin.core.errors import ErrorResponse
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
+from cordin.repositories.agents import AgentNotFoundError
 from cordin.repositories.runs import RunRepository
-from cordin.runners.events import RunEvent
-from cordin.services.test_chat import TestChatService
+from cordin.runners.events import RunError, RunEvent, TextDelta
+from cordin.services.runs import PreparedRun, RunService
 
 router = APIRouter(tags=["runs"])
 
@@ -59,6 +61,8 @@ class RunResponse(BaseModel):
     cost_micro_usd: int
     usage_estimated: bool
     started_by: str | None
+    deployment_id: str | None
+    version: int | None
     started_at: datetime
     ended_at: datetime | None
 
@@ -67,13 +71,33 @@ class RunResponse(BaseModel):
         return cls.model_validate(run.model_dump(exclude={"tenant_id", "runner"}))
 
 
+class RunErrorBody(BaseModel):
+    code: str
+    message: str
+
+
+class InvokeResponse(BaseModel):
+    run_id: str
+    agent_id: str
+    version: int | None
+    deployment_id: str | None
+    status: RunStatus
+    stop_reason: StopReason | None
+    error: RunErrorBody | None
+    text: str
+    input_tokens: int
+    output_tokens: int
+    cost_micro_usd: int
+    usage_estimated: bool
+
+
 def sse(event: Any) -> bytes:
     payload = _event_adapter.dump_json(event).decode()
     return f"event: {event.type}\ndata: {payload}\n\n".encode()
 
 
-def _service(request: Request) -> TestChatService:
-    service: TestChatService = request.app.state.test_chat
+def _service(request: Request) -> RunService:
+    service: RunService = request.app.state.run_service
     return service
 
 
@@ -94,10 +118,15 @@ async def test_chat(
     agent_id: AgentId, body: TestChatRequest, access: AgentTester, request: Request
 ) -> StreamingResponse:
     service = _service(request)
-    prepared = await service.prepare(access.workspace_id, access.session.user_sub, agent_id)
+    prepared = await service.prepare_test_chat(
+        access.workspace_id, access.session.user_sub, agent_id
+    )
+    return _event_stream(service, prepared, body.message)
 
+
+def _event_stream(service: RunService, prepared: PreparedRun, message: str) -> StreamingResponse:
     async def body_stream() -> AsyncIterator[bytes]:
-        async for event in service.stream(prepared, body.message):
+        async for event in service.stream(prepared, message):
             yield sse(event)
 
     return StreamingResponse(
@@ -105,6 +134,63 @@ async def test_chat(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post(
+    "/v1/agents/{agent_id}/invoke",
+    response_model=InvokeResponse,
+    responses={
+        **_start_errors,
+        409: {"model": ErrorResponse, "description": "agent_not_published"},
+        200: {
+            "content": {"text/event-stream": {}},
+            "description": "The run's result as JSON, or its events with "
+            "`Accept: text/event-stream`",
+        },
+    },
+)
+async def invoke(
+    agent_id: AgentId,
+    body: TestChatRequest,
+    invoker: AgentInvoker,
+    request: Request,
+    accept: Annotated[str | None, Header(max_length=200)] = None,
+) -> Response:
+    """Run the agent's live deployment. Signed-in members of any role, or an API key
+    that lists this agent (`Authorization: Bearer ck_...`)."""
+    if invoker.api_key is not None and agent_id not in invoker.api_key.agent_ids:
+        raise AgentNotFoundError()  # do not reveal agents the key may not use
+    service = _service(request)
+    prepared = await service.prepare_invoke(invoker.workspace_id, invoker.principal, agent_id)
+    if accept is not None and "text/event-stream" in accept:
+        return _event_stream(service, prepared, body.message)
+    text: list[str] = []
+    error: RunErrorBody | None = None
+    # aclosing: if the client goes away mid-run, the stream's cleanup (which records the
+    # outcome and settles usage) runs now, not when the generator is garbage-collected.
+    async with aclosing(service.stream(prepared, body.message)) as events:
+        async for event in events:
+            if isinstance(event, TextDelta):
+                text.append(event.text)
+            elif isinstance(event, RunError):
+                error = RunErrorBody(code=event.code, message=event.message)
+    # The stream has ended, so the run's outcome (and cost) is recorded.
+    run = await anyio.to_thread.run_sync(_runs(request).get, invoker.workspace_id, prepared.run.id)
+    result = InvokeResponse(
+        run_id=run.id,
+        agent_id=run.agent_id,
+        version=run.version,
+        deployment_id=run.deployment_id,
+        status=run.status,
+        stop_reason=run.stop_reason,
+        error=error,
+        text="".join(text),
+        input_tokens=run.input_tokens,
+        output_tokens=run.output_tokens,
+        cost_micro_usd=run.cost_micro_usd,
+        usage_estimated=run.usage_estimated,
+    )
+    return JSONResponse(result.model_dump(mode="json"))
 
 
 @router.get("/v1/runs/{run_id}", responses=_errors)

@@ -1,4 +1,4 @@
-"""Audit entries (PK = AUDIT#<ws>, SK = <ISO time>#<random>), newest first.
+"""Audit entries (PK = AUDIT#<ws>, SK = <ISO time>#<sequence>#<random>), newest first.
 
 Writers never call this module to "log" after the fact: they add `audit_put(...)` to
 the transaction that makes the change (ADR-0005), so both happen or neither does.
@@ -6,6 +6,7 @@ the transaction that makes the change (ADR-0005), so both happen or neither does
 
 import base64
 import binascii
+import itertools
 import json
 import re
 import secrets
@@ -21,7 +22,11 @@ if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
     from mypy_boto3_dynamodb.type_defs import AttributeValueTypeDef, TransactWriteItemTypeDef
 
-_SK_RE: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+\+00:00#[0-9a-f]{8}$")
+_SK_RE: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+\+00:00#\d{12}#[0-9a-f]{8}$")
+# Entries written in the same clock tick (15.6 ms on Windows) would otherwise sort by
+# their random suffix. The counter keeps one process's entries in write order; entries
+# from different processes in the same tick were concurrent anyway.
+_sequence: Final = itertools.count()
 
 
 class InvalidAuditCursorError(AppError):
@@ -64,7 +69,9 @@ def audit_put(table: str, event: AuditEvent) -> "TransactWriteItemTypeDef":
             "TableName": table,
             "Item": {
                 PK: {"S": audit_pk(event.workspace_id)},
-                SK: {"S": f"{at.isoformat()}#{secrets.token_hex(4)}"},
+                SK: {
+                    "S": f"{at.isoformat()}#{next(_sequence) % 10**12:012d}#{secrets.token_hex(4)}"
+                },
                 "entity": {"S": "audit"},
                 "action": {"S": event.action.value},
                 "actor": {"S": event.actor},

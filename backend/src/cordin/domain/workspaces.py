@@ -57,10 +57,18 @@ class Permission(StrEnum):
     AGENT_ROLLBACK = "agent:rollback"
     AGENT_DELETE_PUBLISHED = "agent:delete_published"  # owner's choice, 2026-12-15
     AUDIT_READ = "audit:read"
+    AGENT_INVOKE = "agent:invoke"  # run the live deployment; every role (owner's choice)
+    API_KEY_MANAGE = "apikey:manage"
 
 
 _VIEWER: Final = frozenset(
-    {Permission.AGENT_READ, Permission.RUN_READ, Permission.MEMBER_READ, Permission.USAGE_READ}
+    {
+        Permission.AGENT_READ,
+        Permission.RUN_READ,
+        Permission.MEMBER_READ,
+        Permission.USAGE_READ,
+        Permission.AGENT_INVOKE,
+    }
 )
 _BUILDER: Final = _VIEWER | {
     Permission.AGENT_WRITE,
@@ -78,6 +86,7 @@ ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
         Permission.AGENT_APPROVE,
         Permission.AGENT_DELETE_PUBLISHED,
         Permission.AUDIT_READ,
+        Permission.API_KEY_MANAGE,
     },
 }
 

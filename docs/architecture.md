@@ -74,6 +74,7 @@ flowchart TB
 | Version pinning + deployment manifests; KB as mutable dependency | Accepted design (ADR-0005) | R4, Task 7 |
 | Lifecycle: immutable versions, deployments approved after the `candidate` build; `require_approval` workspace setting (off by default, needs two owners); builders may roll back (ADR-0005) | Validated offline with the local builder (`tests/db/test_publishing_api.py`, `test_lifecycle_repository.py`); AWS build in Task 9 | Task 7a, Task 9 |
 | Audit log written in the same transaction as each change (members, invites, settings, budget, versions, deployments, rollback, deletion); owners read it | Validated offline | Task 7a |
+| Invoke runs the live deployment (any role, or an API key); keys are `ck_<id>.<secret>`, SHA-256 stored, scoped to listed agents, 90-day default expiry, own budget meter, owned by the workspace (ADR-0007) | Validated offline (`tests/db/test_invoke_api.py`, cross-tenant key case) | Task 7b |
 | Connector revisions are immutable Gateway targets with static schemas; membership and kill-switch policies stay live (ADR-0005) | Accepted design | Task 10 |
 | Drift classes D1–D5 and retention: runs 90 days, audit log 400 days, harness versions cannot be deleted (ADR-0005) | Accepted design | Task 6, Task 7, Task 10 |
 | One harness per agent | Accepted design | R1 |

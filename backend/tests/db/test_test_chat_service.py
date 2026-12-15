@@ -1,4 +1,4 @@
-"""TestChatService lifecycle edge cases, against DynamoDB Local."""
+"""RunService lifecycle edge cases, against DynamoDB Local."""
 
 import uuid
 from collections.abc import AsyncGenerator, Callable
@@ -11,11 +11,12 @@ from cordin.domain.agents import AgentSpec
 from cordin.domain.runs import RunStatus
 from cordin.domain.usage import Scope, UsageLimits, month_of
 from cordin.repositories.agents import AgentNotFoundError, AgentRepository
+from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.runners.base import Runner, RunnerEvent, UsageMeter
 from cordin.runners.events import Done, RunError, RunStarted, StopReason, TextDelta, Usage
-from cordin.services.test_chat import TestChatService
+from cordin.services.runs import RunService
 from tests.support.agents import make_spec
 from tests.support.dynamodb import TABLE, LocalDynamo
 from tests.support.usage import LIMITS
@@ -76,14 +77,19 @@ def repos(dynamodb_local: LocalDynamo) -> tuple[AgentRepository, RunRepository, 
     )
 
 
-Make = Callable[..., TestChatService]
+Make = Callable[..., RunService]
 
 
 @pytest.fixture
-def make(repos: tuple[AgentRepository, RunRepository, UsageRepository]) -> Make:
-    def build(runner: Runner, limits: UsageLimits = LIMITS) -> TestChatService:
+def make(
+    repos: tuple[AgentRepository, RunRepository, UsageRepository], dynamodb_local: LocalDynamo
+) -> Make:
+    def build(runner: Runner, limits: UsageLimits = LIMITS) -> RunService:
         agents, runs, usage = repos
-        return TestChatService(agents, runs, runner, usage, limits)
+        lifecycle = LifecycleRepository(
+            dynamodb_local.client, TABLE, clock=lambda: datetime.now(UTC)
+        )
+        return RunService(agents, lifecycle, runs, runner, usage, limits)
 
     return build
 
@@ -100,7 +106,7 @@ async def test_client_disconnect_records_cancelled_and_closes_runner(
     runner = SlowRunner()
     service = make(runner)
 
-    prepared = await service.prepare(tenant_id, user, agent.id)
+    prepared = await service.prepare_test_chat(tenant_id, user, agent.id)
     stream = service.stream(prepared, "hi")
     assert isinstance(await anext(stream), RunStarted)
     assert await anext(stream) == TextDelta(text="partial")
@@ -125,7 +131,7 @@ async def test_disconnected_run_is_not_free(
     agent = agents.create(tenant_id, make_spec())
     service = make(SlowRunner())
 
-    prepared = await service.prepare(tenant_id, user, agent.id)
+    prepared = await service.prepare_test_chat(tenant_id, user, agent.id)
     stream = service.stream(prepared, "hi")
     await anext(stream)
     await anext(stream)
@@ -151,7 +157,7 @@ async def test_reported_usage_is_charged_at_model_prices(
     agent = agents.create(tenant_id, make_spec())
     service = make(ReportingRunner())
 
-    prepared = await service.prepare(tenant_id, user, agent.id)
+    prepared = await service.prepare_test_chat(tenant_id, user, agent.id)
     _ = [e async for e in service.stream(prepared, "hi")]
 
     run = runs.get(tenant_id, prepared.run.id)
@@ -176,7 +182,7 @@ async def test_runner_without_terminal_event_is_recorded_as_failed(
     agent = agents.create(tenant_id, make_spec())
     service = make(SilentRunner())
 
-    prepared = await service.prepare(tenant_id, user, agent.id)
+    prepared = await service.prepare_test_chat(tenant_id, user, agent.id)
     events = [e async for e in service.stream(prepared, "hi")]
 
     assert isinstance(events[-1], RunError)
@@ -196,7 +202,7 @@ async def test_prepare_for_missing_agent_creates_no_run_and_reserves_nothing(
     service = make(SilentRunner())
 
     with pytest.raises(AgentNotFoundError):
-        await service.prepare(tenant_id, user, "agt_" + "0" * 32)
+        await service.prepare_test_chat(tenant_id, user, "agt_" + "0" * 32)
 
     now = datetime.now(UTC)
     month = usage.month(tenant_id, user, month_of(now), LIMITS, now)
@@ -220,7 +226,7 @@ async def test_reservation_is_released_if_the_run_record_cannot_be_written(
 
     monkeypatch.setattr(runs, "create", broken)
     with pytest.raises(RuntimeError):
-        await service.prepare(tenant_id, user, agent.id)
+        await service.prepare_test_chat(tenant_id, user, agent.id)
 
     now = datetime.now(UTC)
     month = usage.month(tenant_id, user, month_of(now), LIMITS, now)

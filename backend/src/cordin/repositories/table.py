@@ -17,10 +17,12 @@
 | Usage, workspace month | TENANT#<ws>             | USAGE#<yyyy-mm> |
 | Workspace budget       | TENANT#<ws>             | BUDGET |
 | Run starts in a minute | USER#<sub>              | RATE#<epoch minute> |
-| Audit entry            | AUDIT#<ws>              | <ISO time>#<random> |
+| Audit entry            | AUDIT#<ws>              | <ISO time>#<sequence>#<random> |
 | Agent version          | TENANT#<ws>#AGENT#<agent> | VERSION#<6-digit number> |
 | Deployment             | TENANT#<ws>#AGENT#<agent> | DEPLOYMENT#<deployment_id> |
 | Routing pointer        | TENANT#<ws>#AGENT#<agent> | POINTER |
+| API key (by key ID)    | APIKEY#<key_id>         | APIKEY |
+| API key (by workspace) | TENANT#<ws>             | APIKEY#<key_id> |
 
 Every tenant-owned key is built from the caller's tenant ID, and every read is a GetItem
 or a Query on one partition. Sign-in records are looked up only by the hash of a secret
@@ -88,6 +90,18 @@ BUDGET_SK: Final = "BUDGET"
 POINTER_SK: Final = "POINTER"
 VERSION_SK_PREFIX: Final = "VERSION#"
 DEPLOYMENT_SK_PREFIX: Final = "DEPLOYMENT#"
+
+
+APIKEY_SK: Final = "APIKEY"
+APIKEY_SK_PREFIX: Final = "APIKEY#"
+
+
+def apikey_pk(key_id: str) -> str:
+    return f"APIKEY#{key_id}"
+
+
+def apikey_listing_sk(key_id: str) -> str:
+    return f"{APIKEY_SK_PREFIX}{key_id}"
 
 
 def audit_pk(workspace_id: str) -> str:

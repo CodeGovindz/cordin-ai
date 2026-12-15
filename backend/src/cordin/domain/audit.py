@@ -31,6 +31,8 @@ class AuditAction(StrEnum):
     DEPLOYMENT_APPROVED = "deployment.approved"
     DEPLOYMENT_REJECTED = "deployment.rejected"
     ROLLED_BACK = "agent.rolled_back"
+    APIKEY_CREATED = "apikey.created"
+    APIKEY_REVOKED = "apikey.revoked"
 
 
 @dataclass(frozen=True, slots=True)

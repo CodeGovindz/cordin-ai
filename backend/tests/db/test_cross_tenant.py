@@ -37,6 +37,7 @@ class Victim:
     run_id: str
     invite_id: str
     deployment_id: str
+    key_id: str
 
     @property
     def secrets(self) -> list[str]:
@@ -45,6 +46,7 @@ class Victim:
             self.run_id,
             self.invite_id,
             self.deployment_id,
+            self.key_id,
             self.member.sub,
             "Acme secret",
         ]
@@ -75,7 +77,21 @@ def victim(auth_app: FastAPI, cognito: FakeCognito, dynamodb_local: LocalDynamo)
     assert created.status_code == 201, created.text
     published = owner.client.post(f"/v1/agents/{agent['id']}/deployments", json={"version": 1})
     assert published.json()["state"] == "live", published.text
-    return Victim(owner, member, ws, agent["id"], run.id, invite["id"], published.json()["id"])
+    key = owner.client.post(
+        f"/v1/workspaces/{ws}/api-keys",
+        json={"name": "Acme secret key", "agent_ids": [agent["id"]]},
+    )
+    assert key.status_code == 201, key.text
+    return Victim(
+        owner,
+        member,
+        ws,
+        agent["id"],
+        run.id,
+        invite["id"],
+        published.json()["id"],
+        key.json()["id"],
+    )
 
 
 @pytest.fixture
@@ -104,7 +120,7 @@ def both_ways(
 
 def via_path(method: str, path: str, **kwargs: object) -> Attack:
     def attack(c: TestClient, v: Victim) -> list[Response]:
-        url = path.format(ws=v.workspace_id, member=v.member.sub, invite=v.invite_id)
+        url = path.format(ws=v.workspace_id, member=v.member.sub, invite=v.invite_id, key=v.key_id)
         return [c.request(method, url, **kwargs)]  # type: ignore[arg-type]
 
     return attack
@@ -112,6 +128,28 @@ def via_path(method: str, path: str, **kwargs: object) -> Attack:
 
 def accept_victims_invite(c: TestClient, v: Victim) -> list[Response]:
     return [c.post(f"/v1/me/invites/{v.invite_id}/accept")]
+
+
+def invoke_with_own_key(c: TestClient, v: Victim) -> list[Response]:
+    """The outsider's session, then a valid key from the outsider's own workspace."""
+    url = f"/v1/agents/{v.agent_id}/invoke"
+    attempts = both_ways("POST", url, json={"message": "x"})(c, v)
+    own_ws = c.get("/v1/me").json()["default_workspace_id"]
+    own_agent = c.post("/v1/agents", json=spec_payload()).json()["id"]
+    key = c.post(
+        f"/v1/workspaces/{own_ws}/api-keys", json={"name": "mine", "agent_ids": [own_agent]}
+    ).json()["key"]
+    with TestClient(c.app) as bare:  # no session cookie: the key alone
+        auth = {"Authorization": f"Bearer {key}"}
+        attempts.append(bare.post(url, json={"message": "x"}, headers=auth))
+        attempts.append(
+            bare.post(
+                url,
+                json={"message": "x"},
+                headers={**auth, WORKSPACE_HEADER: v.workspace_id},
+            )
+        )
+    return attempts
 
 
 ATTACKS: dict[tuple[str, str], Attack] = {
@@ -174,6 +212,16 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         "POST", "/v1/agents/{agent}/deployments/{deployment}/reject", json={}
     ),
     ("POST", "/v1/agents/{agent_id}/rollback"): both_ways("POST", "/v1/agents/{agent}/rollback"),
+    ("POST", "/v1/agents/{agent_id}/invoke"): invoke_with_own_key,
+    ("POST", "/v1/workspaces/{workspace_id}/api-keys"): via_path(
+        "POST", "/v1/workspaces/{ws}/api-keys", json={"name": "x", "agent_ids": ["agt_" + "0" * 32]}
+    ),
+    ("GET", "/v1/workspaces/{workspace_id}/api-keys"): via_path(
+        "GET", "/v1/workspaces/{ws}/api-keys"
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/api-keys/{key_id}"): via_path(
+        "DELETE", "/v1/workspaces/{ws}/api-keys/{key}"
+    ),
     ("PUT", "/v1/workspaces/{workspace_id}/budget"): via_path(
         "PUT", "/v1/workspaces/{ws}/budget", json={"monthly_micro_usd": 0}
     ),
@@ -259,3 +307,5 @@ def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> 
     assert [v["number"] for v in versions] == [1]
     detail = owner.get(f"/v1/workspaces/{victim.workspace_id}").json()
     assert detail["require_approval"] is False
+    keys = owner.get(f"/v1/workspaces/{victim.workspace_id}/api-keys").json()["items"]
+    assert [(k["id"], k["status"]) for k in keys] == [(victim.key_id, "active")]

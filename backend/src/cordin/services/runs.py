@@ -1,4 +1,5 @@
-"""Test chat: run a draft agent once and stream the events, recording a Run.
+"""Run an agent once and stream the events, recording a Run: the draft (test chat) or
+the live deployment's version (invoke).
 
 Every run is budget-checked before it starts (ADR-0006): `prepare` reserves the run's
 worst-case cost and a run slot, and refuses the run (429) if a budget or limit would be
@@ -21,17 +22,20 @@ from datetime import UTC, datetime, timedelta
 
 import anyio
 
-from cordin.domain.agents import Agent
+from cordin.core.errors import ConflictError
+from cordin.domain.agents import AgentSpec
+from cordin.domain.lifecycle import AgentVersion
 from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
 from cordin.domain.usage import LEASE_GRACE, Reservation, UsageLimits, month_of
 from cordin.repositories.agents import AgentRepository
+from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.runners.base import Runner, UsageMeter
 from cordin.runners.events import Done, RunError, RunEvent, RunStarted, Usage
 
-logger = logging.getLogger("cordin.services.test_chat")
+logger = logging.getLogger("cordin.services.runs")
 
 Clock = Callable[[], datetime]
 
@@ -40,9 +44,16 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class AgentNotPublishedError(ConflictError):
+    code = "agent_not_published"
+
+    def __init__(self) -> None:
+        super().__init__("This agent has no live deployment. Publish a version first.")
+
+
 @dataclass(frozen=True, slots=True)
 class PreparedRun:
-    agent: Agent
+    spec: AgentSpec
     run: Run
     reservation: Reservation
     model: ModelCapability
@@ -63,12 +74,13 @@ class _Outcome:
     error_code: str | None
 
 
-class TestChatService:
+class RunService:
     __test__ = False  # not a pytest test class, despite the name
 
     def __init__(
         self,
         agents: AgentRepository,
+        lifecycle: LifecycleRepository,
         runs: RunRepository,
         runner: Runner,
         usage: UsageRepository,
@@ -76,42 +88,86 @@ class TestChatService:
         clock: Clock = _utc_now,
     ) -> None:
         self._agents = agents
+        self._lifecycle = lifecycle
         self._runs = runs
         self._runner = runner
         self._usage = usage
         self._limits = limits
         self._clock = clock
 
-    async def prepare(self, tenant_id: str, user_sub: str, agent_id: str) -> PreparedRun:
-        """Load the agent, reserve budget and record the run before streaming starts, so
-        a missing agent or an exceeded budget is a normal error response rather than an
-        error inside an open stream."""
+    async def prepare_test_chat(self, tenant_id: str, principal: str, agent_id: str) -> PreparedRun:
+        """Run the draft as it is now."""
         agent = await anyio.to_thread.run_sync(self._agents.get, tenant_id, agent_id)
-        model = find_capability(agent.spec.model.provider, agent.spec.model.model_id)
+        return await self._prepare(
+            tenant_id, principal, agent.id, agent.spec, agent.revision, RunKind.TEST_CHAT
+        )
+
+    async def prepare_invoke(self, tenant_id: str, principal: str, agent_id: str) -> PreparedRun:
+        """Run the live deployment's version. The run stays on the deployment read here,
+        even if the pointer moves while it runs (ADR-0002)."""
+
+        def live() -> tuple[str, AgentVersion]:
+            pointer = self._lifecycle.pointer(tenant_id, agent_id)
+            if pointer.live is None:
+                self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
+                raise AgentNotPublishedError()
+            deployment = self._lifecycle.deployment(tenant_id, agent_id, pointer.live)
+            return deployment.id, self._lifecycle.version(tenant_id, agent_id, deployment.version)
+
+        deployment_id, version = await anyio.to_thread.run_sync(live)
+        return await self._prepare(
+            tenant_id,
+            principal,
+            agent_id,
+            version.spec,
+            version.draft_revision,
+            RunKind.INVOKE,
+            deployment_id=deployment_id,
+            version=version.number,
+        )
+
+    async def _prepare(
+        self,
+        tenant_id: str,
+        principal: str,
+        agent_id: str,
+        spec: AgentSpec,
+        revision: int,
+        kind: RunKind,
+        *,
+        deployment_id: str | None = None,
+        version: int | None = None,
+    ) -> PreparedRun:
+        """Reserve budget and record the run before streaming starts, so a missing agent
+        or an exceeded budget is a normal error response rather than an error inside an
+        open stream. `principal` is a Cognito sub or an API key (`apikey:<id>`)."""
+        model = find_capability(spec.model.provider, spec.model.model_id)
         if model is None:
             # AgentSpec validation admits only registry models, so this is a bug.
-            raise LookupError(f"no capability entry for {agent.spec.model.model_id}")
+            raise LookupError(f"no capability entry for {spec.model.model_id}")
         started = self._clock()
         run_id = new_run_id()
         reservation = Reservation(
             run_id=run_id,
             month=month_of(started),
             tenant_id=tenant_id,
-            user_sub=user_sub,
-            amount_micro_usd=model.worst_case_micro_usd(agent.spec.limits.max_tokens_per_run),
-            expires_at=started + timedelta(seconds=agent.spec.limits.timeout_seconds) + LEASE_GRACE,
+            user_sub=principal,
+            amount_micro_usd=model.worst_case_micro_usd(spec.limits.max_tokens_per_run),
+            expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
         )
         await anyio.to_thread.run_sync(self._usage.acquire, reservation, self._limits, started)
         run = Run(
             id=run_id,
             tenant_id=tenant_id,
-            agent_id=agent.id,
-            agent_revision=agent.revision,
-            kind=RunKind.TEST_CHAT,
+            agent_id=agent_id,
+            agent_revision=revision,
+            kind=kind,
             runner=self._runner.name,
             status=RunStatus.RUNNING,
             started_at=started,
-            started_by=user_sub,
+            started_by=principal,
+            deployment_id=deployment_id,
+            version=version,
         )
         try:
             await anyio.to_thread.run_sync(self._runs.create, run)
@@ -119,7 +175,7 @@ class TestChatService:
             with anyio.CancelScope(shield=True):
                 await self._release(reservation)
             raise
-        return PreparedRun(agent=agent, run=run, reservation=reservation, model=model)
+        return PreparedRun(spec=spec, run=run, reservation=reservation, model=model)
 
     async def stream(self, prepared: PreparedRun, message: str) -> AsyncGenerator[RunEvent, None]:
         run = prepared.run
@@ -131,11 +187,14 @@ class TestChatService:
         terminal_seen = False
         try:
             yield RunStarted(
-                run_id=run.id, agent_id=run.agent_id, agent_revision=run.agent_revision
+                run_id=run.id,
+                agent_id=run.agent_id,
+                agent_revision=run.agent_revision,
+                version=run.version,
             )
             # aclosing: if the client disconnects, the runner (and its model call) is
             # closed right away, not whenever the garbage collector gets to it.
-            async with aclosing(self._runner.run(prepared.agent.spec, message, meter)) as events:
+            async with aclosing(self._runner.run(prepared.spec, message, meter)) as events:
                 async for event in events:
                     if isinstance(event, Usage):
                         reported = event
