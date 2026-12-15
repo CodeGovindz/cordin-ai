@@ -1,0 +1,281 @@
+"""Versions, deployments, approval and rollback (ADR-0005).
+
+    POST /v1/agents/{id}/versions                         builder+  snapshot the draft (If-Match)
+    GET  /v1/agents/{id}/versions                         viewer+
+    GET  /v1/agents/{id}/versions/{n}                     viewer+
+    POST /v1/agents/{id}/deployments          {version}   builder+  publish (202)
+    GET  /v1/agents/{id}/deployments                      viewer+   with live/previous/candidate
+    GET  /v1/agents/{id}/deployments/{dep}                viewer+
+    POST /v1/agents/{id}/deployments/{dep}/approve        owner
+    POST /v1/agents/{id}/deployments/{dep}/reject         owner
+    POST /v1/agents/{id}/rollback                         builder+  live <-> previous
+
+Publishing returns 202: until Task 9 the build finishes within the request, so the
+response already shows `awaiting_approval` or `live`; with the AgentCore builder it will
+show `building` and the client polls the deployment.
+"""
+
+from datetime import datetime
+from http import HTTPStatus
+from typing import Annotated, Any
+
+import anyio
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from cordin.api.agents import AgentId, expected_revision
+from cordin.api.security import WorkspaceAccess, header_workspace
+from cordin.core.errors import ErrorResponse
+from cordin.domain.agents import AgentSpec
+from cordin.domain.lifecycle import (
+    DEPLOYMENT_ID_PATTERN,
+    MAX_VERSION,
+    AgentVersion,
+    Deployment,
+    DeploymentState,
+    Manifest,
+    Pointer,
+    VersionStatus,
+)
+from cordin.domain.workspaces import Permission
+from cordin.repositories.lifecycle import LifecycleRepository
+from cordin.services.publishing import PublishingService
+
+router = APIRouter(prefix="/v1/agents", tags=["publishing"])
+
+Reader = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_READ))]
+Publisher = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_PUBLISH))]
+Approver = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_APPROVE))]
+RollbackActor = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_ROLLBACK))]
+VersionNumber = Annotated[int, Path(ge=1, le=MAX_VERSION)]
+DeploymentId = Annotated[str, Path(pattern=DEPLOYMENT_ID_PATTERN)]
+
+_errors: dict[int | str, dict[str, Any]] = {
+    s: {"model": ErrorResponse} for s in (401, 403, 404, 409)
+}
+
+
+class VersionResponse(BaseModel):
+    number: int
+    spec: AgentSpec
+    spec_hash: str
+    draft_revision: int
+    status: VersionStatus
+    created_by: str
+    created_at: datetime
+
+    @classmethod
+    def of(cls, v: AgentVersion) -> "VersionResponse":
+        return cls.model_validate(v.model_dump(exclude={"tenant_id", "agent_id"}))
+
+
+class VersionList(BaseModel):
+    items: list[VersionResponse]
+    next_before: int | None = Field(description="Pass as `before` for the next page.")
+
+
+class DeploymentResponse(BaseModel):
+    id: str
+    version: int
+    state: DeploymentState
+    publisher: str
+    created_at: datetime
+    built_at: datetime | None
+    manifest: Manifest | None
+    approver: str | None
+    self_approved: bool
+    decided_at: datetime | None
+    reason: str | None
+
+    @classmethod
+    def of(cls, d: Deployment) -> "DeploymentResponse":
+        return cls.model_validate(d.model_dump(exclude={"tenant_id", "agent_id"}))
+
+
+class DeploymentList(BaseModel):
+    live: str | None
+    previous: str | None
+    candidate: str | None
+    items: list[DeploymentResponse]
+
+
+class PointerResponse(BaseModel):
+    live: str | None
+    previous: str | None
+    candidate: str | None
+
+    @classmethod
+    def of(cls, p: Pointer) -> "PointerResponse":
+        return cls(live=p.live, previous=p.previous, candidate=p.candidate)
+
+
+class PublishRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1, le=MAX_VERSION)
+
+
+class RejectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _service(request: Request) -> PublishingService:
+    service: PublishingService = request.app.state.publishing
+    return service
+
+
+def _lifecycle(request: Request) -> LifecycleRepository:
+    repo: LifecycleRepository = request.app.state.lifecycle
+    return repo
+
+
+async def _known_agent(request: Request, tenant: str, agent_id: str) -> None:
+    """404 for an agent that does not exist in this workspace, before any other lookup."""
+    await anyio.to_thread.run_sync(request.app.state.agent_repository.get, tenant, agent_id)
+
+
+# ----------------------------------------------------------------- versions
+
+
+@router.post(
+    "/{agent_id}/versions",
+    status_code=HTTPStatus.CREATED,
+    responses={**_errors, 412: {"model": ErrorResponse}, 428: {"model": ErrorResponse}},
+)
+async def create_version(
+    agent_id: AgentId,
+    access: Publisher,
+    request: Request,
+    response: Response,
+    if_match: Annotated[str | None, Header(max_length=40)] = None,
+) -> VersionResponse:
+    revision = expected_revision(if_match)
+    version = await anyio.to_thread.run_sync(
+        lambda: _service(request).create_version(
+            access.workspace_id,
+            agent_id,
+            expected_revision=revision,
+            actor=access.session.user_sub,
+        )
+    )
+    response.headers["Location"] = f"/v1/agents/{agent_id}/versions/{version.number}"
+    return VersionResponse.of(version)
+
+
+@router.get("/{agent_id}/versions", responses=_errors)
+async def list_versions(
+    agent_id: AgentId,
+    access: Reader,
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    before: Annotated[int | None, Query(ge=2, le=MAX_VERSION)] = None,
+) -> VersionList:
+    await _known_agent(request, access.workspace_id, agent_id)
+    items = await anyio.to_thread.run_sync(
+        lambda: _lifecycle(request).versions(
+            access.workspace_id, agent_id, limit=limit, before=before
+        )
+    )
+    next_before = items[-1].number if len(items) == limit and items[-1].number > 1 else None
+    return VersionList(items=[VersionResponse.of(v) for v in items], next_before=next_before)
+
+
+@router.get("/{agent_id}/versions/{number}", responses=_errors)
+async def get_version(
+    agent_id: AgentId, number: VersionNumber, access: Reader, request: Request
+) -> VersionResponse:
+    await _known_agent(request, access.workspace_id, agent_id)
+    version = await anyio.to_thread.run_sync(
+        _lifecycle(request).version, access.workspace_id, agent_id, number
+    )
+    return VersionResponse.of(version)
+
+
+# ----------------------------------------------------------------- deployments
+
+
+@router.post("/{agent_id}/deployments", status_code=HTTPStatus.ACCEPTED, responses=_errors)
+async def publish(
+    agent_id: AgentId,
+    body: PublishRequest,
+    access: Publisher,
+    request: Request,
+    response: Response,
+) -> DeploymentResponse:
+    await _known_agent(request, access.workspace_id, agent_id)
+    deployment = await anyio.to_thread.run_sync(
+        lambda: _service(request).publish(
+            access.workspace_id, agent_id, body.version, actor=access.session.user_sub
+        )
+    )
+    response.headers["Location"] = f"/v1/agents/{agent_id}/deployments/{deployment.id}"
+    return DeploymentResponse.of(deployment)
+
+
+@router.get("/{agent_id}/deployments", responses=_errors)
+async def list_deployments(agent_id: AgentId, access: Reader, request: Request) -> DeploymentList:
+    await _known_agent(request, access.workspace_id, agent_id)
+    repo = _lifecycle(request)
+    pointer = await anyio.to_thread.run_sync(repo.pointer, access.workspace_id, agent_id)
+    items = await anyio.to_thread.run_sync(repo.deployments, access.workspace_id, agent_id)
+    return DeploymentList(
+        live=pointer.live,
+        previous=pointer.previous,
+        candidate=pointer.candidate,
+        items=[DeploymentResponse.of(d) for d in items],
+    )
+
+
+@router.get("/{agent_id}/deployments/{deployment_id}", responses=_errors)
+async def get_deployment(
+    agent_id: AgentId, deployment_id: DeploymentId, access: Reader, request: Request
+) -> DeploymentResponse:
+    await _known_agent(request, access.workspace_id, agent_id)
+    deployment = await anyio.to_thread.run_sync(
+        _lifecycle(request).deployment, access.workspace_id, agent_id, deployment_id
+    )
+    return DeploymentResponse.of(deployment)
+
+
+@router.post("/{agent_id}/deployments/{deployment_id}/approve", responses=_errors)
+async def approve(
+    agent_id: AgentId, deployment_id: DeploymentId, access: Approver, request: Request
+) -> DeploymentResponse:
+    await _known_agent(request, access.workspace_id, agent_id)
+    deployment = await anyio.to_thread.run_sync(
+        lambda: _service(request).approve(
+            access.workspace_id, agent_id, deployment_id, actor=access.session.user_sub
+        )
+    )
+    return DeploymentResponse.of(deployment)
+
+
+@router.post("/{agent_id}/deployments/{deployment_id}/reject", responses=_errors)
+async def reject(
+    agent_id: AgentId,
+    deployment_id: DeploymentId,
+    body: RejectRequest,
+    access: Approver,
+    request: Request,
+) -> DeploymentResponse:
+    await _known_agent(request, access.workspace_id, agent_id)
+    deployment = await anyio.to_thread.run_sync(
+        lambda: _service(request).reject(
+            access.workspace_id,
+            agent_id,
+            deployment_id,
+            actor=access.session.user_sub,
+            reason=body.reason or None,
+        )
+    )
+    return DeploymentResponse.of(deployment)
+
+
+@router.post("/{agent_id}/rollback", responses=_errors)
+async def rollback(agent_id: AgentId, access: RollbackActor, request: Request) -> PointerResponse:
+    pointer = await anyio.to_thread.run_sync(
+        lambda: _service(request).rollback(
+            access.workspace_id, agent_id, actor=access.session.user_sub
+        )
+    )
+    return PointerResponse.of(pointer)

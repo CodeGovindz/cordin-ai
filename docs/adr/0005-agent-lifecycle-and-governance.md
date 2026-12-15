@@ -161,6 +161,20 @@ Every run records its manifest ID.
 - Publishing takes several minutes (build) plus any wait for an approver.
 - An agent near 1,000 harness versions needs a migration path; not designed in v1.
 
+## Implementation notes (Task 7a, 2026-12-15)
+
+- Built as designed, with `LocalBuilder` until Task 9 (owner's choice): a build finishes
+  within the request and published versions run on the local runner. The publish API
+  already returns `202`, so the AgentCore builder can make it asynchronous without
+  changing the contract.
+- The routing pointer moved from Task 9 to Task 7, because approval and invoke need it.
+- The audit log covers members, invites, settings and budget changes as well (owner's
+  choice). Only owners can read it.
+- Owner's choices: owners delete published agents; viewers can invoke published agents
+  (Task 7b).
+- Tests: `tests/db/test_publishing_api.py`, `test_lifecycle_repository.py`, and 11 new
+  cross-tenant cases. Runbook: `docs/runbooks/task-07a-publishing.md`.
+
 ## Open uncertainties
 
 Live tests in Task 10. The design does not depend on their answers:

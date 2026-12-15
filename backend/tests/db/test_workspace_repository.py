@@ -79,9 +79,9 @@ def test_last_owner_cannot_leave_or_be_demoted(repo: WorkspaceRepository) -> Non
     ws = repo.create(owner, None, "Acme").id
 
     with pytest.raises(LastOwnerError):
-        repo.change_role(ws, owner, Role.BUILDER)
+        repo.change_role(ws, owner, Role.BUILDER, actor=owner)
     with pytest.raises(LastOwnerError):
-        repo.remove(ws, owner)
+        repo.remove(ws, owner, actor=owner)
     workspace = repo.get(ws)
     assert workspace is not None
     assert (workspace.owner_count, workspace.member_count) == (1, 1)
@@ -96,7 +96,7 @@ def test_two_owners_demoting_each_other_at_once_leave_one_owner(
 
     def demote(user: str) -> str:
         try:
-            repo.change_role(ws, user, Role.VIEWER)
+            repo.change_role(ws, user, Role.VIEWER, actor=user)
         except (LastOwnerError, ConcurrentChangeError):
             return "refused"
         return "demoted"
@@ -116,9 +116,9 @@ def test_owner_can_leave_once_another_owner_exists(repo: WorkspaceRepository) ->
     a, b = sub(), sub()
     ws = repo.create(a, None, "Acme").id
     join(repo, ws, b, Role.BUILDER, a)
-    repo.change_role(ws, b, Role.OWNER)
+    repo.change_role(ws, b, Role.OWNER, actor=a)
 
-    repo.remove(ws, a)
+    repo.remove(ws, a, actor=a)
 
     assert repo.membership(ws, a) is None
     assert ws not in [m.workspace_id for m in repo.for_user(a)]  # both copies removed
@@ -189,7 +189,7 @@ def test_revoked_invite_is_gone_for_both_sides(repo: WorkspaceRepository) -> Non
     ws = repo.create(owner, None, "Acme").id
     invite = repo.create_invite(ws, "x@example.com", Role.VIEWER, owner)
 
-    repo.revoke_invite(ws, invite.id)
+    repo.revoke_invite(ws, invite.id, actor=owner)
 
     assert repo.invites(ws) == []
     assert repo.invites_for("x@example.com") == []

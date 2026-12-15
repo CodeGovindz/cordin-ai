@@ -17,6 +17,10 @@
 | Usage, workspace month | TENANT#<ws>             | USAGE#<yyyy-mm> |
 | Workspace budget       | TENANT#<ws>             | BUDGET |
 | Run starts in a minute | USER#<sub>              | RATE#<epoch minute> |
+| Audit entry            | AUDIT#<ws>              | <ISO time>#<random> |
+| Agent version          | TENANT#<ws>#AGENT#<agent> | VERSION#<6-digit number> |
+| Deployment             | TENANT#<ws>#AGENT#<agent> | DEPLOYMENT#<deployment_id> |
+| Routing pointer        | TENANT#<ws>#AGENT#<agent> | POINTER |
 
 Every tenant-owned key is built from the caller's tenant ID, and every read is a GetItem
 or a Query on one partition. Sign-in records are looked up only by the hash of a secret
@@ -81,6 +85,27 @@ TTL_ATTRIBUTE: Final = "expires_at_epoch"
 
 
 BUDGET_SK: Final = "BUDGET"
+POINTER_SK: Final = "POINTER"
+VERSION_SK_PREFIX: Final = "VERSION#"
+DEPLOYMENT_SK_PREFIX: Final = "DEPLOYMENT#"
+
+
+def audit_pk(workspace_id: str) -> str:
+    return f"AUDIT#{workspace_id}"
+
+
+def agent_life_pk(workspace_id: str, agent_id: str) -> str:
+    """Versions, deployments and the routing pointer of one agent. A separate partition,
+    so the agent list (`TENANT#<ws>`, `AGENT#...`) never sees them."""
+    return f"TENANT#{workspace_id}#AGENT#{agent_id}"
+
+
+def version_sk(number: int) -> str:
+    return f"{VERSION_SK_PREFIX}{number:06d}"
+
+
+def deployment_sk(deployment_id: str) -> str:
+    return f"{DEPLOYMENT_SK_PREFIX}{deployment_id}"
 
 
 def platform_pk(platform_id: str) -> str:

@@ -3,6 +3,8 @@
     GET    /v1/workspaces                                    my workspaces and roles
     POST   /v1/workspaces                                    create one (I become owner)
     GET    /v1/workspaces/{ws}                               member+
+    PUT    /v1/workspaces/{ws}/settings                      owner: require_approval
+    GET    /v1/workspaces/{ws}/audit                         owner: audit log, newest first
     GET    /v1/workspaces/{ws}/members                       member+
     PATCH  /v1/workspaces/{ws}/members/{user_id}             owner: change a role
     DELETE /v1/workspaces/{ws}/members/{user_id}             owner, or the member leaving
@@ -20,7 +22,7 @@ from datetime import datetime
 from http import HTTPStatus
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from cordin.api.security import (
@@ -30,6 +32,7 @@ from cordin.api.security import (
     workspace_repository,
 )
 from cordin.core.errors import AppError, ErrorResponse, ForbiddenError
+from cordin.domain.audit import AuditAction
 from cordin.domain.workspaces import (
     INVITE_ID_PATTERN,
     Invite,
@@ -39,6 +42,7 @@ from cordin.domain.workspaces import (
     allows,
     normalize_email,
 )
+from cordin.repositories.audit import AuditRepository
 from cordin.repositories.workspaces import InviteNotFoundError, WorkspaceNotFoundError
 
 router = APIRouter(tags=["workspaces"])
@@ -49,6 +53,8 @@ InviteId = Annotated[str, Path(pattern=INVITE_ID_PATTERN)]
 
 MemberReader = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.MEMBER_READ))]
 MemberManager = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.MEMBER_MANAGE))]
+SettingsManager = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.WORKSPACE_SETTINGS))]
+AuditReader = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.AUDIT_READ))]
 
 _errors: dict[int | str, dict[str, Any]] = {
     s: {"model": ErrorResponse} for s in (400, 401, 403, 404, 409)
@@ -88,6 +94,29 @@ class WorkspaceList(BaseModel):
 class WorkspaceDetail(WorkspaceSummary):
     member_count: int
     created_at: datetime
+    require_approval: bool = False
+
+
+class SettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    require_approval: bool
+
+
+class SettingsResponse(BaseModel):
+    require_approval: bool
+
+
+class AuditEntry(BaseModel):
+    action: AuditAction
+    actor: str
+    target: str
+    at: datetime
+    details: dict[str, str | int | bool | None]
+
+
+class AuditList(BaseModel):
+    items: list[AuditEntry]
+    next_cursor: str | None
 
 
 class Member(BaseModel):
@@ -181,6 +210,39 @@ def get_workspace(request: Request, access: MemberReader) -> WorkspaceDetail:
         role=access.role,
         member_count=ws.member_count,
         created_at=ws.created_at,
+        require_approval=ws.require_approval,
+    )
+
+
+@router.put("/v1/workspaces/{workspace_id}/settings", responses=_errors)
+def change_settings(
+    body: SettingsRequest, request: Request, access: SettingsManager
+) -> SettingsResponse:
+    """`require_approval` can be turned on only while the workspace has two owners
+    (ADR-0005), so another owner can always approve."""
+    ws = workspace_repository(request).set_require_approval(
+        access.workspace_id, body.require_approval, actor=access.session.user_sub
+    )
+    return SettingsResponse(require_approval=ws.require_approval)
+
+
+@router.get("/v1/workspaces/{workspace_id}/audit", responses=_errors)
+def audit_log(
+    request: Request,
+    access: AuditReader,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    cursor: Annotated[str | None, Query(max_length=256)] = None,
+) -> AuditList:
+    repo: AuditRepository = request.app.state.audit
+    page = repo.list(access.workspace_id, limit=limit, cursor=cursor)
+    return AuditList(
+        items=[
+            AuditEntry(
+                action=e.action, actor=e.actor, target=e.target, at=e.at, details=dict(e.details)
+            )
+            for e in page.items
+        ],
+        next_cursor=page.next_cursor,
     )
 
 
@@ -198,7 +260,9 @@ def change_role(
     user_id: UserId, body: RoleChange, request: Request, access: MemberManager
 ) -> Member:
     return Member.of(
-        workspace_repository(request).change_role(access.workspace_id, user_id, body.role)
+        workspace_repository(request).change_role(
+            access.workspace_id, user_id, body.role, actor=access.session.user_sub
+        )
     )
 
 
@@ -211,7 +275,9 @@ def remove_member(user_id: UserId, request: Request, access: MemberReader) -> No
     leaving = user_id == access.session.user_sub
     if not leaving and not allows(access.role, Permission.MEMBER_MANAGE):
         raise ForbiddenError(f"Your role ({access.role.value}) cannot remove members.")
-    workspace_repository(request).remove(access.workspace_id, user_id)
+    workspace_repository(request).remove(
+        access.workspace_id, user_id, actor=access.session.user_sub
+    )
 
 
 # ----------------------------------------------------------------- invites
@@ -239,7 +305,9 @@ def list_invites(request: Request, access: MemberManager) -> InviteList:
     responses=_errors,
 )
 def revoke_invite(invite_id: InviteId, request: Request, access: MemberManager) -> None:
-    workspace_repository(request).revoke_invite(access.workspace_id, invite_id)
+    workspace_repository(request).revoke_invite(
+        access.workspace_id, invite_id, actor=access.session.user_sub
+    )
 
 
 @router.get("/v1/me/invites", responses=_errors)

@@ -106,16 +106,16 @@ def test_platform_budget_spans_users(repo: UsageRepository) -> None:
 def test_owner_budget_lowers_but_never_raises_the_default(
     repo: UsageRepository, tenant_id: str, user: str
 ) -> None:
-    repo.set_workspace_budget(tenant_id, 200_000)
+    repo.set_workspace_budget(tenant_id, 200_000, actor=user, at=NOW)
     assert repo.workspace_budget(tenant_id, LIMITS) == 200_000
     with pytest.raises(BudgetExceededError):
         repo.acquire(reservation(tenant_id, user, 250_000), LIMITS, NOW)
 
     # A stored value above the default (say, the default was lowered later) is capped.
-    repo.set_workspace_budget(tenant_id, 5_000_000)
+    repo.set_workspace_budget(tenant_id, 5_000_000, actor=user, at=NOW)
     assert repo.workspace_budget(tenant_id, LIMITS) == LIMITS.workspace_monthly_micro_usd
 
-    repo.set_workspace_budget(tenant_id, None)
+    repo.set_workspace_budget(tenant_id, None, actor=user, at=NOW)
     assert repo.workspace_budget(tenant_id, LIMITS) == LIMITS.workspace_monthly_micro_usd
 
 

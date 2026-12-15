@@ -6,8 +6,11 @@ Every change that touches more than one item is one DynamoDB transaction, and th
 workspace item counts members and owners, so two rules hold even under concurrent
 requests:
 
-- a workspace always keeps at least one owner;
+- a workspace always keeps at least one owner, and at least two while it requires
+  approval for publishing (ADR-0005: the approver must be another owner);
 - a workspace has at most MAX_MEMBERS members.
+
+Every change also writes its audit entry in the same transaction (ADR-0005).
 """
 
 import hashlib
@@ -19,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 from botocore.exceptions import ClientError
 
 from cordin.core.errors import ConflictError, NotFoundError
+from cordin.domain.audit import AuditAction, AuditEvent
 from cordin.domain.workspaces import (
     MAX_MEMBERS,
     MAX_WORKSPACES_PER_USER,
@@ -30,6 +34,7 @@ from cordin.domain.workspaces import (
     new_workspace_id,
     normalize_email,
 )
+from cordin.repositories.audit import audit_put
 from cordin.repositories.table import (
     INVITE_SK_PREFIX,
     MEMBER_SK_PREFIX,
@@ -73,6 +78,16 @@ class LastOwnerError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("A workspace needs at least one owner. Make someone else owner first.")
+
+
+class ApprovalNeedsTwoOwnersError(ConflictError):
+    code = "approval_needs_two_owners"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "While publishing needs approval, the workspace must keep two owners, so that "
+            "someone other than the publisher can approve. Add an owner or turn approval off."
+        )
 
 
 class AlreadyMemberError(ConflictError):
@@ -139,6 +154,7 @@ class WorkspaceRepository:
             created_at=datetime.fromisoformat(item["created_at"]["S"]),
             member_count=int(item["member_count"]["N"]),
             owner_count=int(item["owner_count"]["N"]),
+            require_approval=item.get("require_approval", {}).get("BOOL", False),
         )
 
     def membership(self, workspace_id: str, user_sub: str) -> Membership | None:
@@ -239,7 +255,9 @@ class WorkspaceRepository:
 
     # ------------------------------------------------------------------ members
 
-    def change_role(self, workspace_id: str, user_sub: str, role: Role) -> Membership:
+    def change_role(
+        self, workspace_id: str, user_sub: str, role: Role, *, actor: str
+    ) -> Membership:
         current = self.membership(workspace_id, user_sub)
         if current is None:
             raise MemberNotFoundError()
@@ -266,10 +284,19 @@ class WorkspaceRepository:
             )
         ]
         items.append(self._count_update(workspace_id, members=0, owners=owner_delta))
+        items.append(
+            self._audit(
+                workspace_id,
+                AuditAction.MEMBER_ROLE_CHANGED,
+                actor,
+                user_sub,
+                {"from": current.role.value, "to": role.value},
+            )
+        )
         self._transact_or_explain(items, workspace_id, user_sub, current, owner_delta)
         return replace(current, role=role)
 
-    def remove(self, workspace_id: str, user_sub: str) -> None:
+    def remove(self, workspace_id: str, user_sub: str, *, actor: str) -> None:
         current = self.membership(workspace_id, user_sub)
         if current is None:
             raise MemberNotFoundError()
@@ -290,6 +317,15 @@ class WorkspaceRepository:
             )
         ]
         items.append(self._count_update(workspace_id, members=-1, owners=owner_delta))
+        items.append(
+            self._audit(
+                workspace_id,
+                AuditAction.MEMBER_REMOVED,
+                actor,
+                user_sub,
+                {"role": current.role.value, "left": actor == user_sub},
+            )
+        )
         self._transact_or_explain(items, workspace_id, user_sub, current, owner_delta)
 
     def _count_update(
@@ -298,8 +334,14 @@ class WorkspaceRepository:
         conditions = ["attribute_exists(#pk)"]
         values: dict[str, AttributeValueTypeDef] = {":dm": _n(members), ":do": _n(owners)}
         if owners < 0:
-            conditions.append("owner_count > :one")  # never remove the last owner
+            # Never remove the last owner, nor the second-last while approval is required.
+            conditions.append(
+                "owner_count > :one AND (attribute_not_exists(require_approval) "
+                "OR require_approval = :false OR owner_count > :two)"
+            )
             values[":one"] = _n(1)
+            values[":two"] = _n(2)
+            values[":false"] = {"BOOL": False}
         if members > 0:
             conditions.append("member_count < :max")
             values[":max"] = _n(MAX_MEMBERS)
@@ -327,8 +369,52 @@ class WorkspaceRepository:
         except ConcurrentChangeError:
             latest = self.membership(workspace_id, user_sub)
             if latest is not None and latest.role is current.role and owner_delta < 0:
-                raise LastOwnerError() from None
+                workspace = self.get(workspace_id)
+                if workspace is not None and workspace.owner_count <= 1:
+                    raise LastOwnerError() from None
+                if workspace is not None and workspace.require_approval:
+                    raise ApprovalNeedsTwoOwnersError() from None
             raise
+
+    # ------------------------------------------------------------------ settings
+
+    def set_require_approval(self, workspace_id: str, value: bool, *, actor: str) -> Workspace:
+        """Turning approval on needs two owners, checked in the same write."""
+        workspace = self.get(workspace_id)
+        if workspace is None:
+            raise WorkspaceNotFoundError()
+        if workspace.require_approval is value:
+            return workspace
+        conditions = ["attribute_exists(#pk)"]
+        values: dict[str, AttributeValueTypeDef] = {":v": {"BOOL": value}}
+        if value:
+            conditions.append("owner_count >= :two")
+            values[":two"] = _n(2)
+        update: TransactWriteItemTypeDef = {
+            "Update": {
+                "TableName": self._table,
+                "Key": {PK: _s(tenant_pk(workspace_id)), SK: _s(WORKSPACE_SK)},
+                "UpdateExpression": "SET require_approval = :v",
+                "ConditionExpression": " AND ".join(conditions),
+                "ExpressionAttributeNames": {"#pk": PK},
+                "ExpressionAttributeValues": values,
+            }
+        }
+        audit = self._audit(
+            workspace_id,
+            AuditAction.SETTINGS_CHANGED,
+            actor,
+            workspace_id,
+            {"require_approval": value},
+        )
+        try:
+            self._transact([update, audit])
+        except ConcurrentChangeError:
+            latest = self.get(workspace_id)
+            if value and latest is not None and latest.owner_count < 2:
+                raise ApprovalNeedsTwoOwnersError() from None
+            raise
+        return replace(workspace, require_approval=value)
 
     # ------------------------------------------------------------------ invites
 
@@ -361,10 +447,20 @@ class WorkspaceRepository:
             "expires_at": _s(invite.expires_at.isoformat()),
             TTL_ATTRIBUTE: _n(int(invite.expires_at.timestamp())),
         }
+        puts: list[TransactWriteItemTypeDef] = [
+            {"Put": {"TableName": self._table, "Item": {**key, **attrs}}}
+            for key in self._invite_keys(invite)
+        ]
         self._transact(
             [
-                {"Put": {"TableName": self._table, "Item": {**key, **attrs}}}
-                for key in self._invite_keys(invite)
+                *puts,
+                self._audit(
+                    workspace_id,
+                    AuditAction.INVITE_CREATED,
+                    invited_by,
+                    invite.id,
+                    {"email": invite.email, "role": role.value},
+                ),
             ]
         )
         return invite
@@ -381,19 +477,29 @@ class WorkspaceRepository:
         ]
         return [i for i in found if i.expires_at > now]
 
-    def revoke_invite(self, workspace_id: str, invite_id: str) -> None:
+    def revoke_invite(self, workspace_id: str, invite_id: str, *, actor: str) -> None:
         invite = self._find_invite(workspace_id, invite_id)
+        deletes: list[TransactWriteItemTypeDef] = [
+            {
+                "Delete": {
+                    "TableName": self._table,
+                    "Key": key,
+                    "ConditionExpression": "attribute_exists(#pk)",
+                    "ExpressionAttributeNames": {"#pk": PK},
+                }
+            }
+            for key in self._invite_keys(invite)
+        ]
         self._transact(
             [
-                {
-                    "Delete": {
-                        "TableName": self._table,
-                        "Key": key,
-                        "ConditionExpression": "attribute_exists(#pk)",
-                        "ExpressionAttributeNames": {"#pk": PK},
-                    }
-                }
-                for key in self._invite_keys(invite)
+                *deletes,
+                self._audit(
+                    workspace_id,
+                    AuditAction.INVITE_REVOKED,
+                    actor,
+                    invite.id,
+                    {"email": invite.email, "role": invite.role.value},
+                ),
             ]
         )
 
@@ -432,6 +538,13 @@ class WorkspaceRepository:
                     *consume,
                     *self._put_membership(member),
                     self._count_update(workspace_id, members=1, owners=owners),
+                    self._audit(
+                        workspace_id,
+                        AuditAction.INVITE_ACCEPTED,
+                        user_sub,
+                        invite.id,
+                        {"role": invite.role.value},
+                    ),
                 ]
             )
         except ConcurrentChangeError:
@@ -513,6 +626,26 @@ class WorkspaceRepository:
         )
 
     # ------------------------------------------------------------------ low level
+
+    def _audit(
+        self,
+        workspace_id: str,
+        action: AuditAction,
+        actor: str,
+        target: str,
+        details: dict[str, str | int | bool | None],
+    ) -> "TransactWriteItemTypeDef":
+        return audit_put(
+            self._table,
+            AuditEvent(
+                workspace_id=workspace_id,
+                action=action,
+                actor=actor,
+                target=target,
+                at=self._clock(),
+                details=details,
+            ),
+        )
 
     def _get(self, pk: str, sk: str) -> dict[str, Any] | None:
         resp = self._client.get_item(

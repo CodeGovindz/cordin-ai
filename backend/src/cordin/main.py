@@ -12,7 +12,7 @@ import httpx2
 from fastapi import FastAPI
 
 from cordin import __version__
-from cordin.api import agents, auth, health, runs, workspaces
+from cordin.api import agents, auth, health, lifecycle, runs, workspaces
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
@@ -31,6 +31,8 @@ from cordin.integrations.cognito import (
 from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
+from cordin.repositories.audit import AuditRepository
+from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.usage import UsageRepository
@@ -38,6 +40,7 @@ from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.runners.base import Runner
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
+from cordin.services.publishing import Builder, LocalBuilder, PublishingService
 from cordin.services.test_chat import Clock, TestChatService
 
 if TYPE_CHECKING:
@@ -54,6 +57,7 @@ def create_app(
     auth_service: AuthService | None = None,
     usage: UsageRepository | None = None,
     clock: Clock | None = None,
+    builder: Builder | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -85,6 +89,16 @@ def create_app(
     app.state.usage = usage or UsageRepository(dynamodb, settings.dynamodb_table)
     app.state.usage_limits = usage_limits(settings)
     app.state.clock = clock or (lambda: datetime.now(UTC))
+    app.state.audit = AuditRepository(dynamodb, settings.dynamodb_table)
+    app.state.lifecycle = LifecycleRepository(
+        dynamodb, settings.dynamodb_table, clock=app.state.clock
+    )
+    app.state.publishing = PublishingService(
+        app.state.agent_repository,
+        app.state.lifecycle,
+        app.state.workspaces,
+        builder or LocalBuilder(),
+    )
     app.state.test_chat = TestChatService(
         app.state.agent_repository,
         app.state.run_repository,
@@ -102,6 +116,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(workspaces.router)
     app.include_router(agents.router)
+    app.include_router(lifecycle.router)
     app.include_router(runs.router)
     app.include_router(usage_api.router)
     return app

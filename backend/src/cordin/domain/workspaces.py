@@ -51,17 +51,34 @@ class Permission(StrEnum):
     MEMBER_READ = "member:read"
     MEMBER_MANAGE = "member:manage"
     USAGE_READ = "usage:read"
-    WORKSPACE_SETTINGS = "workspace:settings"  # budget now; require_approval with Task 7
+    WORKSPACE_SETTINGS = "workspace:settings"  # budget, require_approval
+    AGENT_PUBLISH = "agent:publish"  # create versions, start deployments (ADR-0005)
+    AGENT_APPROVE = "agent:approve"
+    AGENT_ROLLBACK = "agent:rollback"
+    AGENT_DELETE_PUBLISHED = "agent:delete_published"  # owner's choice, 2026-12-15
+    AUDIT_READ = "audit:read"
 
 
 _VIEWER: Final = frozenset(
     {Permission.AGENT_READ, Permission.RUN_READ, Permission.MEMBER_READ, Permission.USAGE_READ}
 )
-_BUILDER: Final = _VIEWER | {Permission.AGENT_WRITE, Permission.AGENT_TEST}
+_BUILDER: Final = _VIEWER | {
+    Permission.AGENT_WRITE,
+    Permission.AGENT_TEST,
+    Permission.AGENT_PUBLISH,
+    Permission.AGENT_ROLLBACK,
+}
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
     Role.VIEWER: _VIEWER,
     Role.BUILDER: _BUILDER,
-    Role.OWNER: _BUILDER | {Permission.MEMBER_MANAGE, Permission.WORKSPACE_SETTINGS},
+    Role.OWNER: _BUILDER
+    | {
+        Permission.MEMBER_MANAGE,
+        Permission.WORKSPACE_SETTINGS,
+        Permission.AGENT_APPROVE,
+        Permission.AGENT_DELETE_PUBLISHED,
+        Permission.AUDIT_READ,
+    },
 }
 
 
@@ -77,6 +94,8 @@ class Workspace:
     created_at: datetime
     member_count: int
     owner_count: int
+    # ADR-0005: publishing needs approval by an owner other than the publisher.
+    require_approval: bool = False
 
 
 @dataclass(frozen=True, slots=True)

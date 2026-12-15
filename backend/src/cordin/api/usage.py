@@ -121,8 +121,15 @@ async def set_budget(
             f"A workspace budget can be at most the default of {default} micro-USD."
         )
     repo = _usage(request)
-    await anyio.to_thread.run_sync(
-        repo.set_workspace_budget, access.workspace_id, body.monthly_micro_usd
-    )
+
+    def store() -> None:
+        repo.set_workspace_budget(
+            access.workspace_id,
+            body.monthly_micro_usd,
+            actor=access.session.user_sub,
+            at=_clock(request)(),
+        )
+
+    await anyio.to_thread.run_sync(store)
     effective = await anyio.to_thread.run_sync(repo.workspace_budget, access.workspace_id, limits)
     return BudgetResponse(monthly_micro_usd=effective, default_micro_usd=default)

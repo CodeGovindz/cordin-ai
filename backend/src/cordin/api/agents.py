@@ -10,14 +10,16 @@ from datetime import datetime
 from http import HTTPStatus
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Header, Path, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
 from pydantic import BaseModel
 
 from cordin.api.deps import Agents
-from cordin.api.security import AgentReader, AgentWriter
+from cordin.api.security import AgentReader, AgentWriter, WorkspaceAccess, header_workspace
 from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredError
 from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec
 from cordin.domain.models import ModelRef
+from cordin.domain.workspaces import Permission
+from cordin.services.publishing import PublishingService
 
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
 
@@ -61,7 +63,7 @@ def _etag(agent: Agent) -> str:
     return f'"{agent.revision}"'
 
 
-def _expected_revision(if_match: str | None) -> int:
+def expected_revision(if_match: str | None) -> int:
     if if_match is None:
         raise PreconditionRequiredError("Send If-Match with the agent's current ETag to update it.")
     match = _ETAG_RE.fullmatch(if_match.strip())
@@ -125,11 +127,24 @@ def replace_agent(
     response: Response,
     if_match: Annotated[str | None, Header(max_length=40)] = None,
 ) -> AgentResponse:
-    agent = agents.replace(tenant, agent_id, spec, expected_revision=_expected_revision(if_match))
+    agent = agents.replace(tenant, agent_id, spec, expected_revision=expected_revision(if_match))
     response.headers["ETag"] = _etag(agent)
     return AgentResponse.of(agent)
 
 
-@router.delete("/{agent_id}", status_code=HTTPStatus.NO_CONTENT, responses=_errors)
-def delete_agent(agent_id: AgentId, tenant: AgentWriter, agents: Agents) -> None:
-    agents.delete(tenant, agent_id)
+@router.delete(
+    "/{agent_id}",
+    status_code=HTTPStatus.NO_CONTENT,
+    responses={**_errors, 409: {"model": ErrorResponse}},
+)
+def delete_agent(
+    agent_id: AgentId,
+    access: Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_WRITE))],
+    request: Request,
+) -> None:
+    """Deletes the draft and its versions and deployments. A published agent can be
+    deleted only by an owner (ADR-0005); one with a deployment in progress cannot."""
+    service: PublishingService = request.app.state.publishing
+    service.delete_agent(
+        access.workspace_id, agent_id, actor=access.session.user_sub, role=access.role
+    )

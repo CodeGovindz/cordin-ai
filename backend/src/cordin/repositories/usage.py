@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Final
 from botocore.exceptions import ClientError
 
 from cordin.core.errors import ServiceBusyError, TooManyRequestsError
+from cordin.domain.audit import AuditAction, AuditEvent
 from cordin.domain.usage import (
     USAGE_RETENTION,
     MonthlyUsage,
@@ -32,6 +33,7 @@ from cordin.domain.usage import (
     UsageLimits,
     month_end,
 )
+from cordin.repositories.audit import audit_put
 from cordin.repositories.table import (
     BUDGET_SK,
     PK,
@@ -230,19 +232,37 @@ class UsageRepository:
         )
         return self._workspace_budget(resp.get("Item"), limits)
 
-    def set_workspace_budget(self, tenant_id: str, monthly_micro_usd: int | None) -> None:
-        """Store an owner's lower budget, or `None` to go back to the default."""
+    def set_workspace_budget(
+        self, tenant_id: str, monthly_micro_usd: int | None, *, actor: str, at: datetime
+    ) -> None:
+        """Store an owner's lower budget, or `None` to go back to the default. Audited in
+        the same transaction (ADR-0005)."""
+        change: TransactWriteItemTypeDef
         if monthly_micro_usd is None:
-            self._client.delete_item(TableName=self._table, Key=self._budget_key(tenant_id))
-            return
-        self._client.put_item(
-            TableName=self._table,
-            Item={
-                **self._budget_key(tenant_id),
-                "entity": {"S": "budget"},
-                "monthly_micro_usd": _n(monthly_micro_usd),
-            },
+            change = {"Delete": {"TableName": self._table, "Key": self._budget_key(tenant_id)}}
+        else:
+            change = {
+                "Put": {
+                    "TableName": self._table,
+                    "Item": {
+                        **self._budget_key(tenant_id),
+                        "entity": {"S": "budget"},
+                        "monthly_micro_usd": _n(monthly_micro_usd),
+                    },
+                }
+            }
+        audit = audit_put(
+            self._table,
+            AuditEvent(
+                workspace_id=tenant_id,
+                action=AuditAction.BUDGET_CHANGED,
+                actor=actor,
+                target=tenant_id,
+                at=at,
+                details={"monthly_micro_usd": monthly_micro_usd},
+            ),
         )
+        self._client.transact_write_items(TransactItems=[change, audit])
 
     # ------------------------------------------------------------------ start a run
 

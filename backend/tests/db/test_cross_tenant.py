@@ -36,10 +36,18 @@ class Victim:
     agent_id: str
     run_id: str
     invite_id: str
+    deployment_id: str
 
     @property
     def secrets(self) -> list[str]:
-        return [self.agent_id, self.run_id, self.invite_id, self.member.sub, "Acme secret"]
+        return [
+            self.agent_id,
+            self.run_id,
+            self.invite_id,
+            self.deployment_id,
+            self.member.sub,
+            "Acme secret",
+        ]
 
 
 @pytest.fixture
@@ -63,7 +71,11 @@ def victim(auth_app: FastAPI, cognito: FakeCognito, dynamodb_local: LocalDynamo)
     invite = owner.client.post(
         f"/v1/workspaces/{ws}/invites", json={"email": "pending@example.com", "role": "viewer"}
     ).json()
-    return Victim(owner, member, ws, agent["id"], run.id, invite["id"])
+    created = owner.client.post(f"/v1/agents/{agent['id']}/versions", headers={"If-Match": '"1"'})
+    assert created.status_code == 201, created.text
+    published = owner.client.post(f"/v1/agents/{agent['id']}/deployments", json={"version": 1})
+    assert published.json()["state"] == "live", published.text
+    return Victim(owner, member, ws, agent["id"], run.id, invite["id"], published.json()["id"])
 
 
 @pytest.fixture
@@ -80,7 +92,7 @@ def both_ways(
     """Aimed at A through the header, and with A's IDs inside the outsider's workspace."""
 
     def attack(c: TestClient, v: Victim) -> list[Response]:
-        url = path.format(agent=v.agent_id, run=v.run_id)
+        url = path.format(agent=v.agent_id, run=v.run_id, deployment=v.deployment_id)
         extra = headers or {}
         return [
             c.request(method, url, headers={**extra, WORKSPACE_HEADER: v.workspace_id}, **kwargs),  # type: ignore[arg-type]
@@ -135,6 +147,33 @@ ATTACKS: dict[tuple[str, str], Attack] = {
     ),
     ("POST", "/v1/me/invites/{invite_id}/accept"): accept_victims_invite,
     ("GET", "/v1/workspaces/{workspace_id}/usage"): via_path("GET", "/v1/workspaces/{ws}/usage"),
+    ("PUT", "/v1/workspaces/{workspace_id}/settings"): via_path(
+        "PUT", "/v1/workspaces/{ws}/settings", json={"require_approval": True}
+    ),
+    ("GET", "/v1/workspaces/{workspace_id}/audit"): via_path("GET", "/v1/workspaces/{ws}/audit"),
+    ("POST", "/v1/agents/{agent_id}/versions"): both_ways(
+        "POST", "/v1/agents/{agent}/versions", headers={"If-Match": '"1"'}
+    ),
+    ("GET", "/v1/agents/{agent_id}/versions"): both_ways("GET", "/v1/agents/{agent}/versions"),
+    ("GET", "/v1/agents/{agent_id}/versions/{number}"): both_ways(
+        "GET", "/v1/agents/{agent}/versions/1"
+    ),
+    ("POST", "/v1/agents/{agent_id}/deployments"): both_ways(
+        "POST", "/v1/agents/{agent}/deployments", json={"version": 1}
+    ),
+    ("GET", "/v1/agents/{agent_id}/deployments"): both_ways(
+        "GET", "/v1/agents/{agent}/deployments"
+    ),
+    ("GET", "/v1/agents/{agent_id}/deployments/{deployment_id}"): both_ways(
+        "GET", "/v1/agents/{agent}/deployments/{deployment}"
+    ),
+    ("POST", "/v1/agents/{agent_id}/deployments/{deployment_id}/approve"): both_ways(
+        "POST", "/v1/agents/{agent}/deployments/{deployment}/approve"
+    ),
+    ("POST", "/v1/agents/{agent_id}/deployments/{deployment_id}/reject"): both_ways(
+        "POST", "/v1/agents/{agent}/deployments/{deployment}/reject", json={}
+    ),
+    ("POST", "/v1/agents/{agent_id}/rollback"): both_ways("POST", "/v1/agents/{agent}/rollback"),
     ("PUT", "/v1/workspaces/{workspace_id}/budget"): via_path(
         "PUT", "/v1/workspaces/{ws}/budget", json={"monthly_micro_usd": 0}
     ),
@@ -210,3 +249,13 @@ def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> 
     assert [i["id"] for i in invites] == [victim.invite_id]
     usage = owner.get(f"/v1/workspaces/{victim.workspace_id}/usage").json()
     assert usage["workspace"]["budget_micro_usd"] == 1_000_000
+    published = owner.get(f"/v1/agents/{victim.agent_id}/deployments").json()
+    assert (published["live"], published["previous"], published["candidate"]) == (
+        victim.deployment_id,
+        None,
+        None,
+    )
+    versions = owner.get(f"/v1/agents/{victim.agent_id}/versions").json()["items"]
+    assert [v["number"] for v in versions] == [1]
+    detail = owner.get(f"/v1/workspaces/{victim.workspace_id}").json()
+    assert detail["require_approval"] is False
