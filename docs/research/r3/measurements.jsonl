@@ -47,3 +47,14 @@
 {"at": "2026-12-14T17:35:03.675874+00:00", "kind": "revoke_timing", "seconds_until_policy_active": 20.6, "seconds_until_denied": 21.7, "tools_after": ["echo___getEcho"], "network_errors": 0}
 {"at": "2026-12-14T17:35:17.063160+00:00", "kind": "policy_ready", "name": "echo_for_harnesses", "status": "ACTIVE", "seconds": 10.1, "reasons": []}
 {"at": "2026-12-14T17:35:30.921843+00:00", "kind": "policy_ready", "name": "secret_for_members", "status": "ACTIVE", "seconds": 13.4, "reasons": []}
+{"at": "2026-12-15T15:39:41.142808+00:00", "kind": "delete_gateway"}
+{"at": "2026-12-15T15:39:54.579072+00:00", "kind": "delete_policy_engine"}
+{"at": "2026-12-15T15:39:57.556107+00:00", "kind": "delete_provider", "name": "cordin-r3-obo"}
+{"at": "2026-12-15T15:40:00.368492+00:00", "kind": "delete_provider", "name": "cordin-r3-dummy-key"}
+{"at": "2026-12-15T15:40:02.090448+00:00", "kind": "delete_role", "name": "cordin-r3-gateway"}
+{"at": "2026-12-15T15:40:02.725212+00:00", "kind": "delete_role", "name": "cordin-r3-harness-exec"}
+{"at": "2026-12-15T15:40:09.551781+00:00", "kind": "delete_client", "name": "cordin-r3-spike"}
+{"at": "2026-12-15T15:40:15.811195+00:00", "kind": "delete_client", "name": "cordin-r3-exchange"}
+{"at": "2026-12-15T15:40:17.386093+00:00", "kind": "delete_user", "name": "r3-a@example.com"}
+{"at": "2026-12-15T15:40:18.962436+00:00", "kind": "delete_user", "name": "r3-b@example.com"}
+{"at": "2026-12-15T15:40:20.640799+00:00", "kind": "delete_log_group"}
