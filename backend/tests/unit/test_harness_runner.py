@@ -24,7 +24,6 @@ from tests.support.agents import make_spec
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "harness"
 TARGET = HarnessTarget(
     harness_arn="arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/agent-abc",
-    runtime_arn="arn:aws:bedrock-agentcore:us-east-1:000000000000:runtime/harness_agent-xyz",
     endpoint="live",
 )
 
@@ -153,7 +152,7 @@ async def test_streams_mapped_events_meters_and_stops_the_session() -> None:
     assert (meter.input_tokens, meter.output_tokens) == (usage.input_tokens, usage.output_tokens)
     assert client.stops == [
         {
-            "agentRuntimeArn": TARGET.runtime_arn,
+            "agentRuntimeArn": TARGET.harness_arn,
             "runtimeSessionId": r.session_id,
             "qualifier": "live",
         }

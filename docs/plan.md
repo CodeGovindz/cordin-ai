@@ -59,21 +59,21 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 |---|---|---|---|
 | 6 Usage + budgets | 10 | T4 | Per-run usage, caps, pre-run check, rate limits. **Done** (ADR-0006, `docs/runbooks/task-06-usage-budgets.md`); fixed disconnected runs being recorded as free |
 | 7 Versions, manifests, lifecycle, API keys | 20 | T3 (records), R4 (approval) | Immutable pins, manifests, review/approve, audit log, hashed API keys, `/v1/invoke`. **Done.** 7a: versions, deployments, approval, rollback, routing pointer moved here from Task 9, audit log (`docs/runbooks/task-07a-publishing.md`). 7b: API keys and `POST /v1/agents/{id}/invoke` (ADR-0007, `docs/runbooks/task-07b-api-keys-invoke.md`) |
-| 8 HarnessRunner | 18 | R1, R2, T5 | JWT invocation, execution role, IAM denies, `before_tool_call` Lambda, manifest-linked runs |
+| 8 HarnessRunner | 18 | R1, R2, T5 | JWT invocation, execution role, IAM denies, `before_tool_call` Lambda, manifest-linked runs. **Done** (ADR-0008, `docs/research/task-08/findings-8.md`). `before_tool_call` moved to 10c; session ownership records to Task 13. The least-privilege execution role was proven live; creating one per agent moves to Task 9 (the builder makes them), and explicit IAM denies of the command APIs to Task 15 (the backend role). Invoke switches to this runner in Task 9 |
 
 ### Stage E
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
-| 9 Compiler + real publishing | 25 | T7, T8 | Pure compiler, async PublishJob, retained endpoints, atomic routing pointer. Deployment gate |
+| 9 Compiler + real publishing | 25 | T7, T8 | Pure compiler, async PublishJob, retained endpoints, per-agent execution roles, invoke on the harness runner (routing pointer done in Task 7). Deployment gate |
 | 10 Connectors v1 (shared creds) | 15 | R3 | Revisioned connectors via Gateway, schema fingerprints, drift check, SSRF validation |
 | 10b Per-user OAuth connectors | 20 | R2, T10 | Consent Portal or 2b flow. Consent gate |
-| 10c Tool policies | 20 | | Cedar on Gateway + hook for built-ins; tested tool inventory |
+| 10c Tool policies | 20 | | Cedar on Gateway + hook for built-ins; tested tool inventory; `before_tool_call` Lambda (moved from Task 8) |
 | 10d Security audit | 10 | | Full suite, threat model. Security and Governance gates |
 
 **Resume milestone (end of 10d):** ~301h base, ~376h with contingency (~50 weeks at 7.5h/week).
 
 ### After the milestone
-11 Built-in tools (8h) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h) ·
+11 Built-in tools (8h) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h; session ownership records, moved from Tasks 5 and 8) ·
 14 Evaluation gate + correlation views (18h) · 15 Production hardening (18h).
 Total v1 ~377h base, ~470h with contingency. Phase 3 workflows ~125h with contingency.
 

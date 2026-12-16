@@ -56,7 +56,6 @@ class HarnessTarget:
     """Where a deployment runs (from its manifest, Task 9)."""
 
     harness_arn: str
-    runtime_arn: str  # environment.agentCoreRuntimeEnvironment.agentRuntimeArn
     endpoint: str  # the named endpoint, e.g. "live"; never DEFAULT for published runs
 
 
@@ -180,7 +179,9 @@ class HarnessRunner:
         def stop() -> None:
             try:
                 client.stop_runtime_session(
-                    agentRuntimeArn=self._target.runtime_arn,
+                    # The harness ARN, not its runtime: StopRuntimeSession refuses the
+                    # runtime ARN of a harness-managed runtime (Task 8 live test).
+                    agentRuntimeArn=self._target.harness_arn,
                     runtimeSessionId=self.session_id,
                     qualifier=self._target.endpoint,
                 )

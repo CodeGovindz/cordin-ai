@@ -57,7 +57,7 @@ flowchart TB
 | Infrastructure as code: CDK (Python) in `infra/`, cdk-nag in CI, deploys only by the owner after `cdk diff` | Validated (`infra/tests/`, `cordin-dev-auth` deployed) | Task 5a |
 | BFF client has no usable sign-in API flow (only inert `ALLOW_CUSTOM_AUTH`; empty means Cognito defaults) | Validated (live probe, Task 5a runbook) | Task 5a |
 | BFF sessions: hashed cookie key in DynamoDB, PKCE + state cookie + nonce, verified tokens, idle 8 h / absolute 7 d, CSRF header on writes, refresh with rotation and version-checked save, revoke on sign-out | Validated offline (`tests/db/test_auth_flow.py`) and live: real sign-up and sign-in; rotation returns a new refresh token; the old one fails after the 30 s grace; revocation ends the refresh token and its access token (closes R2a F7). `REFRESH_TOKEN_AUTH` refusal inconclusive, re-run pending | Task 5b (`docs/research/task-05/findings-5b.md`) |
-| Harness JWT authorizer honours Cognito revocation (or only signature and expiry) | **Unvalidated** | Task 8 |
+| Harness JWT authorizer honours Cognito revocation (or only signature and expiry) | **Validated: it does not** (Task 8 F31); acceptable because users never hold harness tokens and the BFF checks the session first | Task 8 |
 | Workspaces as tenants; memberships keyed by Cognito sub; roles owner/builder/viewer checked per route; last-owner and member-limit rules in DynamoDB transactions | Validated offline (`tests/db/test_workspace_repository.py`, `test_workspaces_api.py`) | Task 5d |
 | Cross-tenant suite over every `/v1` route, coverage enforced from OpenAPI | Validated (`tests/db/test_cross_tenant.py`; fails when the membership check is removed) | Task 5d |
 | Invites accepted only with a Cognito-verified email; Google-only accounts cannot accept yet | Accepted design; open whether to map Google's `email_verified` | Task 5d runbook |
@@ -67,7 +67,8 @@ flowchart TB
 | Connector responses trimmed in our code; target response schemas do not trim | Accepted design, required (R3 F25) | Task 10 |
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Usage in estimated micro-USD from registry prices; platform $5, user $2, workspace $1 monthly budgets; reserve-then-settle with expiring leases; unknown usage charged the full reservation; 2/5 active runs, 10 starts a minute (ADR-0006) | Validated offline (`tests/db/test_usage_repository.py`, `test_usage_api.py`, `test_test_chat_service.py`) | Task 6 |
-| Runners keep a `UsageMeter` current outside the event stream, so a closed stream still reports usage | Validated for the local runner; required for the harness runner | Task 6, Task 8 |
+| Runners keep a `UsageMeter` current outside the event stream, so a closed stream still reports usage | Validated for both runners | Task 6, Task 8 |
+| Harness runner: four-field request (no overrides), server-generated session IDs, session stopped after each run by harness ARN, runtime charged at 128 micro-USD a second; API key runs use the `cordin-invoker` client-credentials token; compiler always sends `allowedTools` (ADR-0008) | **Validated** (offline tests, live findings F29-F33) | Task 8 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
 | Tenant-scoped single-table storage; ETag/If-Match concurrency (ADR-0002a) | Validated | Task 3 tests |
 | Normalized run events shared by both runners; local Strands runner; SSE test chat (ADR-0002b) | Validated | Task 4 tests, live test |

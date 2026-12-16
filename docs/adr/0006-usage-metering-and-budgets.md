@@ -115,8 +115,8 @@ reaches it. With budgets, disconnecting early would have been a free way past th
   date is shown in the registry entry.
 - Leases sit in the month item where the run started. A run crossing midnight at the end
   of the month is charged to the month it started.
-- Only model tokens are priced. Harness runtime (vCPU and memory) and Gateway calls are
-  added in Task 8 and Task 10.
+- Harness runtime is priced since Task 8 (ADR-0008: 128 micro-USD a session second,
+  worst case reserved). Gateway calls are added in Task 10.
 
 ## Open uncertainties
 

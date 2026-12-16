@@ -285,8 +285,7 @@ def target() -> HarnessTarget:
     harness = find_harness()
     if harness is None:
         sys.exit("run setup first")
-    runtime = harness["environment"]["agentCoreRuntimeEnvironment"]["agentRuntimeArn"]
-    return HarnessTarget(harness_arn=harness["arn"], runtime_arn=runtime, endpoint=ENDPOINT)
+    return HarnessTarget(harness_arn=harness["arn"], endpoint=ENDPOINT)
 
 
 def sign_in() -> tuple[str, str]:
@@ -369,7 +368,7 @@ def stopped(label: str, runner: HarnessRunner, token: str) -> None:
     client = bearer_client_factory(REGION)(token)
     try:
         client.stop_runtime_session(
-            agentRuntimeArn=t.runtime_arn, runtimeSessionId=runner.session_id, qualifier=t.endpoint
+            agentRuntimeArn=t.harness_arn, runtimeSessionId=runner.session_id, qualifier=t.endpoint
         )
         outcome = "stopped now (was still running)"
     except ClientError as exc:

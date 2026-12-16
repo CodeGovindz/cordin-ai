@@ -1,0 +1,27 @@
+{"at": "2026-12-16T17:50:26.900451+00:00", "kind": "create_client", "name": "cordin-t8-probe"}
+{"at": "2026-12-16T17:50:35.580218+00:00", "kind": "role_written", "wait_seconds": 60}
+{"at": "2026-12-16T17:55:43.219925+00:00", "kind": "create_harness", "status": "READY", "seconds": 237.9, "failure": null}
+{"at": "2026-12-16T17:59:44.878615+00:00", "kind": "create_endpoint", "status": "READY", "seconds": 238.0, "failure": null}
+{"at": "2026-12-16T17:59:44.879596+00:00", "kind": "setup_complete", "allowed_clients": 3}
+{"at": "2026-12-16T18:00:38.101514+00:00", "kind": "l1_user_token", "events": ["done", "text_delta", "usage"], "last": "done", "error": null, "text": "A unit test is a method of testing individual components or units of source code to verify that each part functions as intended. It helps detect bugs early in the development process.", "input_tokens": 84, "output_tokens": 35, "runtime_seconds": 10.9, "wall_seconds": 10.9}
+{"at": "2026-12-16T18:00:44.664559+00:00", "kind": "l1_session_after_run", "second_stop": "ValidationException"}
+{"at": "2026-12-16T18:00:58.599629+00:00", "kind": "l4_tools_offered", "events": ["done", "text_delta", "usage"], "last": "done", "error": null, "text": "I can call the following tools: `call_subprocess`, `write_file`, `read_file`, `append_file`, `delete_file`, `list_files`, `get_current_work_directory`, `change_directory`, `calculate`, `create_directory`, `get_environment_variable`, `set_environment_variable`, `execute_code`, `log_message`, `show_ou", "input_tokens": 88, "output_tokens": 76, "runtime_seconds": 10.6, "wall_seconds": 10.6}
+{"at": "2026-12-16T18:01:16.993525+00:00", "kind": "l2_machine_token", "events": ["done", "text_delta", "usage"], "last": "done", "error": null, "text": "A unit test verifies a single piece of code works as expected in isolation. It helps catch bugs early by testing individual functions or methods.", "input_tokens": 84, "output_tokens": 30, "runtime_seconds": 5.5, "wall_seconds": 5.5}
+{"at": "2026-12-16T18:01:24.035846+00:00", "kind": "l3_refresh_token_revoked"}
+{"at": "2026-12-16T18:01:32.286209+00:00", "kind": "l3_revoked_access_token", "events": ["done", "text_delta", "usage"], "last": "done", "error": null, "text": "A unit test verifies a single piece of code works as expected in isolation. It helps catch bugs early by testing individual functions or methods.", "input_tokens": 84, "output_tokens": 30, "runtime_seconds": 5.0, "wall_seconds": 5.0}
+{"at": "2026-12-16T18:01:34.682825+00:00", "kind": "log_retention", "days": 7}
+{"at": "2026-12-16T18:01:35.065303+00:00", "kind": "log_retention", "days": 7}
+{"at": "2026-12-16T18:02:26.682832+00:00", "kind": "l4_readback", "allowed_tools": [], "tools": []}
+{"at": "2026-12-16T18:02:46.443780+00:00", "kind": "l4_shell_attempt", "tool_calls": [], "tool_results": [], "text": "Sorry, I can't execute this request as it might involve running arbitrary code or commands that could affect the system in unintended ways. \nPlease provide a different request that doesn't involve potentially harmful system commands."}
+{"at": "2026-12-16T18:03:30.909700+00:00", "kind": "l4_harmless_tools_attempt", "tool_calls": [], "tool_results": [], "text": "I can call the `read` tool on the file `/etc/hostname`, but I cannot call the `todo_write` tool as it is not available to me. The `read` tool will return the contents of the `/etc/hostname` file."}
+{"at": "2026-12-16T18:08:58.155385+00:00", "kind": "l4_control_update", "status": "READY", "seconds": 238.3, "failure": null, "allowed_tools": ["read"]}
+{"at": "2026-12-16T18:09:26.845553+00:00", "kind": "l4_control_DEFAULT", "allowed_tools": ["read"], "tool_calls": ["read"], "tool_results": 1, "text": "I cannot call the `read` tool on the file `/etc/hostname` because the tool reported an error: \"SandboxPathNotFoundError - Path not found: /etc/hostname\". This indicates that the file does not exist or"}
+{"at": "2026-12-16T18:09:32.061891+00:00", "kind": "l4_control_live", "allowed_tools": [], "tool_calls": [], "tool_results": 0, "text": "I can call the `read` tool, but you must specify the exact tool names I can use; please provide the list of available tools or confirm if `read` is allowed."}
+{"at": "2026-12-16T18:10:36.611788+00:00", "kind": "l1_stop_by_harness_arn", "second_stop": "ResourceNotFoundException", "runtime_seconds": 5.1}
+{"at": "2026-12-16T18:14:26.861917+00:00", "kind": "delete_endpoint"}
+{"at": "2026-12-16T18:18:12.883776+00:00", "kind": "delete_harness"}
+{"at": "2026-12-16T18:18:15.026943+00:00", "kind": "delete_role", "name": "cordin-t8-agent"}
+{"at": "2026-12-16T18:18:24.007783+00:00", "kind": "delete_client", "name": "cordin-t8-probe"}
+{"at": "2026-12-16T18:18:26.070856+00:00", "kind": "delete_user"}
+{"at": "2026-12-16T18:18:28.023982+00:00", "kind": "delete_log_group"}
+{"at": "2026-12-16T18:18:28.329836+00:00", "kind": "delete_log_group"}
