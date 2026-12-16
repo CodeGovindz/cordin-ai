@@ -12,7 +12,7 @@ from the start. Observed in R1:
 
 import json
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -55,7 +55,12 @@ class _Block:
     parts: list[str] = field(default_factory=list)
 
 
-def map_harness_stream(events: Iterable[dict[str, Any]]) -> Iterator[RunnerEvent]:
+def map_harness_stream(
+    events: Iterable[dict[str, Any]],
+    on_usage: Callable[[int, int], None] | None = None,
+) -> Iterator[RunnerEvent]:
+    """`on_usage` gets the running token totals at every `metadata` event, so a caller
+    keeps them even if the stream is closed before the final `Usage` (ADR-0006)."""
     blocks: dict[int, _Block] = {}
     input_tokens = output_tokens = 0
     final_stop: str | None = None
@@ -104,6 +109,8 @@ def map_harness_stream(events: Iterable[dict[str, Any]]) -> Iterator[RunnerEvent
         elif kind == "metadata":
             input_tokens += body["usage"]["inputTokens"]
             output_tokens += body["usage"]["outputTokens"]
+            if on_usage is not None:
+                on_usage(input_tokens, output_tokens)
         elif kind.endswith("Exception") or kind == "runtimeClientError":
             logger.warning("harness stream error", extra={"harness_event": kind})
             yield Usage(input_tokens=input_tokens, output_tokens=output_tokens)

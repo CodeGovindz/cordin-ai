@@ -146,6 +146,10 @@ class LocalStrandsRunner:
     def name(self) -> str:
         return "local_strands"
 
+    @property
+    def bills_runtime(self) -> bool:
+        return False  # runs in this process; only model tokens cost money
+
     async def run(
         self, spec: AgentSpec, message: str, meter: UsageMeter
     ) -> AsyncGenerator[RunnerEvent, None]:

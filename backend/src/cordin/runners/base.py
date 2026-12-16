@@ -23,10 +23,15 @@ class UsageMeter:
 
     input_tokens: int = 0
     output_tokens: int = 0
+    # Seconds of AgentCore Runtime session time, for runners that bill it (Task 8).
+    runtime_seconds: float = 0.0
 
     def record(self, input_tokens: int, output_tokens: int) -> None:
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
+
+    def record_runtime(self, seconds: float) -> None:
+        self.runtime_seconds = seconds
 
 
 class Runner(Protocol):
@@ -40,6 +45,11 @@ class Runner(Protocol):
 
     @property
     def name(self) -> str: ...
+
+    @property
+    def bills_runtime(self) -> bool:
+        """True if runs also pay for AgentCore Runtime time, reported in the meter."""
+        ...
 
     def run(
         self, spec: AgentSpec, message: str, meter: UsageMeter

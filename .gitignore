@@ -19,6 +19,7 @@ infra/node_modules/
 docs/research/r1/.spike.lock
 docs/research/r2/.spike.lock
 docs/research/r3/.spike.lock
+docs/research/task-08/.spike.lock
 
 # Local configuration and secrets: never commit
 .env

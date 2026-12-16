@@ -27,6 +27,7 @@ from cordin.domain.agents import AgentSpec
 from cordin.domain.lifecycle import AgentVersion
 from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
+from cordin.domain.runtime import runtime_cost_micro_usd, worst_case_runtime_micro_usd
 from cordin.domain.usage import LEASE_GRACE, Reservation, UsageLimits, month_of
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
@@ -91,6 +92,7 @@ class RunService:
         self._lifecycle = lifecycle
         self._runs = runs
         self._runner = runner
+        self._bills_runtime = runner.bills_runtime
         self._usage = usage
         self._limits = limits
         self._clock = clock
@@ -152,7 +154,12 @@ class RunService:
             month=month_of(started),
             tenant_id=tenant_id,
             user_sub=principal,
-            amount_micro_usd=model.worst_case_micro_usd(spec.limits.max_tokens_per_run),
+            amount_micro_usd=model.worst_case_micro_usd(spec.limits.max_tokens_per_run)
+            + (
+                worst_case_runtime_micro_usd(spec.limits.timeout_seconds)
+                if self._bills_runtime
+                else 0
+            ),
             expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
         )
         await anyio.to_thread.run_sync(self._usage.acquire, reservation, self._limits, started)
@@ -216,12 +223,17 @@ class RunService:
         finally:
             # Usage counts as reported only if the run ended properly; otherwise the
             # runner's meter holds what it knew when the stream was closed.
+            # Runtime is an estimate from session time in every case (domain/runtime.py).
+            runtime = runtime_cost_micro_usd(meter.runtime_seconds) if self._bills_runtime else 0
             if terminal_seen and reported is not None:
                 tokens, estimated = (reported.input_tokens, reported.output_tokens), False
-                cost = prepared.model.cost_micro_usd(*tokens)
+                cost = prepared.model.cost_micro_usd(*tokens) + runtime
             else:
                 tokens, estimated = (meter.input_tokens, meter.output_tokens), True
-                cost = max(prepared.model.cost_micro_usd(*tokens), prepared.reservation_micro_usd)
+                cost = max(
+                    prepared.model.cost_micro_usd(*tokens) + runtime,
+                    prepared.reservation_micro_usd,
+                )
             outcome = _Outcome(
                 status=status,
                 input_tokens=tokens[0],

@@ -11,6 +11,7 @@ Tokens never appear in exceptions, reprs or logs.
 
 import base64
 import hashlib
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -275,6 +276,68 @@ class TokenVerifier:
         if iat > now + _LEEWAY_SECONDS:
             raise InvalidTokenError("token issued in the future")
         return claims
+
+
+# ---------------------------------------------------------------------- machine tokens
+
+RUNTIME_SCOPE: Final = "cordin-runtime/invoke"
+_MACHINE_TOKEN_MARGIN: Final = 120  # seconds of validity a cached token must still have
+
+
+class MachineTokens:
+    """Client-credentials access tokens from the `cordin-invoker` app client, for runs
+    started with an API key (Task 8 decision 1, ADR-0007): a key has no user token, and
+    harnesses accept only JWTs. Cognito bills each token request, so one token is cached
+    and shared until two minutes before it expires. Tokens never leave the backend."""
+
+    def __init__(
+        self,
+        *,
+        domain_url: str,
+        client_id: str,
+        client_secret: str,
+        http: httpx2.Client,
+        clock: Callable[[], float],
+    ) -> None:
+        self._url = f"{domain_url}/oauth2/token"
+        self._auth = httpx2.BasicAuth(client_id, client_secret)
+        self._http = http
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._token: str | None = None
+        self._expires_at = 0.0
+
+    def __repr__(self) -> str:
+        return "MachineTokens(...)"
+
+    def token(self) -> str:
+        with self._lock:  # one request at a time, so concurrent runs share one token
+            now = self._clock()
+            if self._token is not None and self._expires_at - now > _MACHINE_TOKEN_MARGIN:
+                return self._token
+            try:
+                response = self._http.post(
+                    self._url,
+                    data={"grant_type": "client_credentials", "scope": RUNTIME_SCOPE},
+                    auth=self._auth,
+                    timeout=_TIMEOUT,
+                )
+            except httpx2.HTTPError as exc:
+                raise IdentityProviderError(
+                    f"Cognito /oauth2/token unreachable: {type(exc).__name__}", rejected=False
+                ) from None
+            body = _json_object(response)
+            access, expires_in = body.get("access_token"), body.get("expires_in")
+            if response.status_code != 200 or not isinstance(access, str):
+                raise IdentityProviderError(
+                    f"machine token request returned {response.status_code} "
+                    f"{body.get('error', '')}".strip(),
+                    rejected=response.status_code == 400,
+                )
+            if not isinstance(expires_in, int) or expires_in <= _MACHINE_TOKEN_MARGIN:
+                raise IdentityProviderError("machine token lifetime too short", rejected=False)
+            self._token, self._expires_at = access, now + expires_in
+            return access
 
 
 # ---------------------------------------------------------------------- client secret

@@ -28,6 +28,9 @@ GATEWAY_RESOURCE_SERVER = "cordin-gateway"
 GOOGLE_EMAIL_ATTRIBUTE = "google_email"  # custom:google_email
 GATEWAY_SCOPE_NAME = "invoke"
 BFF_CLIENT_NAME = "cordin-bff"
+RUNTIME_RESOURCE_SERVER = "cordin-runtime"
+RUNTIME_SCOPE_NAME = "invoke"
+INVOKER_CLIENT_NAME = "cordin-invoker"
 
 
 class AuthStack(cdk.Stack):
@@ -191,6 +194,39 @@ class AuthStack(cdk.Stack):
         cdk.CfnOutput(self, "AuthBaseUrl", value=base_url)
         cdk.CfnOutput(self, "IssuerUrl", value=self.user_pool.user_pool_provider_url)
         cdk.CfnOutput(self, "GoogleSignIn", value="enabled" if google else "disabled")
+
+        # Machine client for runs started with an API key (Task 8 decision 1, ADR-0007).
+        # A key has no user token and harnesses accept only JWTs, so the backend gets a
+        # client-credentials token for the `cordin-runtime/invoke` scope. That scope is
+        # separate from the gateway one: these tokens carry no user, so they must never
+        # be accepted where a user's identity is needed (per-user tools, Task 10).
+        runtime_scope = cognito.ResourceServerScope(
+            scope_name=RUNTIME_SCOPE_NAME,
+            scope_description="Invoke published agents on behalf of a workspace API key",
+        )
+        runtime_server = self.user_pool.add_resource_server(
+            "RuntimeResourceServer",
+            identifier=RUNTIME_RESOURCE_SERVER,
+            user_pool_resource_server_name="Cordin agent runtime",
+            scopes=[runtime_scope],
+        )
+        self.invoker_client = self.user_pool.add_client(
+            "InvokerClient",
+            user_pool_client_name=INVOKER_CLIENT_NAME,
+            generate_secret=True,
+            auth_flows=cognito.AuthFlow(),
+            o_auth=cognito.OAuthSettings(
+                flows=cognito.OAuthFlows(client_credentials=True),
+                scopes=[cognito.OAuthScope.resource_server(runtime_server, runtime_scope)],
+            ),
+            supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
+            # Cognito bills each token request; the backend caches one token per hour.
+            access_token_validity=cdk.Duration.hours(1),
+            enable_token_revocation=True,
+            prevent_user_existence_errors=True,
+        )
+        self.invoker_client.node.add_dependency(runtime_server)
+        cdk.CfnOutput(self, "InvokerClientId", value=self.invoker_client.user_pool_client_id)
 
         # Acknowledged security-rule findings (cdk-nag), each with its reason.
         cdk.Validations.of(self.user_pool).acknowledge(

@@ -31,6 +31,7 @@ class SlowRunner:
     """Reports some usage, emits one text event, then waits forever: a long model call."""
 
     name = "slow"
+    bills_runtime = False
 
     def __init__(self) -> None:
         self.closed = False
@@ -50,6 +51,7 @@ class SilentRunner:
     """Breaks the runner contract: ends without usage or a terminal event."""
 
     name = "silent"
+    bills_runtime = False
 
     async def run(
         self, spec: AgentSpec, message: str, meter: UsageMeter
@@ -59,6 +61,7 @@ class SilentRunner:
 
 class ReportingRunner:
     name = "reporting"
+    bills_runtime = False
 
     async def run(
         self, spec: AgentSpec, message: str, meter: UsageMeter
@@ -66,6 +69,23 @@ class ReportingRunner:
         meter.record(1_000, 100)
         yield Usage(input_tokens=1_000, output_tokens=100)
         yield Done(stop_reason=StopReason.END_TURN)
+
+
+class RuntimeBillingRunner(ReportingRunner):
+    """Like a harness run: 1,000/100 tokens and 10 s of runtime session time."""
+
+    name = "billing"
+    bills_runtime = True
+
+    async def run(
+        self, spec: AgentSpec, message: str, meter: UsageMeter
+    ) -> AsyncGenerator[RunnerEvent, None]:
+        try:
+            async for event in super().run(spec, message, meter):
+                yield event
+        finally:
+            # As HarnessRunner does: in cleanup, which runs when the caller closes it.
+            meter.record_runtime(10)
 
 
 @pytest.fixture
@@ -169,6 +189,26 @@ async def test_reported_usage_is_charged_at_model_prices(
         assert (month[scope].spent_micro_usd, month[scope].runs) == (605, 1)
         assert (month[scope].input_tokens, month[scope].output_tokens) == (1_000, 100)
         assert month[scope].active_runs == 0
+
+
+@pytest.mark.anyio
+async def test_runtime_is_reserved_and_charged_for_runners_that_bill_it(
+    repos: tuple[AgentRepository, RunRepository, UsageRepository],
+    make: Make,
+    tenant_id: str,
+    user: str,
+) -> None:
+    agents, runs, _ = repos
+    agent = agents.create(tenant_id, make_spec())
+    service = make(RuntimeBillingRunner())
+
+    prepared = await service.prepare_test_chat(tenant_id, user, agent.id)
+    _ = [e async for e in service.stream(prepared, "hi")]
+
+    # Model worst case 55,000 + runtime for 300 s + 30 s overhead (42,185).
+    assert prepared.reservation_micro_usd == 55_000 + 42_185
+    # Tokens 605 + 10 s of runtime (1,279).
+    assert runs.get(tenant_id, prepared.run.id).cost_micro_usd == 605 + 1_279
 
 
 @pytest.mark.anyio
