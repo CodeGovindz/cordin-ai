@@ -88,6 +88,8 @@ flowchart TB
 | Consent Portal covers our per-user OAuth flow, both ahead of a chat and inside one | **Validated** (R2b F13, F15) | R2b browser tests |
 | Consent URL reaches the UI as a structured `consent_required` run event, not through model text | Accepted design, required (R2b F15) | Task 8, Task 10b |
 | BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
+| Publishing on AgentCore: pure compiler; durable BUILD/PROMOTE/CLEANUP jobs with leases and resume; versions built on DEFAULT, promoted onto the non-live slot of two (`slot_a`, `slot_b`) after approval; per-agent roles inside a CDK permissions boundary (ADR-0009) | **Validated** (offline tests; live publish, rollback and delete, findings F34-F37) | Task 9 |
+| Acceptance gate 3: a bad v2 rolled back to v1 | **Met**: pointer flip 0.02 s, v1 answered 11.6 s after the rollback (Task 9 live) | Task 9 |
 | Harness versions, pre-built endpoints and pointer-based rollback (ADR-0002); retained versions and endpoints cost nothing idle | **Validated** (R1; Cost Explorer: $0.00 AgentCore on idle days 2026-12-10/11) | ADR-0002 |
 | Google sign-in through Cognito; connections stay per Cognito sub | **Validated** (R2c F17) | R2c G1 |
 | Cognito account linking (keeps one sub, so connections carry over) | **Validated**, only before the Google identity's first sign-in (R2c F18) | R2c G2 |

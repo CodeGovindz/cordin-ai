@@ -90,6 +90,18 @@ covered by credits.
   the agent is deleted (Task 9 lifecycle). The log groups have no expiry by default;
   Task 15 sets retention.
 
+## Amendment (2026-12-17, Task 9)
+
+- **Quota correction:** the account allows `DEFAULT` plus **two** named endpoints per
+  agent (the quota value 3 includes `DEFAULT`); the R1 failure above was the third
+  named endpoint. The Evidence line "3 named endpoints plus `DEFAULT`" was wrong.
+- **How Task 9 lives with it (ADR-0009):** two slots, `slot_a` and `slot_b`, hold `live`
+  and `previous`; the pointer says which is which. A new version is built and testable on
+  `DEFAULT`, then promoted onto the slot that is not live after approval. Rollback stays
+  a pointer flip: measured 0.02 s, with v1 answering 11.6 s later (gate 3).
+- Acceptance tests: `tests/db/test_publish_worker.py`, `tests/db/test_invoke_harness.py`,
+  live `spikes/t9_publish.py run`.
+
 ## Open uncertainties
 
 - The endpoint quota request. If refused, Task 9 uses two endpoints (`live`,

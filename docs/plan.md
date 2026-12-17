@@ -64,7 +64,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 ### Stage E
 | Task | Hours | Depends on | Summary |
 |---|---|---|---|
-| 9 Compiler + real publishing | 25 | T7, T8 | Pure compiler, async PublishJob, retained endpoints, per-agent execution roles, invoke on the harness runner (routing pointer done in Task 7). Deployment gate |
+| 9 Compiler + real publishing | 25 | T7, T8 | Pure compiler, async PublishJob, retained endpoints, per-agent execution roles, invoke on the harness runner (routing pointer done in Task 7). Deployment gate. **Done** (ADR-0009, `docs/research/task-09/findings-9.md`). Gate 3 met: v1 restored 11.6 s after rolling back a bad v2 |
 | 10 Connectors v1 (shared creds) | 15 | R3 | Revisioned connectors via Gateway, schema fingerprints, drift check, SSRF validation |
 | 10b Per-user OAuth connectors | 20 | R2, T10 | Consent Portal or 2b flow. Consent gate |
 | 10c Tool policies | 20 | | Cedar on Gateway + hook for built-ins; tested tool inventory; `before_tool_call` Lambda (moved from Task 8) |

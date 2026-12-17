@@ -43,7 +43,8 @@ logger = logging.getLogger("cordin.integrations.agentcore_builder")
 NAME: Final = "agentcore_harness"
 LOG_RETENTION_DAYS: Final = 7
 _ROLE_POLICY_NAME: Final = "agent"
-_ROLE_RETRIES: Final = 4
+_ROLE_RETRIES: Final = 5  # waits of 15, 30, 45 and 60 s: 2.5 minutes in all
+_ROLE_NOT_READY: Final = "Role validation failed"
 _READY: Final = "READY"
 
 
@@ -153,13 +154,29 @@ class AgentCoreBuilder:
     def _create(
         self, request: dict[str, Any], deployment: Deployment, heartbeat: Heartbeat
     ) -> dict[str, Any]:
+        """A role that IAM has not propagated yet is reported either at once, as a
+        ValidationException from CreateHarness (Task 9 live run), or later, as a
+        CREATE_FAILED harness (R3). Both get the same bounded retry."""
         for attempt in range(1, _ROLE_RETRIES + 1):
+            last = attempt == _ROLE_RETRIES
             token = client_token(deployment.id, f"create-{attempt}")
-            made = self._control.create_harness(**request, clientToken=token)["harness"]
+            try:
+                made = self._control.create_harness(**request, clientToken=token)["harness"]
+            except ClientError as exc:
+                error = exc.response.get("Error", {})
+                if (
+                    error.get("Code") != "ValidationException"
+                    or _ROLE_NOT_READY not in str(error.get("Message", ""))
+                    or last
+                ):
+                    raise
+                logger.info("new role not usable yet; retrying", extra={"attempt": attempt})
+                self._sleep(self._c.role_retry_seconds * attempt)
+                continue
             try:
                 return self._wait_harness(made["harnessId"], heartbeat)
             except BuildError as exc:
-                if "Role validation failed" not in str(exc) or attempt == _ROLE_RETRIES:
+                if _ROLE_NOT_READY not in str(exc) or last:
                     raise
                 logger.info("new role not usable yet; retrying", extra={"attempt": attempt})
                 self._delete_harness(made["harnessId"], heartbeat)

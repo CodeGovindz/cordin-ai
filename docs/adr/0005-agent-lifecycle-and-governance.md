@@ -31,7 +31,8 @@ workspace starts with one owner (Task 5d).
   It is `active`, or `archived` once a dependency it pins has been deleted. An archived
   version can only be copied into a new draft.
 - **Deployment**: one AWS build of one version, with its manifest.
-  `building` → `awaiting_approval` (ready on `candidate`) → `live` → `previous` →
+  `building` → `awaiting_approval` (ready on `DEFAULT`) → `promoting` (Task 9, ADR-0009:
+  built onto its endpoint slot after approval) → `live` → `previous` →
   `retired`, or it ends in `build_failed` or `rejected`.
 
 Publishing: snapshot the draft into a version → build on `candidate` → (evaluations,

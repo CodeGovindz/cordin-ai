@@ -1,0 +1,57 @@
+# Task 9 live findings: publishing to AgentCore, and acceptance gate 3
+
+Run 2026-12-17 in us-east-1. Script: `backend/spikes/t9_publish.py run`, which uses the
+application's own `PublishingService`, `AgentCoreBuilder`, `RunService` and
+`HarnessRunner`, with DynamoDB Local for Cordin's records. Invokes used the API key path
+(a `cordin-invoker` machine token). Raw results: [measurements.jsonl](measurements.jsonl).
+The agent was deleted at the end through the product's own delete, and a check found no
+harness, role or log group left.
+
+## Steps and results
+
+| Step | Result | Time |
+|---|---|---|
+| Publish v1 ("reply ALPHA") | `live` on `slot_a`, harness version 1, model lifecycle ACTIVE, request hash recorded | 562 s (role, harness build, endpoint build) |
+| Invoke | "ALPHA", version 1 | 9.0 s, 981 micro-USD |
+| Publish v2, a bad version ("reply BROKEN") | `live` on `slot_b`, harness version 2 | 483 s (update, endpoint build) |
+| Invoke | "BROKEN", version 2 | 7.2 s |
+| Roll back | pointer flip in **0.02 s** | |
+| Invoke | "ALPHA", version 1, from `slot_a` | **11.6 s** after the rollback started |
+| Read back from AWS | `allowedTools` `[]` on both versions; endpoints DEFAULT→2, slot_a→1, slot_b→2; role under `/cordin/dev/agents/` with the permissions boundary; 3 log groups, all 7-day retention | |
+| Delete the agent | harness, endpoints, role and log groups gone | 463 s |
+
+## Acceptance gate 3: "v2 failure → v1 restore with measured recovery time"
+
+**Recovery time: 11.6 seconds from the rollback request to v1's answer.** The pointer
+flip itself took 0.02 s; the rest was the first run on `slot_a` after eight idle
+minutes (a session start, then the model call). No build is involved, because `previous`
+stays built on its own slot (ADR-0002, ADR-0009).
+
+## Findings
+
+**F34. A new role can be rejected by CreateHarness itself.** The first live attempt
+failed in 3 s: `CreateHarness` returned `ValidationException: Role validation failed`
+for a role created a second earlier. In R3 the same cause showed up later, as a
+`CREATE_FAILED` harness. Both are IAM eventual consistency. The builder now retries both
+forms with waits of 15, 30, 45 and 60 s (5 attempts), and only for that message; other
+validation errors end the build at once (unit tests pin both). The failed attempt left
+only the role, which `teardown` deleted.
+
+**F35. Builds take about 8 minutes per publish.** A first publish is a harness build plus
+an endpoint build (562 s, including the role retry); later publishes are an update plus
+an endpoint build (483 s). With approval required, the endpoint build (about 4 minutes)
+happens after approval.
+
+**F36. Deleting an agent takes about 8 minutes in AWS.** Endpoints, then the harness,
+then the role and log groups. In the product this runs as a background CLEANUP job; the
+agent's records are gone at once.
+
+**F37. Log groups exist only per endpoint that ran or was built.** Three groups for
+DEFAULT, slot_a and slot_b, all set to 7 days by the builder after each build and
+promotion. A group created later by a first run on an endpoint would keep AWS's default
+(never expire) until the next build sets it. Task 15 closes this with a retention check.
+
+## Cost
+
+Five invokes and four builds. Builds are not billed as runtime; invokes cost about
+$0.001 each under the estimate. Cost Explorer confirmation is pending (it lags a day).

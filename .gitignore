@@ -20,6 +20,8 @@ docs/research/r1/.spike.lock
 docs/research/r2/.spike.lock
 docs/research/r3/.spike.lock
 docs/research/task-08/.spike.lock
+docs/research/task-09/.spike.lock
+docs/research/task-09/.agent
 
 # Local configuration and secrets: never commit
 .env

@@ -45,9 +45,17 @@ class FakeControl:
         self.endpoints: dict[str, dict[str, dict[str, Any]]] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail_next_create: str | None = None
+        self.reject_creates = 0
+        self.reject_message = "Role validation failed for 'arn:...'. Please verify the role"
 
     def create_harness(self, **kw: Any) -> dict[str, Any]:
         self.calls.append(("create_harness", kw))
+        if self.reject_creates:
+            self.reject_creates -= 1
+            raise ClientError(
+                {"Error": {"Code": "ValidationException", "Message": self.reject_message}},
+                "CreateHarness",
+            )
         hid = f"{kw['harnessName']}-AbCdE{len(self.calls):05d}"
         failed = self.fail_next_create
         self.fail_next_create = None
@@ -286,6 +294,41 @@ def test_role_validation_failure_is_retried_after_deleting_the_failed_harness(
     assert creates[0]["clientToken"] != creates[1]["clientToken"]
     assert len(control.named("delete_harness")) == 1
     assert manifest.harness_version == "1"
+
+
+def test_an_immediate_role_rejection_is_retried_too(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    """Seen live (Task 9): CreateHarness itself rejects a role created a second ago."""
+    control, _, _ = aws
+    control.reject_creates = 2
+
+    manifest, _ = builder(aws).build(deployment(), version(), None, frozenset(), noop)
+
+    assert len(control.named("create_harness")) == 3
+    assert manifest.harness_version == "1"
+
+
+def test_role_rejections_stop_after_the_retries(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    control, _, _ = aws
+    control.reject_creates = 99
+
+    with pytest.raises(ClientError):
+        builder(aws).build(deployment(), version(), None, frozenset(), noop)
+    assert len(control.named("create_harness")) == 5
+
+
+def test_other_validation_errors_are_not_retried(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    control, _, _ = aws
+    control.reject_creates, control.reject_message = 1, "maxTokens must be at least 1"
+
+    with pytest.raises(ClientError):
+        builder(aws).build(deployment(), version(), None, frozenset(), noop)
+    assert len(control.named("create_harness")) == 1
 
 
 def test_other_build_failures_end_the_build(aws: tuple[FakeControl, FakeIam, FakeLogs]) -> None:

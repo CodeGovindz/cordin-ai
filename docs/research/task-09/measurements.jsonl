@@ -1,0 +1,13 @@
+{"at": "2026-12-17T17:30:25.086625+00:00", "kind": "agent_created"}
+{"at": "2026-12-17T17:30:29.440031+00:00", "kind": "publish_v1", "state": "build_failed", "seconds": 3.1, "endpoint": null, "harness_version": null, "model_lifecycle": null, "has_request_hash": false}
+{"at": "2026-12-17T17:33:02.483776+00:00", "kind": "after_delete", "harness_left": false, "role": "gone", "log_groups_left": 0}
+{"at": "2026-12-17T17:33:28.247494+00:00", "kind": "agent_created"}
+{"at": "2026-12-17T17:42:51.645432+00:00", "kind": "publish_v1", "state": "live", "seconds": 562.1, "endpoint": "slot_a", "harness_version": "1", "model_lifecycle": "ACTIVE", "has_request_hash": true}
+{"at": "2026-12-17T17:43:00.605076+00:00", "kind": "invoke_v1", "text": "ALPHA", "error": null, "version": 1, "seconds": 9.0, "cost_micro_usd": 981}
+{"at": "2026-12-17T17:51:04.050338+00:00", "kind": "publish_v2_bad", "state": "live", "seconds": 483.4, "endpoint": "slot_b", "harness_version": "2", "model_lifecycle": "ACTIVE", "has_request_hash": true}
+{"at": "2026-12-17T17:51:11.603405+00:00", "kind": "invoke_v2_bad", "text": "BROKEN", "error": null, "version": 2, "seconds": 7.2, "cost_micro_usd": 953}
+{"at": "2026-12-17T17:51:23.224527+00:00", "kind": "invoke_after_rollback", "text": "ALPHA", "error": null, "version": 1, "seconds": 11.6, "cost_micro_usd": 1515}
+{"at": "2026-12-17T17:51:23.230958+00:00", "kind": "gate3_recovery", "pointer_flip_seconds": 0.02, "seconds_until_v1_answered": 11.6, "v1_answered": true}
+{"at": "2026-12-17T17:51:27.982749+00:00", "kind": "readback", "allowed_tools_by_version": {"1": [], "2": []}, "endpoints": {"DEFAULT": "2", "slot_a": "1", "slot_b": "2"}, "role_path": "/cordin/dev/agents/", "role_has_boundary": true, "log_groups": 3, "log_retention_days": [7]}
+{"at": "2026-12-17T17:59:10.697239+00:00", "kind": "delete_agent", "seconds": 462.7}
+{"at": "2026-12-17T17:59:14.956600+00:00", "kind": "after_delete", "harness_left": false, "role": "gone", "log_groups_left": 0}
