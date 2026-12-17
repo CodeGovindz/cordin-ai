@@ -1,0 +1,374 @@
+"""Builds published agents on AgentCore Harness (Task 9, ADR-0009).
+
+One harness and one execution role per agent, named from the agent ID, so a resumed
+job finds what an interrupted one created. Every create and update carries an
+idempotency token derived from the deployment, so repeating a call is safe.
+
+- build: ensure the role (inside the permissions boundary), then create the harness or
+  update it to a new version. The version is then on DEFAULT, which never serves
+  published traffic (ADR-0002).
+- promote: point the deployment's endpoint slot at that version, so the pointer can flip.
+- cleanup: delete the named endpoints, the harness, the role and the log groups.
+
+IAM is eventually consistent: a harness created right after its role can fail with
+"Role validation failed" (R3). That failure is retried a bounded number of times after
+deleting the failed harness; any other failure ends the build.
+"""
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Final
+
+from botocore.exceptions import ClientError
+
+from cordin.domain.compiler import (
+    HarnessContext,
+    client_token,
+    create_request,
+    foundation_model_id,
+    harness_name,
+    request_sha256,
+    role_policy,
+    trust_policy,
+    update_request,
+)
+from cordin.domain.lifecycle import AgentVersion, Deployment, HarnessRecord, Manifest
+from cordin.services.publishing import Heartbeat, base_manifest
+
+logger = logging.getLogger("cordin.integrations.agentcore_builder")
+
+NAME: Final = "agentcore_harness"
+LOG_RETENTION_DAYS: Final = 7
+_ROLE_POLICY_NAME: Final = "agent"
+_ROLE_RETRIES: Final = 4
+_READY: Final = "READY"
+
+
+class BuildError(Exception):
+    """AgentCore reported a failed build. The message is AWS's reason."""
+
+
+@dataclass(frozen=True, slots=True)
+class BuilderConfig:
+    region: str
+    account: str
+    stage: str
+    harness_prefix: str  # cordin_<stage>_
+    role_path: str  # /cordin/<stage>/agents/
+    boundary_arn: str
+    discovery_url: str
+    allowed_clients: tuple[str, ...]
+    poll_seconds: float = 10.0
+    timeout_seconds: float = 20 * 60
+    role_retry_seconds: float = 15.0
+
+
+class AgentCoreBuilder:
+    name = NAME
+
+    def __init__(
+        self,
+        config: BuilderConfig,
+        *,
+        control: Any,
+        iam: Any,
+        logs: Any,
+        bedrock: Any,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._c = config
+        self._control = control
+        self._iam = iam
+        self._logs = logs
+        self._bedrock = bedrock
+        self._sleep = sleep
+        self._monotonic = monotonic
+
+    # ------------------------------------------------------------------ build
+
+    def build(
+        self,
+        deployment: Deployment,
+        version: AgentVersion,
+        harness: HarnessRecord | None,
+        retained_models: frozenset[str],
+        heartbeat: Heartbeat,
+    ) -> tuple[Manifest, HarnessRecord | None]:
+        name = harness_name(self._c.harness_prefix, deployment.agent_id)
+        role_name = f"cordin-{self._c.stage}-agent-{name.removeprefix(self._c.harness_prefix)}"
+        models = frozenset({version.spec.model.model_id}) | retained_models
+        role_arn = self._ensure_role(role_name, name, models, deployment)
+        ctx = HarnessContext(
+            harness_name=name,
+            role_arn=role_arn,
+            discovery_url=self._c.discovery_url,
+            allowed_clients=self._c.allowed_clients,
+            tags={
+                "project": "cordin-ai",
+                "stage": self._c.stage,
+                "workspace": deployment.tenant_id,
+                "agent": deployment.agent_id,
+            },
+        )
+        found = (
+            self._find_harness(name) if harness is None else self._get_harness(harness.harness_id)
+        )
+        if found is not None and found["status"] == "CREATE_FAILED":
+            self._delete_harness(found["harnessId"], heartbeat)
+            found = None
+        if found is None:
+            request = create_request(version.spec, ctx)
+            result = self._create(request, deployment, heartbeat)
+        else:
+            self._wait_harness(found["harnessId"], heartbeat)  # an earlier update may run
+            request = update_request(version.spec, found["harnessId"], ctx)
+            self._control.update_harness(
+                **request, clientToken=client_token(deployment.id, "update")
+            )
+            result = self._wait_harness(found["harnessId"], heartbeat)
+        self._set_log_retention(name)
+        record = HarnessRecord(
+            harness_name=name,
+            harness_id=result["harnessId"],
+            harness_arn=result["arn"],
+            role_name=role_name,
+            role_arn=role_arn,
+        )
+        manifest = base_manifest(self.name, version).model_copy(
+            update={
+                "harness_id": record.harness_id,
+                "harness_arn": record.harness_arn,
+                "harness_version": str(result["harnessVersion"]),
+                "request_sha256": request_sha256(request),
+                "model_lifecycle": self._model_lifecycle(version.spec.model.model_id),
+                "execution_role_arn": role_arn,
+            }
+        )
+        return manifest, record
+
+    def _create(
+        self, request: dict[str, Any], deployment: Deployment, heartbeat: Heartbeat
+    ) -> dict[str, Any]:
+        for attempt in range(1, _ROLE_RETRIES + 1):
+            token = client_token(deployment.id, f"create-{attempt}")
+            made = self._control.create_harness(**request, clientToken=token)["harness"]
+            try:
+                return self._wait_harness(made["harnessId"], heartbeat)
+            except BuildError as exc:
+                if "Role validation failed" not in str(exc) or attempt == _ROLE_RETRIES:
+                    raise
+                logger.info("new role not usable yet; retrying", extra={"attempt": attempt})
+                self._delete_harness(made["harnessId"], heartbeat)
+                self._sleep(self._c.role_retry_seconds * attempt)
+        raise AssertionError("unreachable")
+
+    # ------------------------------------------------------------------ promote
+
+    def promote(
+        self, deployment: Deployment, harness: HarnessRecord | None, heartbeat: Heartbeat
+    ) -> Manifest:
+        manifest, slot = deployment.manifest, deployment.endpoint
+        if harness is None or manifest is None or slot is None or manifest.harness_version is None:
+            raise BuildError("deployment has no harness version or endpoint slot to promote")
+        hid, target = harness.harness_id, manifest.harness_version
+        existing = {
+            e["endpointName"]: e
+            for e in self._control.list_harness_endpoints(harnessId=hid).get("endpoints", [])
+        }
+        if slot in existing:
+            self._wait_endpoint(hid, slot, heartbeat, target=None)
+            self._control.update_harness_endpoint(
+                harnessId=hid,
+                endpointName=slot,
+                targetVersion=target,
+                clientToken=client_token(deployment.id, "promote"),
+            )
+        else:
+            self._control.create_harness_endpoint(
+                harnessId=hid,
+                endpointName=slot,
+                targetVersion=target,
+                clientToken=client_token(deployment.id, "promote"),
+                tags={"project": "cordin-ai", "stage": self._c.stage},
+            )
+        self._wait_endpoint(hid, slot, heartbeat, target=target)
+        self._set_log_retention(harness.harness_name)
+        return manifest.model_copy(update={"endpoint": slot})
+
+    # ------------------------------------------------------------------ cleanup
+
+    def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
+        if self._get_harness(harness.harness_id) is not None:
+            hid = harness.harness_id
+            for e in self._control.list_harness_endpoints(harnessId=hid).get("endpoints", []):
+                if e["endpointName"] != "DEFAULT" and e["status"] != "DELETING":
+                    self._control.delete_harness_endpoint(
+                        harnessId=hid, endpointName=e["endpointName"]
+                    )
+            self._poll(
+                lambda: (
+                    not any(
+                        e["endpointName"] != "DEFAULT"
+                        for e in self._control.list_harness_endpoints(harnessId=hid).get(
+                            "endpoints", []
+                        )
+                    )
+                ),
+                heartbeat,
+                "endpoints deleted",
+            )
+            self._delete_harness(hid, heartbeat)
+        try:
+            self._iam.delete_role_policy(RoleName=harness.role_name, PolicyName=_ROLE_POLICY_NAME)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+        try:
+            self._iam.delete_role(RoleName=harness.role_name)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+        for group in self._log_groups(harness.harness_name):
+            self._logs.delete_log_group(logGroupName=group["logGroupName"])
+
+    # ------------------------------------------------------------------ IAM
+
+    def _ensure_role(
+        self, role_name: str, name: str, models: frozenset[str], deployment: Deployment
+    ) -> str:
+        trust = json.dumps(trust_policy(region=self._c.region, account=self._c.account))
+        try:
+            arn = str(self._iam.get_role(RoleName=role_name)["Role"]["Arn"])
+            self._iam.update_assume_role_policy(RoleName=role_name, PolicyDocument=trust)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+            arn = str(
+                self._iam.create_role(
+                    Path=self._c.role_path,
+                    RoleName=role_name,
+                    AssumeRolePolicyDocument=trust,
+                    PermissionsBoundary=self._c.boundary_arn,
+                    Description=f"Execution role of Cordin agent {deployment.agent_id}",
+                    Tags=[
+                        {"Key": "project", "Value": "cordin-ai"},
+                        {"Key": "stage", "Value": self._c.stage},
+                        {"Key": "agent", "Value": deployment.agent_id},
+                    ],
+                )["Role"]["Arn"]
+            )
+        policy = role_policy(
+            region=self._c.region,
+            account=self._c.account,
+            model_ids=sorted(models),
+            harness_name=name,
+        )
+        self._iam.put_role_policy(
+            RoleName=role_name, PolicyName=_ROLE_POLICY_NAME, PolicyDocument=json.dumps(policy)
+        )
+        return arn
+
+    # ------------------------------------------------------------------ harness helpers
+
+    def _find_harness(self, name: str) -> dict[str, Any] | None:
+        token: str | None = None
+        while True:
+            page = self._control.list_harnesses(**({"nextToken": token} if token else {}))
+            for h in page.get("harnesses", []):
+                if h["harnessName"] == name:
+                    return self._get_harness(h["harnessId"])
+            token = page.get("nextToken")
+            if not token:
+                return None
+
+    def _get_harness(self, harness_id: str) -> dict[str, Any] | None:
+        try:
+            return dict(self._control.get_harness(harnessId=harness_id)["harness"])
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "ResourceNotFoundException":
+                return None
+            raise
+
+    def _wait_harness(self, harness_id: str, heartbeat: Heartbeat) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+
+        def ready() -> bool:
+            nonlocal result
+            found = self._get_harness(harness_id)
+            if found is None:
+                raise BuildError(f"harness {harness_id} disappeared")
+            result = found
+            if str(found["status"]).endswith("FAILED"):
+                raise BuildError(str(found.get("failureReason") or found["status"]))
+            return str(found["status"]) == _READY
+
+        self._poll(ready, heartbeat, "harness ready")
+        return result
+
+    def _delete_harness(self, harness_id: str, heartbeat: Heartbeat) -> None:
+        try:
+            self._control.delete_harness(harnessId=harness_id)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+                raise
+        self._poll(lambda: self._get_harness(harness_id) is None, heartbeat, "harness deleted")
+
+    def _wait_endpoint(
+        self, harness_id: str, slot: str, heartbeat: Heartbeat, *, target: str | None
+    ) -> None:
+        def ready() -> bool:
+            endpoint = self._control.get_harness_endpoint(harnessId=harness_id, endpointName=slot)[
+                "endpoint"
+            ]
+            if str(endpoint["status"]).endswith("FAILED") and target is not None:
+                raise BuildError(str(endpoint.get("failureReason") or endpoint["status"]))
+            if endpoint["status"] != _READY:
+                return False
+            return target is None or str(endpoint.get("liveVersion")) == str(target)
+
+        self._poll(ready, heartbeat, f"endpoint {slot} ready")
+
+    def _poll(self, done: Callable[[], bool], heartbeat: Heartbeat, what: str) -> None:
+        deadline = self._monotonic() + self._c.timeout_seconds
+        while not done():
+            if self._monotonic() > deadline:
+                raise BuildError(f"timed out waiting for {what}")
+            heartbeat()
+            self._sleep(self._c.poll_seconds)
+
+    # ------------------------------------------------------------------ logs and models
+
+    def _log_groups(self, name: str) -> list[dict[str, Any]]:
+        prefix = f"/aws/bedrock-agentcore/runtimes/harness_{name}-"
+        groups: list[dict[str, Any]] = []
+        for page in self._logs.get_paginator("describe_log_groups").paginate(
+            logGroupNamePrefix=prefix
+        ):
+            groups += page["logGroups"]
+        return groups
+
+    def _set_log_retention(self, name: str) -> None:
+        for group in self._log_groups(name):
+            if group.get("retentionInDays") != LOG_RETENTION_DAYS:
+                self._logs.put_retention_policy(
+                    logGroupName=group["logGroupName"], retentionInDays=LOG_RETENTION_DAYS
+                )
+
+    def _model_lifecycle(self, model_id: str) -> str | None:
+        """D3 drift input (ADR-0005). Not knowing it does not stop a publish."""
+        try:
+            details = self._bedrock.get_foundation_model(
+                modelIdentifier=foundation_model_id(model_id)
+            )["modelDetails"]
+        except ClientError as exc:
+            logger.warning(
+                "model lifecycle unavailable",
+                extra={"model_id": model_id, "error": exc.response["Error"]["Code"]},
+            )
+            return None
+        status = details.get("modelLifecycle", {}).get("status")
+        return str(status) if status else None

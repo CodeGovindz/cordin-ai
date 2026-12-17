@@ -124,6 +124,7 @@ def test_approve_and_rollback_cannot_interleave(
         d = life.start_deployment(t, a, number, actor=owner)
         life.mark_built(t, a, d.id, manifest())
         life.approve(t, a, d.id, approver=owner)
+        life.finish_promotion(t, a, d.id, manifest())
     waiting = life.start_deployment(t, a, 3, actor=owner)
     life.mark_built(t, a, waiting.id, manifest())
 
@@ -139,7 +140,12 @@ def test_approve_and_rollback_cannot_interleave(
     live = [d for d in life.deployments(t, a) if d.state is DeploymentState.LIVE]
     previous = [d for d in life.deployments(t, a) if d.state is DeploymentState.PREVIOUS]
     assert [d.id for d in live] == [pointer.live]
-    assert [d.id for d in previous] == [pointer.previous]
+    assert [d.id for d in previous] == ([pointer.previous] if pointer.previous else [])
+    state = life.deployment(t, a, waiting.id).state
+    if state is DeploymentState.PROMOTING:  # the approval won and released `previous`
+        assert pointer.previous is None
+    else:  # the rollback won; the deployment still waits
+        assert state is DeploymentState.AWAITING_APPROVAL
 
 
 def test_self_approval_is_refused_in_the_transaction(
@@ -163,7 +169,7 @@ def test_self_approval_is_refused_in_the_transaction(
         life.approve(workspace, agent.id, waiting.id, approver=owner)
 
     approved = life.approve(workspace, agent.id, waiting.id, approver=other)
-    assert (approved.state, approved.self_approved) == (DeploymentState.LIVE, False)
+    assert (approved.state, approved.self_approved) == (DeploymentState.PROMOTING, False)
 
 
 def test_version_refuses_a_changed_draft(

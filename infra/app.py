@@ -9,6 +9,7 @@ import os
 import aws_cdk as cdk
 from cdk_nag import AwsSolutionsChecks
 
+from cordin_infra.agents_stack import AgentsStack
 from cordin_infra.auth_stack import AuthStack
 from cordin_infra.config import PROJECT_TAG, REGION, STAGES
 
@@ -18,6 +19,7 @@ def build_app() -> cdk.App:
     stage = STAGES[str(app.node.try_get_context("stage") or "dev")]
     env = cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=REGION)
     AuthStack(app, f"cordin-{stage.name}-auth", stage=stage, env=env)
+    AgentsStack(app, f"cordin-{stage.name}-agents", stage=stage, env=env)
     cdk.Tags.of(app).add("project", PROJECT_TAG)
     cdk.Tags.of(app).add("stage", stage.name)
     # Security rule checks; an unsuppressed finding fails synthesis.

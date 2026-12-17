@@ -71,6 +71,19 @@ class Settings(BaseSettings):
     # Cannot outlive the refresh token (7 days in AuthStack); rotation does not extend it.
     session_absolute_hours: int = Field(default=168, ge=1, le=168)
 
+    # ---------------------------------------------------------------- publishing (ADR-0009)
+    # "local": published versions run on the local Strands runner (development, tests).
+    # "agentcore": publishing builds a harness per agent; invoke runs on it.
+    publish_target: Literal["local", "agentcore"] = "local"
+    # From the cordin-<stage>-agents stack outputs (not secret).
+    agent_boundary_arn: str | None = Field(
+        default=None, pattern=r"^arn:aws:iam::\d{12}:policy/[A-Za-z0-9+=,.@_/-]{1,128}$"
+    )
+    agent_role_path: str = Field(default="/cordin/dev/agents/", pattern=r"^/([A-Za-z0-9_-]+/)+$")
+    harness_name_prefix: str = Field(default="cordin_dev_", pattern=r"^[a-z][a-z0-9_]{1,15}$")
+    # The machine client for API key runs (ADR-0008). Its secret is read from Cognito.
+    auth_invoker_client_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,128}$")
+
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
     # protects the AWS bill; the user budget stops one person spreading runs over many
@@ -101,6 +114,22 @@ class Settings(BaseSettings):
             raise ValueError("auth_redirect_uri must use https in prod")
         if self.auth_user_pool_id and not self.auth_user_pool_id.startswith(f"{self.aws_region}_"):
             raise ValueError("auth_user_pool_id is in a different region than aws_region")
+        return self
+
+    @model_validator(mode="after")
+    def _agentcore_needs_its_settings(self) -> Self:
+        if self.publish_target == "agentcore":
+            missing = [
+                name
+                for name, value in (
+                    ("auth_user_pool_id", self.auth_user_pool_id),
+                    ("auth_invoker_client_id", self.auth_invoker_client_id),
+                    ("agent_boundary_arn", self.agent_boundary_arn),
+                )
+                if value is None
+            ]
+            if missing:
+                raise ValueError(f"publish_target=agentcore needs {', '.join(missing)}")
         return self
 
     @property

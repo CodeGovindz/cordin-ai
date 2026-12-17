@@ -29,15 +29,24 @@ from cordin.domain.lifecycle import (
     AgentVersion,
     Deployment,
     DeploymentState,
+    HarnessRecord,
+    Job,
+    JobKind,
     Manifest,
     Pointer,
     VersionStatus,
+    build_job_id,
     new_deployment_id,
+    promote_job_id,
+    spare_slot,
     spec_hash,
 )
 from cordin.repositories.audit import audit_put
 from cordin.repositories.table import (
     DEPLOYMENT_SK_PREFIX,
+    HARNESS_SK,
+    JOB_SK_PREFIX,
+    JOBS_PK,
     PK,
     POINTER_SK,
     SK,
@@ -46,6 +55,7 @@ from cordin.repositories.table import (
     agent_life_pk,
     agent_sk,
     deployment_sk,
+    job_sk,
     tenant_pk,
     version_sk,
 )
@@ -145,6 +155,10 @@ def _model[M: BaseModel](cls: type[M], item: dict[str, Any]) -> M:
     return cls.model_validate(data)
 
 
+def _without_lease(item: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in item.items() if k not in ("lease_owner", "lease_until")}
+
+
 def _s(value: str) -> "AttributeValueTypeDef":
     return {"S": value}
 
@@ -162,11 +176,18 @@ def _canceled(exc: ClientError) -> bool:
 
 class LifecycleRepository:
     def __init__(
-        self, client: "DynamoDBClient", table_name: str, *, clock: Callable[[], datetime]
+        self,
+        client: "DynamoDBClient",
+        table_name: str,
+        *,
+        clock: Callable[[], datetime],
+        jobs_partition: str = JOBS_PK,
     ) -> None:
         self._client = client
         self._table = table_name
         self._clock = clock
+        # One partition holds every pending job; tests use their own.
+        self._jobs = jobs_partition
 
     # ------------------------------------------------------------------ keys
 
@@ -364,6 +385,15 @@ class LifecycleRepository:
                 self._pointer_update(
                     tenant_id, agent_id, pointer, {"candidate": deployment.id}, condition_free=True
                 ),
+                self._job_put(
+                    Job(
+                        id=build_job_id(deployment.id),
+                        kind=JobKind.BUILD,
+                        tenant_id=tenant_id,
+                        agent_id=agent_id,
+                        deployment_id=deployment.id,
+                    )
+                ),
                 self._audit(
                     tenant_id,
                     AuditAction.DEPLOYMENT_STARTED,
@@ -379,48 +409,60 @@ class LifecycleRepository:
     def mark_built(
         self, tenant_id: str, agent_id: str, deployment_id: str, manifest: Manifest
     ) -> Deployment:
-        now = self._clock()
-        try:
-            resp = self._client.update_item(
-                TableName=self._table,
-                Key=self._key(tenant_id, agent_id, deployment_sk(deployment_id)),
-                UpdateExpression="SET #state = :next, built_at = :now, manifest = :manifest",
-                ConditionExpression="#state = :building",
-                ExpressionAttributeNames={"#state": "state"},
-                ExpressionAttributeValues={
-                    ":next": _s(DeploymentState.AWAITING_APPROVAL.value),
-                    ":building": _s(DeploymentState.BUILDING.value),
-                    ":now": _s(now.isoformat()),
-                    ":manifest": _to_attr(manifest.model_dump(mode="json")),
-                },
-                ReturnValues="ALL_NEW",
-            )
-        except ClientError as exc:
-            if _canceled(exc):
-                raise LifecycleChangedError() from None
-            raise
-        return _model(Deployment, dict(resp["Attributes"]))
-
-    def mark_build_failed(
-        self, tenant_id: str, agent_id: str, deployment: Deployment, reason: str
-    ) -> None:
-        pointer = self.pointer(tenant_id, agent_id)
+        """building -> awaiting_approval, recording what was built; the build job ends."""
+        deployment = self.deployment(tenant_id, agent_id, deployment_id)
         now = self._clock()
         self._transact(
             [
                 self._state_change(
                     deployment,
                     DeploymentState.BUILDING,
+                    DeploymentState.AWAITING_APPROVAL,
+                    {"built_at": now.isoformat()},
+                    manifest=manifest,
+                ),
+                self._job_delete(build_job_id(deployment_id)),
+            ]
+        )
+        return deployment.model_copy(
+            update={
+                "state": DeploymentState.AWAITING_APPROVAL,
+                "built_at": now,
+                "manifest": manifest,
+            }
+        )
+
+    def mark_build_failed(
+        self, tenant_id: str, agent_id: str, deployment: Deployment, reason: str
+    ) -> None:
+        """A build or a promotion failed: the deployment ends and frees the candidate.
+        During a promotion `previous` was already released, so `live` keeps serving."""
+        current = self.deployment(tenant_id, agent_id, deployment.id)
+        if current.state not in (DeploymentState.BUILDING, DeploymentState.PROMOTING):
+            raise LifecycleChangedError()
+        job = (
+            build_job_id(deployment.id)
+            if current.state is DeploymentState.BUILDING
+            else promote_job_id(deployment.id)
+        )
+        pointer = self.pointer(tenant_id, agent_id)
+        now = self._clock()
+        self._transact(
+            [
+                self._state_change(
+                    current,
+                    current.state,
                     DeploymentState.BUILD_FAILED,
                     {"decided_at": now.isoformat(), "reason": reason[:500]},
                 ),
                 self._pointer_update(tenant_id, agent_id, pointer, {"candidate": None}),
+                self._job_delete(job),
                 self._audit(
                     tenant_id,
                     AuditAction.DEPLOYMENT_BUILD_FAILED,
-                    deployment.publisher,
-                    deployment.id,
-                    {"agent_id": agent_id, "version": deployment.version},
+                    current.publisher,
+                    current.id,
+                    {"agent_id": agent_id, "version": current.version, "step": current.state.value},
                     now,
                 ),
             ]
@@ -429,8 +471,13 @@ class LifecycleRepository:
     def approve(
         self, tenant_id: str, agent_id: str, deployment_id: str, *, approver: str
     ) -> Deployment:
-        """Make an awaiting deployment live. A self-approval (approver = publisher) also
-        requires, in the same transaction, that the workspace does not require approval."""
+        """awaiting_approval -> promoting, with a promote job (ADR-0009).
+
+        The deployment gets the endpoint slot that is not live. With two slots that is
+        the slot of `previous`, so `previous` is retired now and rollback is unavailable
+        until the promotion finishes. A self-approval (approver = publisher) also
+        requires, in the same transaction, that the workspace does not require approval.
+        """
         deployment = self.deployment(tenant_id, agent_id, deployment_id)
         pointer = self.pointer(tenant_id, agent_id)
         if (
@@ -438,24 +485,33 @@ class LifecycleRepository:
             or pointer.candidate != deployment_id
         ):
             raise NotAwaitingApprovalError()
+        live_slot = (
+            self.deployment(tenant_id, agent_id, pointer.live).endpoint if pointer.live else None
+        )
+        slot = spare_slot(live_slot)
         now = self._clock()
         self_approved = approver == deployment.publisher
         items: list[TransactWriteItemTypeDef] = [
             self._state_change(
                 deployment,
                 DeploymentState.AWAITING_APPROVAL,
-                DeploymentState.LIVE,
+                DeploymentState.PROMOTING,
                 {
                     "approver": approver,
                     "self_approved": self_approved,
                     "decided_at": now.isoformat(),
+                    "endpoint": slot,
                 },
             ),
-            self._pointer_update(
-                tenant_id,
-                agent_id,
-                pointer,
-                {"live": deployment_id, "previous": pointer.live, "candidate": None},
+            self._pointer_update(tenant_id, agent_id, pointer, {"previous": None}),
+            self._job_put(
+                Job(
+                    id=promote_job_id(deployment_id),
+                    kind=JobKind.PROMOTE,
+                    tenant_id=tenant_id,
+                    agent_id=agent_id,
+                    deployment_id=deployment_id,
+                )
             ),
             self._audit(
                 tenant_id,
@@ -467,20 +523,11 @@ class LifecycleRepository:
                     "version": deployment.version,
                     "self_approved": self_approved,
                     "replaced": pointer.live,
+                    "endpoint": slot,
                 },
                 now,
             ),
         ]
-        if pointer.live is not None:
-            items.append(
-                self._state_change_by_id(
-                    tenant_id,
-                    agent_id,
-                    pointer.live,
-                    DeploymentState.LIVE,
-                    DeploymentState.PREVIOUS,
-                )
-            )
         if pointer.previous is not None:
             items.append(
                 self._state_change_by_id(
@@ -507,12 +554,129 @@ class LifecycleRepository:
         self._transact(items)
         return deployment.model_copy(
             update={
-                "state": DeploymentState.LIVE,
+                "state": DeploymentState.PROMOTING,
                 "approver": approver,
                 "self_approved": self_approved,
                 "decided_at": now,
+                "endpoint": slot,
             }
         )
+
+    def finish_promotion(
+        self, tenant_id: str, agent_id: str, deployment_id: str, manifest: Manifest
+    ) -> Deployment:
+        """promoting -> live: the pointer flips, the old live becomes previous."""
+        deployment = self.deployment(tenant_id, agent_id, deployment_id)
+        pointer = self.pointer(tenant_id, agent_id)
+        if deployment.state is not DeploymentState.PROMOTING or pointer.candidate != deployment_id:
+            raise LifecycleChangedError()
+        now = self._clock()
+        items: list[TransactWriteItemTypeDef] = [
+            self._state_change(
+                deployment,
+                DeploymentState.PROMOTING,
+                DeploymentState.LIVE,
+                {"live_at": now.isoformat()},
+                manifest=manifest,
+            ),
+            self._pointer_update(
+                tenant_id,
+                agent_id,
+                pointer,
+                {"live": deployment_id, "previous": pointer.live, "candidate": None},
+            ),
+            self._job_delete(promote_job_id(deployment_id)),
+        ]
+        if pointer.live is not None:
+            items.append(
+                self._state_change_by_id(
+                    tenant_id,
+                    agent_id,
+                    pointer.live,
+                    DeploymentState.LIVE,
+                    DeploymentState.PREVIOUS,
+                )
+            )
+        self._transact(items)
+        return deployment.model_copy(
+            update={"state": DeploymentState.LIVE, "live_at": now, "manifest": manifest}
+        )
+
+    # ------------------------------------------------------------------ harness and jobs
+
+    def harness(self, tenant_id: str, agent_id: str) -> HarnessRecord | None:
+        item = self._get(self._key(tenant_id, agent_id, HARNESS_SK))
+        return _model(HarnessRecord, item) if item else None
+
+    def put_harness(self, tenant_id: str, agent_id: str, record: HarnessRecord) -> None:
+        self._client.put_item(
+            TableName=self._table,
+            Item={
+                **self._key(tenant_id, agent_id, HARNESS_SK),
+                "entity": _s("agent_harness"),
+                **_model_attrs(record),
+            },
+        )
+
+    def job(self, job_id: str) -> Job | None:
+        item = self._get({PK: _s(self._jobs), SK: _s(job_sk(job_id))})
+        return _model(Job, _without_lease(item)) if item else None
+
+    def pending_jobs(self) -> list[Job]:
+        return [_model(Job, _without_lease(i)) for i in self._query_all(self._jobs, JOB_SK_PREFIX)]
+
+    def claim_job(self, job_id: str, *, owner: str, until: datetime) -> bool:
+        """Take or renew the lease on a job. False if another worker holds it."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key={PK: _s(self._jobs), SK: _s(job_sk(job_id))},
+                UpdateExpression="SET lease_owner = :owner, lease_until = :until",
+                ConditionExpression=(
+                    "attribute_exists(#pk) AND (attribute_not_exists(lease_until) "
+                    "OR lease_until < :now OR lease_owner = :owner)"
+                ),
+                ExpressionAttributeNames={"#pk": PK},
+                ExpressionAttributeValues={
+                    ":owner": _s(owner),
+                    ":until": _n(int(until.timestamp())),
+                    ":now": _n(int(self._clock().timestamp())),
+                },
+            )
+        except ClientError as exc:
+            if _canceled(exc):
+                return False
+            raise
+        return True
+
+    def finish_job(self, job_id: str) -> None:
+        """For jobs no state change ends (cleanup), or that found nothing left to do."""
+        self._client.delete_item(
+            TableName=self._table, Key={PK: _s(self._jobs), SK: _s(job_sk(job_id))}
+        )
+
+    def _job_put(self, job: Job) -> "TransactWriteItemTypeDef":
+        return {
+            "Put": {
+                "TableName": self._table,
+                "Item": {
+                    PK: _s(self._jobs),
+                    SK: _s(job_sk(job.id)),
+                    "entity": _s("job"),
+                    **_model_attrs(job),
+                },
+                "ConditionExpression": "attribute_not_exists(#pk)",
+                "ExpressionAttributeNames": {"#pk": PK},
+            }
+        }
+
+    def _job_delete(self, job_id: str) -> "TransactWriteItemTypeDef":
+        return {
+            "Delete": {
+                "TableName": self._table,
+                "Key": {PK: _s(self._jobs), SK: _s(job_sk(job_id))},
+            }
+        }
 
     def reject(
         self, tenant_id: str, agent_id: str, deployment_id: str, *, actor: str, reason: str | None
@@ -601,7 +765,9 @@ class LifecycleRepository:
 
     # ------------------------------------------------------------------ agent deletion
 
-    def delete_agent(self, tenant_id: str, agent_id: str, *, actor: str, published: bool) -> None:
+    def delete_agent(
+        self, tenant_id: str, agent_id: str, *, actor: str, published: bool
+    ) -> Job | None:
         """Delete the draft and everything published from it, audited. The pointer must
         be unchanged since the caller checked who may delete (owners only if live)."""
         pointer = self.pointer(tenant_id, agent_id)
@@ -628,6 +794,17 @@ class LifecycleRepository:
                 now,
             ),
         ]
+        harness = self.harness(tenant_id, agent_id)
+        cleanup: Job | None = None
+        if harness is not None:
+            cleanup = Job(
+                id=f"cleanup-{harness.harness_id}",
+                kind=JobKind.CLEANUP,
+                tenant_id=tenant_id,
+                agent_id=agent_id,
+                harness=harness,
+            )
+            items.append(self._job_put(cleanup))
         if pointer.generation or pointer.last_version:
             items.append(
                 {
@@ -650,12 +827,15 @@ class LifecycleRepository:
             for prefix in (VERSION_SK_PREFIX, DEPLOYMENT_SK_PREFIX)
             for i in self._query_all(agent_life_pk(tenant_id, agent_id), prefix)
         ]
+        if harness is not None:
+            keys.append(self._key(tenant_id, agent_id, HARNESS_SK))
         for start in range(0, len(keys), 25):
             batch = [{"DeleteRequest": {"Key": k}} for k in keys[start : start + 25]]
             request: dict[str, Any] = {self._table: batch}
             while request:
                 resp = self._client.batch_write_item(RequestItems=request)
                 request = dict(resp.get("UnprocessedItems") or {})
+        return cleanup
 
     # ------------------------------------------------------------------ building blocks
 
@@ -706,9 +886,17 @@ class LifecycleRepository:
         current: DeploymentState,
         new: DeploymentState,
         changes: dict[str, str | bool | None] | None = None,
+        *,
+        manifest: Manifest | None = None,
     ) -> "TransactWriteItemTypeDef":
         return self._state_change_by_id(
-            deployment.tenant_id, deployment.agent_id, deployment.id, current, new, changes
+            deployment.tenant_id,
+            deployment.agent_id,
+            deployment.id,
+            current,
+            new,
+            changes,
+            manifest=manifest,
         )
 
     def _state_change_by_id(
@@ -719,6 +907,8 @@ class LifecycleRepository:
         current: DeploymentState,
         new: DeploymentState,
         changes: dict[str, str | bool | None] | None = None,
+        *,
+        manifest: Manifest | None = None,
     ) -> "TransactWriteItemTypeDef":
         sets = ["#state = :new"]
         values: dict[str, AttributeValueTypeDef] = {
@@ -730,6 +920,9 @@ class LifecycleRepository:
                 continue
             sets.append(f"{name} = :{name}")
             values[f":{name}"] = {"BOOL": value} if isinstance(value, bool) else _s(value)
+        if manifest is not None:
+            sets.append("manifest = :manifest")
+            values[":manifest"] = _to_attr(manifest.model_dump(mode="json"))
         return {
             "Update": {
                 "TableName": self._table,

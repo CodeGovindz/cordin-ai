@@ -4,6 +4,7 @@ Each SSE message is `event: <type>` plus `data: <json>` with the same `type` ins
 clients can use either EventSource listeners or a single JSON parser.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
@@ -15,15 +16,17 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cordin.api.agents import AgentId
-from cordin.api.security import AgentInvoker, AgentTester, RunReader
-from cordin.core.errors import ErrorResponse
+from cordin.api.security import AgentInvoker, AgentTester, Invoker, RunReader, auth_service
+from cordin.core.errors import ErrorResponse, ServiceBusyError
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
+from cordin.integrations.cognito import IdentityProviderError, MachineTokens
 from cordin.repositories.agents import AgentNotFoundError
 from cordin.repositories.runs import RunRepository
 from cordin.runners.events import RunError, RunEvent, TextDelta
-from cordin.services.runs import PreparedRun, RunService
+from cordin.services.runs import PreparedRun, RunService, TokenProvider
 
 router = APIRouter(tags=["runs"])
+logger = logging.getLogger("cordin.api.runs")
 
 _event_adapter: TypeAdapter[RunEvent] = TypeAdapter(RunEvent)
 _errors: dict[int | str, dict[str, Any]] = {
@@ -124,6 +127,34 @@ async def test_chat(
     return _event_stream(service, prepared, body.message)
 
 
+class RuntimeAuthUnavailableError(ServiceBusyError):
+    code = "runtime_auth_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("The agent cannot be reached right now. Try again shortly.")
+
+
+def _token_provider(request: Request, invoker: Invoker) -> TokenProvider:
+    """The bearer token a harness run sends (ADR-0008): the member's own access token,
+    refreshed if needed, or the workspace machine token for API keys."""
+    if invoker.session is not None:
+        session = invoker.session
+        auth = auth_service(request)
+        return lambda: auth.fresh_access_token(session)
+    machine: MachineTokens | None = request.app.state.machine_tokens
+
+    def machine_token() -> str:
+        if machine is None:
+            raise RuntimeAuthUnavailableError()
+        try:
+            return machine.token()
+        except IdentityProviderError:
+            logger.warning("machine token unavailable", exc_info=True)
+            raise RuntimeAuthUnavailableError() from None
+
+    return machine_token
+
+
 def _event_stream(service: RunService, prepared: PreparedRun, message: str) -> StreamingResponse:
     async def body_stream() -> AsyncIterator[bytes]:
         async for event in service.stream(prepared, message):
@@ -161,7 +192,9 @@ async def invoke(
     if invoker.api_key is not None and agent_id not in invoker.api_key.agent_ids:
         raise AgentNotFoundError()  # do not reveal agents the key may not use
     service = _service(request)
-    prepared = await service.prepare_invoke(invoker.workspace_id, invoker.principal, agent_id)
+    prepared = await service.prepare_invoke(
+        invoker.workspace_id, invoker.principal, agent_id, _token_provider(request, invoker)
+    )
     if accept is not None and "text/event-stream" in accept:
         return _event_stream(service, prepared, body.message)
     text: list[str] = []

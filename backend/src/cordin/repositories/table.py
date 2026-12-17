@@ -21,6 +21,8 @@
 | Agent version          | TENANT#<ws>#AGENT#<agent> | VERSION#<6-digit number> |
 | Deployment             | TENANT#<ws>#AGENT#<agent> | DEPLOYMENT#<deployment_id> |
 | Routing pointer        | TENANT#<ws>#AGENT#<agent> | POINTER |
+| Agent's AWS resources  | TENANT#<ws>#AGENT#<agent> | HARNESS |
+| Publish worker job     | JOBS                    | JOB#<job_id> |
 | API key (by key ID)    | APIKEY#<key_id>         | APIKEY |
 | API key (by workspace) | TENANT#<ws>             | APIKEY#<key_id> |
 
@@ -88,6 +90,15 @@ TTL_ATTRIBUTE: Final = "expires_at_epoch"
 
 BUDGET_SK: Final = "BUDGET"
 POINTER_SK: Final = "POINTER"
+HARNESS_SK: Final = "HARNESS"
+JOBS_PK: Final = "JOBS"
+JOB_SK_PREFIX: Final = "JOB#"
+
+
+def job_sk(job_id: str) -> str:
+    return f"{JOB_SK_PREFIX}{job_id}"
+
+
 VERSION_SK_PREFIX: Final = "VERSION#"
 DEPLOYMENT_SK_PREFIX: Final = "DEPLOYMENT#"
 

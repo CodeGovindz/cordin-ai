@@ -3,7 +3,9 @@
 Run locally:  uv run uvicorn cordin.main:create_app --factory --no-access-log
 """
 
-from collections.abc import Callable
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -20,11 +22,14 @@ from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
 from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
+from cordin.integrations.agentcore import bearer_client_factory
+from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
 from cordin.integrations.bedrock import create_runtime_client
 from cordin.integrations.cognito import (
     CognitoConfig,
     CognitoOAuth,
     JwksSigningKeys,
+    MachineTokens,
     TokenVerifier,
     load_client_secret,
 )
@@ -39,13 +44,20 @@ from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.runners.base import Runner
+from cordin.runners.harness import HarnessRunner, HarnessTarget
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
-from cordin.services.publishing import Builder, LocalBuilder, PublishingService
-from cordin.services.runs import Clock, RunService
+from cordin.services.publishing import (
+    BackgroundJobRunner,
+    Builder,
+    LocalBuilder,
+    PublishingService,
+)
+from cordin.services.runs import Clock, HarnessRunnerFactory, RunService
 
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
+    from mypy_boto3_cognito_idp import CognitoIdentityProviderClient
     from mypy_boto3_dynamodb import DynamoDBClient
 
 
@@ -59,13 +71,27 @@ def create_app(
     usage: UsageRepository | None = None,
     clock: Clock | None = None,
     builder: Builder | None = None,
+    harness_runners: HarnessRunnerFactory | None = None,
+    machine_tokens: MachineTokens | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        worker: BackgroundJobRunner | None = getattr(app.state, "job_runner", None)
+        if worker is not None:
+            worker.start()  # resumes unfinished publish jobs
+        try:
+            yield
+        finally:
+            if worker is not None:
+                worker.stop()
+
     app = FastAPI(
         title="Cordin AI API",
+        lifespan=lifespan,
         version=__version__,
         docs_url="/docs" if settings.docs_enabled else None,
         redoc_url=None,
@@ -94,12 +120,25 @@ def create_app(
     app.state.lifecycle = LifecycleRepository(
         dynamodb, settings.dynamodb_table, clock=app.state.clock
     )
+    if builder is None and settings.publish_target == "agentcore":
+        builder = build_agentcore_builder(settings)
     app.state.publishing = PublishingService(
         app.state.agent_repository,
         app.state.lifecycle,
         app.state.workspaces,
         builder or LocalBuilder(),
     )
+    if settings.publish_target == "agentcore":
+        # Builds take minutes: run them on worker threads, resumed after a restart.
+        app.state.job_runner = BackgroundJobRunner(
+            app.state.publishing, app.state.lifecycle, clock=app.state.clock
+        )
+        app.state.publishing.runner = app.state.job_runner
+    if machine_tokens is None and settings.auth_invoker_client_id:
+        machine_tokens = build_machine_tokens(settings)
+    app.state.machine_tokens = machine_tokens
+    if harness_runners is None and settings.auth_enabled:
+        harness_runners = harness_runner_factory(settings)
     app.state.api_keys = ApiKeyRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
     app.state.run_service = RunService(
         app.state.agent_repository,
@@ -109,6 +148,7 @@ def create_app(
         app.state.usage,
         app.state.usage_limits,
         app.state.clock,
+        harness_runners=harness_runners,
     )
 
     register_error_handlers(app)
@@ -124,6 +164,72 @@ def create_app(
     app.include_router(usage_api.router)
     app.include_router(api_keys.router)
     return app
+
+
+def _cognito(settings: Settings) -> "CognitoIdentityProviderClient":
+    return boto3.session.Session(region_name=settings.aws_region).client("cognito-idp")
+
+
+def _issuer(settings: Settings) -> str:
+    return f"https://cognito-idp.{settings.aws_region}.amazonaws.com/{settings.auth_user_pool_id}"
+
+
+def build_machine_tokens(settings: Settings) -> MachineTokens:
+    """Client-credentials tokens for API key runs (ADR-0008); secret read once."""
+    pool, client, domain = (
+        settings.auth_user_pool_id,
+        settings.auth_invoker_client_id,
+        settings.auth_domain_url,
+    )
+    if pool is None or client is None or domain is None:
+        raise ValueError("machine tokens need the user pool, domain and invoker client")
+    return MachineTokens(
+        domain_url=domain,
+        client_id=client,
+        client_secret=load_client_secret(_cognito(settings), pool, client),
+        http=httpx2.Client(follow_redirects=False),
+        clock=time.time,
+    )
+
+
+def harness_runner_factory(settings: Settings) -> HarnessRunnerFactory:
+    clients = bearer_client_factory(settings.aws_region)
+
+    def build(target: HarnessTarget, token: str) -> Runner:
+        return HarnessRunner(target, lambda: token, clients)
+
+    return build
+
+
+def build_agentcore_builder(settings: Settings) -> AgentCoreBuilder:
+    """One harness and execution role per published agent (ADR-0009)."""
+    if (
+        settings.auth_client_id is None
+        or settings.auth_invoker_client_id is None
+        or settings.agent_boundary_arn is None
+    ):
+        raise ValueError("the AgentCore builder needs the BFF and invoker clients and boundary")
+    session = boto3.session.Session(region_name=settings.aws_region)
+    account = str(session.client("sts").get_caller_identity()["Account"])
+    stage = settings.agent_role_path.strip("/").split("/")[1]
+    config = BuilderConfig(
+        region=settings.aws_region,
+        account=account,
+        stage=stage,
+        harness_prefix=settings.harness_name_prefix,
+        role_path=settings.agent_role_path,
+        boundary_arn=settings.agent_boundary_arn,
+        discovery_url=f"{_issuer(settings)}/.well-known/openid-configuration",
+        # Members' runs carry BFF access tokens; API key runs the invoker's (ADR-0008).
+        allowed_clients=(settings.auth_client_id, settings.auth_invoker_client_id),
+    )
+    return AgentCoreBuilder(
+        config,
+        control=session.client("bedrock-agentcore-control"),
+        iam=session.client("iam"),
+        logs=session.client("logs"),
+        bedrock=session.client("bedrock"),
+    )
 
 
 def usage_limits(settings: Settings) -> UsageLimits:

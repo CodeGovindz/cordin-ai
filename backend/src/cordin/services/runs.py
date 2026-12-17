@@ -22,9 +22,9 @@ from datetime import UTC, datetime, timedelta
 
 import anyio
 
-from cordin.core.errors import ConflictError
+from cordin.core.errors import ConflictError, ServiceBusyError
 from cordin.domain.agents import AgentSpec
-from cordin.domain.lifecycle import AgentVersion
+from cordin.domain.lifecycle import AgentVersion, Deployment
 from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
 from cordin.domain.runtime import runtime_cost_micro_usd, worst_case_runtime_micro_usd
@@ -35,14 +35,21 @@ from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.runners.base import Runner, UsageMeter
 from cordin.runners.events import Done, RunError, RunEvent, RunStarted, Usage
+from cordin.runners.harness import HarnessTarget
 
 logger = logging.getLogger("cordin.services.runs")
+
+HARNESS_BUILDER = "agentcore_harness"  # Manifest.builder of AgentCoreBuilder
 
 Clock = Callable[[], datetime]
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+TokenProvider = Callable[[], str]  # blocking; raises an AppError if no token is available
+HarnessRunnerFactory = Callable[[HarnessTarget, str], Runner]
 
 
 class AgentNotPublishedError(ConflictError):
@@ -52,12 +59,20 @@ class AgentNotPublishedError(ConflictError):
         super().__init__("This agent has no live deployment. Publish a version first.")
 
 
+class DeploymentUnavailableError(ServiceBusyError):
+    code = "deployment_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("This agent's live version cannot run right now.")
+
+
 @dataclass(frozen=True, slots=True)
 class PreparedRun:
     spec: AgentSpec
     run: Run
     reservation: Reservation
     model: ModelCapability
+    runner: Runner
 
     @property
     def reservation_micro_usd(self) -> int:
@@ -87,12 +102,13 @@ class RunService:
         usage: UsageRepository,
         limits: UsageLimits,
         clock: Clock = _utc_now,
+        harness_runners: HarnessRunnerFactory | None = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
         self._runs = runs
-        self._runner = runner
-        self._bills_runtime = runner.bills_runtime
+        self._runner = runner  # local: drafts, and versions published with LocalBuilder
+        self._harness_runners = harness_runners
         self._usage = usage
         self._limits = limits
         self._clock = clock
@@ -101,22 +117,33 @@ class RunService:
         """Run the draft as it is now."""
         agent = await anyio.to_thread.run_sync(self._agents.get, tenant_id, agent_id)
         return await self._prepare(
-            tenant_id, principal, agent.id, agent.spec, agent.revision, RunKind.TEST_CHAT
+            tenant_id,
+            principal,
+            agent.id,
+            agent.spec,
+            agent.revision,
+            RunKind.TEST_CHAT,
+            self._runner,
         )
 
-    async def prepare_invoke(self, tenant_id: str, principal: str, agent_id: str) -> PreparedRun:
-        """Run the live deployment's version. The run stays on the deployment read here,
-        even if the pointer moves while it runs (ADR-0002)."""
+    async def prepare_invoke(
+        self, tenant_id: str, principal: str, agent_id: str, token: TokenProvider
+    ) -> PreparedRun:
+        """Run the live deployment's version, on the runtime it was built for. The run
+        stays on the deployment read here, even if the pointer moves while it runs
+        (ADR-0002). `token` is called only for harness deployments, before anything is
+        reserved, so an ended session is an ordinary error response (ADR-0008)."""
 
-        def live() -> tuple[str, AgentVersion]:
+        def live() -> tuple[Deployment, AgentVersion, Runner]:
             pointer = self._lifecycle.pointer(tenant_id, agent_id)
             if pointer.live is None:
                 self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
                 raise AgentNotPublishedError()
             deployment = self._lifecycle.deployment(tenant_id, agent_id, pointer.live)
-            return deployment.id, self._lifecycle.version(tenant_id, agent_id, deployment.version)
+            version = self._lifecycle.version(tenant_id, agent_id, deployment.version)
+            return deployment, version, self._runner_for(deployment, token)
 
-        deployment_id, version = await anyio.to_thread.run_sync(live)
+        deployment, version, runner = await anyio.to_thread.run_sync(live)
         return await self._prepare(
             tenant_id,
             principal,
@@ -124,9 +151,21 @@ class RunService:
             version.spec,
             version.draft_revision,
             RunKind.INVOKE,
-            deployment_id=deployment_id,
+            runner,
+            deployment_id=deployment.id,
             version=version.number,
         )
+
+    def _runner_for(self, deployment: Deployment, token: TokenProvider) -> Runner:
+        manifest = deployment.manifest
+        if manifest is None or manifest.builder != HARNESS_BUILDER:
+            return self._runner
+        if manifest.harness_arn is None or manifest.endpoint is None:
+            raise DeploymentUnavailableError()
+        if self._harness_runners is None:
+            raise DeploymentUnavailableError()
+        target = HarnessTarget(harness_arn=manifest.harness_arn, endpoint=manifest.endpoint)
+        return self._harness_runners(target, token())
 
     async def _prepare(
         self,
@@ -136,6 +175,7 @@ class RunService:
         spec: AgentSpec,
         revision: int,
         kind: RunKind,
+        runner: Runner,
         *,
         deployment_id: str | None = None,
         version: int | None = None,
@@ -157,7 +197,7 @@ class RunService:
             amount_micro_usd=model.worst_case_micro_usd(spec.limits.max_tokens_per_run)
             + (
                 worst_case_runtime_micro_usd(spec.limits.timeout_seconds)
-                if self._bills_runtime
+                if runner.bills_runtime
                 else 0
             ),
             expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
@@ -169,7 +209,7 @@ class RunService:
             agent_id=agent_id,
             agent_revision=revision,
             kind=kind,
-            runner=self._runner.name,
+            runner=runner.name,
             status=RunStatus.RUNNING,
             started_at=started,
             started_by=principal,
@@ -182,7 +222,7 @@ class RunService:
             with anyio.CancelScope(shield=True):
                 await self._release(reservation)
             raise
-        return PreparedRun(spec=spec, run=run, reservation=reservation, model=model)
+        return PreparedRun(spec=spec, run=run, reservation=reservation, model=model, runner=runner)
 
     async def stream(self, prepared: PreparedRun, message: str) -> AsyncGenerator[RunEvent, None]:
         run = prepared.run
@@ -201,7 +241,7 @@ class RunService:
             )
             # aclosing: if the client disconnects, the runner (and its model call) is
             # closed right away, not whenever the garbage collector gets to it.
-            async with aclosing(self._runner.run(prepared.spec, message, meter)) as events:
+            async with aclosing(prepared.runner.run(prepared.spec, message, meter)) as events:
                 async for event in events:
                     if isinstance(event, Usage):
                         reported = event
@@ -224,7 +264,8 @@ class RunService:
             # Usage counts as reported only if the run ended properly; otherwise the
             # runner's meter holds what it knew when the stream was closed.
             # Runtime is an estimate from session time in every case (domain/runtime.py).
-            runtime = runtime_cost_micro_usd(meter.runtime_seconds) if self._bills_runtime else 0
+            bills = prepared.runner.bills_runtime
+            runtime = runtime_cost_micro_usd(meter.runtime_seconds) if bills else 0
             if terminal_seen and reported is not None:
                 tokens, estimated = (reported.input_tokens, reported.output_tokens), False
                 cost = prepared.model.cost_micro_usd(*tokens) + runtime

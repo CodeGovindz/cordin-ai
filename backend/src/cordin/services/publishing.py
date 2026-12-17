@@ -1,20 +1,42 @@
-"""Versions, publishing, approval and rollback (ADR-0005).
+"""Versions, publishing, approval, rollback and the publish worker (ADR-0005, ADR-0009).
 
-Publishing builds the version (`Builder`), then waits for approval. A workspace that does
-not require approval approves at once, recording the publisher as a self-approver. One
-that does needs an owner other than the publisher.
+Publishing is asynchronous. Every step that touches AWS is a durable job (`Job`),
+written in the same transaction as the state change that needs it:
 
-Until Task 9, the only builder is `LocalBuilder`: it produces the manifest straight
-away, and published versions run on the local Strands runner. Task 9 adds the
-AgentCore Harness builder, which builds asynchronously on the `candidate` endpoint.
+1. publish: the deployment starts `building`, with a BUILD job. The builder creates or
+   updates the agent's harness; the new version is then on the DEFAULT endpoint, and the
+   deployment waits for approval.
+2. approval (at once, as a self-approval, when the workspace does not require it): the
+   deployment is `promoting`, with a PROMOTE job. The builder points the endpoint slot
+   that is not live at the new version, then the pointer flips.
+3. agent deletion: a CLEANUP job deletes the harness, its role and its log groups.
+
+A `JobRunner` runs jobs. `InlineJobRunner` runs them within the request (tests, and the
+local builder). `BackgroundJobRunner` runs them on worker threads with a lease per job,
+and resumes unfinished jobs when the backend starts.
 """
 
 import logging
-from typing import Protocol
+import queue
+import threading
+import uuid
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Final, Protocol
 
 from cordin.core.errors import ForbiddenError
-from cordin.domain.agents import Agent
-from cordin.domain.lifecycle import AgentVersion, Deployment, DeploymentState, Manifest, Pointer
+from cordin.domain.lifecycle import (
+    AgentVersion,
+    Deployment,
+    DeploymentState,
+    HarnessRecord,
+    Job,
+    JobKind,
+    Manifest,
+    Pointer,
+    build_job_id,
+    promote_job_id,
+)
 from cordin.domain.models import find_capability
 from cordin.domain.workspaces import Permission, Role, allows
 from cordin.repositories.agents import AgentRepository, RevisionMismatchError
@@ -22,6 +44,9 @@ from cordin.repositories.lifecycle import LifecycleChangedError, LifecycleReposi
 from cordin.repositories.workspaces import WorkspaceNotFoundError, WorkspaceRepository
 
 logger = logging.getLogger("cordin.services.publishing")
+
+Heartbeat = Callable[[], None]  # renews the job's lease; raises LeaseLostError
+_LEASE: Final = timedelta(seconds=120)
 
 
 class SelfApprovalError(ForbiddenError):
@@ -36,32 +61,77 @@ class PublishedAgentDeleteError(ForbiddenError):
         super().__init__("Only owners can delete an agent that is published.")
 
 
+class LeaseLostError(Exception):
+    """Another worker took the job over; stop without changing anything."""
+
+
 class Builder(Protocol):
+    """Turns a version into something that runs. Every method must be safe to repeat:
+    a resumed job calls it again after a crash."""
+
     @property
     def name(self) -> str: ...
 
-    def build(self, deployment: Deployment, version: AgentVersion) -> Manifest: ...
+    def build(
+        self,
+        deployment: Deployment,
+        version: AgentVersion,
+        harness: HarnessRecord | None,
+        retained_models: frozenset[str],
+        heartbeat: Heartbeat,
+    ) -> tuple[Manifest, HarnessRecord | None]: ...
+
+    def promote(
+        self, deployment: Deployment, harness: HarnessRecord | None, heartbeat: Heartbeat
+    ) -> Manifest: ...
+
+    def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None: ...
+
+
+def base_manifest(builder: str, version: AgentVersion) -> Manifest:
+    model = version.spec.model
+    capability = find_capability(model.provider, model.model_id)
+    if capability is None:
+        raise LookupError(f"no capability entry for {model.model_id}")
+    return Manifest(
+        builder=builder,
+        version=version.number,
+        draft_revision=version.draft_revision,
+        spec_hash=version.spec_hash,
+        model_provider=model.provider,
+        model_id=model.model_id,
+        model_price_checked_on=capability.price_checked_on.isoformat(),
+    )
 
 
 class LocalBuilder:
-    """Nothing to build: published versions run on the local runner (until Task 9)."""
+    """Nothing to build: published versions run on the local Strands runner."""
 
     name = "local"
 
-    def build(self, deployment: Deployment, version: AgentVersion) -> Manifest:
-        model = version.spec.model
-        capability = find_capability(model.provider, model.model_id)
-        if capability is None:
-            raise LookupError(f"no capability entry for {model.model_id}")
-        return Manifest(
-            builder=self.name,
-            version=version.number,
-            draft_revision=version.draft_revision,
-            spec_hash=version.spec_hash,
-            model_provider=model.provider,
-            model_id=model.model_id,
-            model_price_checked_on=capability.price_checked_on.isoformat(),
-        )
+    def build(
+        self,
+        deployment: Deployment,
+        version: AgentVersion,
+        harness: HarnessRecord | None,
+        retained_models: frozenset[str],
+        heartbeat: Heartbeat,
+    ) -> tuple[Manifest, HarnessRecord | None]:
+        return base_manifest(self.name, version), None
+
+    def promote(
+        self, deployment: Deployment, harness: HarnessRecord | None, heartbeat: Heartbeat
+    ) -> Manifest:
+        if deployment.manifest is None:
+            raise LookupError("promoting a deployment that was never built")
+        return deployment.manifest.model_copy(update={"endpoint": deployment.endpoint})
+
+    def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
+        return None
+
+
+class JobRunner(Protocol):
+    def submit(self, job: Job) -> None: ...
 
 
 class PublishingService:
@@ -76,6 +146,13 @@ class PublishingService:
         self._lifecycle = lifecycle
         self._workspaces = workspaces
         self._builder = builder
+        self.runner: JobRunner = InlineJobRunner(self)
+
+    @property
+    def builder(self) -> Builder:
+        return self._builder
+
+    # ------------------------------------------------------------------ requests
 
     def create_version(
         self, tenant_id: str, agent_id: str, *, expected_revision: int, actor: str
@@ -89,26 +166,10 @@ class PublishingService:
 
     def publish(self, tenant_id: str, agent_id: str, version: int, *, actor: str) -> Deployment:
         deployment = self._lifecycle.start_deployment(tenant_id, agent_id, version, actor=actor)
-        snapshot = self._lifecycle.version(tenant_id, agent_id, version)
-        try:
-            manifest = self._builder.build(deployment, snapshot)
-        except Exception as exc:
-            logger.exception("build failed", extra={"deployment_id": deployment.id})
-            self._lifecycle.mark_build_failed(
-                tenant_id, agent_id, deployment, f"{self._builder.name} build failed"
-            )
-            return deployment.model_copy(
-                update={"state": DeploymentState.BUILD_FAILED, "reason": type(exc).__name__}
-            )
-        built = self._lifecycle.mark_built(tenant_id, agent_id, deployment.id, manifest)
-        if self._requires_approval(tenant_id):
-            return built
-        try:
-            return self._lifecycle.approve(tenant_id, agent_id, deployment.id, approver=actor)
-        except LifecycleChangedError:
-            # Approval was switched on (or the pointer moved) since the check above. The
-            # transaction refused the self-approval; the deployment waits for an owner.
-            return self._lifecycle.deployment(tenant_id, agent_id, deployment.id)
+        job = self._lifecycle.job(build_job_id(deployment.id))
+        if job is not None:
+            self.runner.submit(job)
+        return self._lifecycle.deployment(tenant_id, agent_id, deployment.id)
 
     def approve(
         self, tenant_id: str, agent_id: str, deployment_id: str, *, actor: str
@@ -117,7 +178,9 @@ class PublishingService:
         if deployment.publisher == actor and self._requires_approval(tenant_id):
             raise SelfApprovalError()
         # The repository re-checks the setting in the same transaction as the approval.
-        return self._lifecycle.approve(tenant_id, agent_id, deployment_id, approver=actor)
+        self._lifecycle.approve(tenant_id, agent_id, deployment_id, approver=actor)
+        self._submit_promotion(deployment_id)
+        return self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
 
     def reject(
         self, tenant_id: str, agent_id: str, deployment_id: str, *, actor: str, reason: str | None
@@ -131,14 +194,187 @@ class PublishingService:
         return self._lifecycle.rollback(tenant_id, agent_id, actor=actor)
 
     def delete_agent(self, tenant_id: str, agent_id: str, *, actor: str, role: Role) -> None:
-        agent: Agent = self._agents.get(tenant_id, agent_id)
+        agent = self._agents.get(tenant_id, agent_id)
         published = self._lifecycle.pointer(tenant_id, agent.id).live is not None
         if published and not allows(role, Permission.AGENT_DELETE_PUBLISHED):
             raise PublishedAgentDeleteError()
-        self._lifecycle.delete_agent(tenant_id, agent.id, actor=actor, published=published)
+        cleanup = self._lifecycle.delete_agent(
+            tenant_id, agent.id, actor=actor, published=published
+        )
+        if cleanup is not None:
+            self.runner.submit(cleanup)
+
+    # ------------------------------------------------------------------ jobs
+
+    def run_job(self, job: Job, heartbeat: Heartbeat) -> list[Job]:
+        """Do one job. Returns the jobs it started (a promotion after an automatic
+        approval). Builder failures end the deployment as `build_failed`; anything else
+        propagates and leaves the job for a later attempt."""
+        if job.kind is JobKind.CLEANUP:
+            if job.harness is not None:
+                self._builder.cleanup(job.harness, heartbeat)
+            self._lifecycle.finish_job(job.id)
+            return []
+        if job.deployment_id is None:
+            raise ValueError(f"job {job.id} has no deployment")
+        deployment = self._lifecycle.deployment(job.tenant_id, job.agent_id, job.deployment_id)
+        if job.kind is JobKind.BUILD:
+            return self._build(job, deployment, heartbeat)
+        return self._promote(job, deployment, heartbeat)
+
+    def _build(self, job: Job, deployment: Deployment, heartbeat: Heartbeat) -> list[Job]:
+        t, a = deployment.tenant_id, deployment.agent_id
+        if deployment.state is not DeploymentState.BUILDING:
+            self._lifecycle.finish_job(job.id)  # already moved on; nothing left to do
+            return []
+        version = self._lifecycle.version(t, a, deployment.version)
+        existing = self._lifecycle.harness(t, a)
+        try:
+            manifest, record = self._builder.build(
+                deployment, version, existing, self._retained_models(t, a), heartbeat
+            )
+        except LeaseLostError:
+            raise
+        except Exception:
+            logger.exception("build failed", extra={"deployment_id": deployment.id})
+            self._lifecycle.mark_build_failed(
+                t, a, deployment, f"{self._builder.name} build failed"
+            )
+            return []
+        if record is not None and record != existing:
+            self._lifecycle.put_harness(t, a, record)
+        self._lifecycle.mark_built(t, a, deployment.id, manifest)
+        if self._requires_approval(t):
+            return []
+        try:
+            self._lifecycle.approve(t, a, deployment.id, approver=deployment.publisher)
+        except LifecycleChangedError:
+            # Approval was switched on (or the pointer moved) after the check above: the
+            # transaction refused the self-approval; the deployment waits for an owner.
+            return []
+        promote = self._lifecycle.job(promote_job_id(deployment.id))
+        return [promote] if promote is not None else []
+
+    def _promote(self, job: Job, deployment: Deployment, heartbeat: Heartbeat) -> list[Job]:
+        t, a = deployment.tenant_id, deployment.agent_id
+        if deployment.state is not DeploymentState.PROMOTING:
+            self._lifecycle.finish_job(job.id)
+            return []
+        try:
+            manifest = self._builder.promote(deployment, self._lifecycle.harness(t, a), heartbeat)
+        except LeaseLostError:
+            raise
+        except Exception:
+            logger.exception("promotion failed", extra={"deployment_id": deployment.id})
+            self._lifecycle.mark_build_failed(
+                t, a, deployment, f"{self._builder.name} promotion failed"
+            )
+            return []
+        self._lifecycle.finish_promotion(t, a, deployment.id, manifest)
+        return []
+
+    def _submit_promotion(self, deployment_id: str) -> None:
+        job = self._lifecycle.job(promote_job_id(deployment_id))
+        if job is not None:
+            self.runner.submit(job)
+
+    def _retained_models(self, tenant_id: str, agent_id: str) -> frozenset[str]:
+        """Models the live and previous versions use: the shared execution role must
+        keep allowing them while the new version is built (ADR-0009)."""
+        pointer = self._lifecycle.pointer(tenant_id, agent_id)
+        models: set[str] = set()
+        for deployment_id in (pointer.live, pointer.previous):
+            if deployment_id is None:
+                continue
+            manifest = self._lifecycle.deployment(tenant_id, agent_id, deployment_id).manifest
+            if manifest is not None:
+                models.add(manifest.model_id)
+        return frozenset(models)
 
     def _requires_approval(self, tenant_id: str) -> bool:
         workspace = self._workspaces.get(tenant_id)
         if workspace is None:
             raise WorkspaceNotFoundError()
         return workspace.require_approval
+
+
+# ---------------------------------------------------------------------- job runners
+
+
+class InlineJobRunner:
+    """Runs a job and its follow-ups before `submit` returns."""
+
+    def __init__(self, service: PublishingService) -> None:
+        self._service = service
+
+    def submit(self, job: Job) -> None:
+        pending = [job]
+        while pending:
+            pending += self._service.run_job(pending.pop(0), lambda: None)
+
+
+class BackgroundJobRunner:
+    """Worker threads with a lease per job (DynamoDB conditional writes), so two backend
+    processes never work on the same job. `start` resumes every unfinished job."""
+
+    def __init__(
+        self,
+        service: PublishingService,
+        lifecycle: LifecycleRepository,
+        *,
+        clock: Callable[[], datetime],
+        workers: int = 2,
+    ) -> None:
+        self._service = service
+        self._lifecycle = lifecycle
+        self._clock = clock
+        self._workers = workers
+        self._queue: queue.Queue[Job | None] = queue.Queue()
+        self._threads: list[threading.Thread] = []
+        self._owner = f"worker-{uuid.uuid4().hex[:12]}"
+
+    def start(self) -> None:
+        for _ in range(self._workers):
+            thread = threading.Thread(target=self._work, name="publish-worker", daemon=True)
+            thread.start()
+            self._threads.append(thread)
+        for job in self._lifecycle.pending_jobs():
+            logger.info("resuming job", extra={"job_id": job.id})
+            self._queue.put(job)
+
+    def stop(self) -> None:
+        for _ in self._threads:
+            self._queue.put(None)
+        for thread in self._threads:
+            thread.join(timeout=5)
+        self._threads.clear()
+
+    def submit(self, job: Job) -> None:
+        self._queue.put(job)
+
+    def _work(self) -> None:
+        while (job := self._queue.get()) is not None:
+            try:
+                self._run(job)
+            except Exception:
+                # The job stays in the table; the next start resumes it.
+                logger.exception("job failed", extra={"job_id": job.id})
+
+    def _run(self, job: Job) -> None:
+        if not self._lifecycle.claim_job(job.id, owner=self._owner, until=self._clock() + _LEASE):
+            logger.info("job is leased by another worker", extra={"job_id": job.id})
+            return
+
+        def heartbeat() -> None:
+            if not self._lifecycle.claim_job(
+                job.id, owner=self._owner, until=self._clock() + _LEASE
+            ):
+                raise LeaseLostError(job.id)
+
+        try:
+            follow_ups = self._service.run_job(job, heartbeat)
+        except LeaseLostError:
+            logger.warning("lost the lease on a job", extra={"job_id": job.id})
+            return
+        for follow_up in follow_ups:
+            self._queue.put(follow_up)

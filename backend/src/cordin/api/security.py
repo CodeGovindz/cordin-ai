@@ -173,6 +173,7 @@ class Invoker:
     workspace_id: str
     principal: str  # Cognito sub, or `apikey:<key_id>`
     api_key: ApiKey | None
+    session: Session | None  # set for members: their token is refreshed for harness runs
 
 
 def _invoker(
@@ -192,7 +193,7 @@ def _invoker(
             _access(workspace_repository(request), session, workspace_id),
             Permission.AGENT_INVOKE,
         )
-        return Invoker(access.workspace_id, session.user_sub, None)
+        return Invoker(access.workspace_id, session.user_sub, None, session)
     if session_id is not None:
         raise AmbiguousCredentialsError()
     scheme, _, value = authorization.partition(" ")
@@ -202,7 +203,7 @@ def _invoker(
     key = keys.authenticate(value.strip())
     if workspace_id is not None and workspace_id != key.tenant_id:
         raise WorkspaceNotFoundError()
-    return Invoker(key.tenant_id, key.principal, key)
+    return Invoker(key.tenant_id, key.principal, key, None)
 
 
 AgentInvoker = Annotated[Invoker, Depends(_invoker)]

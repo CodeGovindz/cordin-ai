@@ -1,0 +1,215 @@
+"""Compile an agent version into AgentCore Harness requests (Task 9, ADR-0009).
+
+Pure functions: the same version and context always give the same request, so the
+manifest can record a hash of exactly what was sent (ADR-0005 decision 4). Rules:
+
+- `allowedTools` is always sent, `[]` for agents without tools. Omitting it gives the
+  agent the default built-in set, which includes `shell` (Task 8 F32).
+- Limits are always explicit (`maxIterations`, `maxTokens`, `timeoutSeconds`), never
+  service defaults (75 iterations, 3600 s).
+- Memory is off until multi-turn sessions arrive (Task 13).
+- Sessions idle out after 60 s; the runner also stops each one (ADR-0008).
+- Only typed model parameters are sent; never `additionalParams` (ADR-0002a).
+"""
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from cordin.domain.agents import AgentSpec
+
+IDLE_SESSION_SECONDS: Final = 60
+MAX_SESSION_SECONDS: Final = 960  # longest run (900 s) plus room to stop it
+_AGENT_HEX_RE: Final = re.compile(r"^agt_([0-9a-f]{32})$")
+
+
+def harness_name(prefix: str, agent_id: str) -> str:
+    """`cordin_dev_` + the first 24 hex of the agent ID: 35 characters, within the
+    harness name limit of 40. 96 bits keep collisions out of reach."""
+    match = _AGENT_HEX_RE.fullmatch(agent_id)
+    if match is None:
+        raise ValueError("not an agent ID")
+    name = f"{prefix}{match.group(1)[:24]}"
+    if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,39}", name):
+        raise ValueError(f"harness name {name!r} is not valid")
+    return name
+
+
+def client_token(deployment_id: str, step: str) -> str:
+    """Idempotency token for one AWS call of one deployment (33-256 chars, no `_`), so
+    a resumed build repeats a call safely instead of starting a second one."""
+    return f"{deployment_id.replace('_', '-')}-{step}"
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessContext:
+    """Everything a request needs besides the agent version."""
+
+    harness_name: str
+    role_arn: str
+    discovery_url: str
+    allowed_clients: tuple[str, ...]
+    tags: dict[str, str] = field(default_factory=dict)
+
+
+def _common(spec: AgentSpec, ctx: HarnessContext) -> dict[str, Any]:
+    model: dict[str, Any] = {
+        "modelId": spec.model.model_id,
+        "maxTokens": spec.model.inference.max_tokens,
+    }
+    if spec.model.inference.temperature is not None:
+        model["temperature"] = spec.model.inference.temperature
+    if spec.model.inference.top_p is not None:
+        model["topP"] = spec.model.inference.top_p
+    if spec.model.provider != "bedrock":
+        raise NotImplementedError(f"no harness mapping for provider {spec.model.provider}")
+    return {
+        "executionRoleArn": ctx.role_arn,
+        "model": {"bedrockModelConfig": model},
+        "systemPrompt": [{"text": spec.instructions}],
+        "allowedTools": [],
+        "maxIterations": spec.limits.max_iterations,
+        "maxTokens": spec.limits.max_tokens_per_run,
+        "timeoutSeconds": spec.limits.timeout_seconds,
+        "environment": {
+            "agentCoreRuntimeEnvironment": {
+                "lifecycleConfiguration": {
+                    "idleRuntimeSessionTimeout": IDLE_SESSION_SECONDS,
+                    "maxLifetime": MAX_SESSION_SECONDS,
+                },
+                "networkConfiguration": {"networkMode": "PUBLIC"},
+            }
+        },
+    }
+
+
+def _authorizer(ctx: HarnessContext) -> dict[str, Any]:
+    return {
+        "customJWTAuthorizer": {
+            "discoveryUrl": ctx.discovery_url,
+            "allowedClients": list(ctx.allowed_clients),
+        }
+    }
+
+
+def create_request(spec: AgentSpec, ctx: HarnessContext) -> dict[str, Any]:
+    return {
+        "harnessName": ctx.harness_name,
+        **_common(spec, ctx),
+        "memory": {"disabled": {}},
+        "authorizerConfiguration": _authorizer(ctx),
+        "tags": dict(ctx.tags),
+    }
+
+
+def update_request(spec: AgentSpec, harness_id: str, ctx: HarnessContext) -> dict[str, Any]:
+    """UpdateHarness replaces every field it is given; optional structures are wrapped
+    in `optionalValue`. Every field is sent, so the new version never inherits a value
+    from an older one."""
+    return {
+        "harnessId": harness_id,
+        **_common(spec, ctx),
+        "memory": {"optionalValue": {"disabled": {}}},
+        "authorizerConfiguration": {"optionalValue": _authorizer(ctx)},
+    }
+
+
+def request_sha256(request: dict[str, Any]) -> str:
+    """SHA-256 of the request's canonical JSON, without the idempotency token."""
+    body = {k: v for k, v in request.items() if k != "clientToken"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+_PROFILE_PREFIXES: Final = ("us.", "eu.", "apac.", "global.")
+
+
+def foundation_model_id(model_id: str) -> str:
+    """`us.amazon.nova-2-lite-v1:0` (an inference profile) -> `amazon.nova-2-lite-v1:0`."""
+    return model_id.split(".", 1)[1] if model_id.startswith(_PROFILE_PREFIXES) else model_id
+
+
+def role_policy(
+    *, region: str, account: str, model_ids: list[str], harness_name: str
+) -> dict[str, Any]:
+    """The agent's own execution role policy: the models of its retained versions (they
+    share the role), its own logs and workload token. The permissions boundary
+    (AgentsStack) caps it in any case."""
+    if not model_ids:
+        raise ValueError("an execution role needs at least one model")
+    models = sorted(
+        {f"arn:aws:bedrock:{region}:{account}:inference-profile/{m}" for m in model_ids}
+        | {f"arn:aws:bedrock:*::foundation-model/{foundation_model_id(m)}" for m in model_ids}
+    )
+    runtimes = "/aws/bedrock-agentcore/runtimes"
+    logs = f"arn:aws:logs:{region}:{account}:log-group:{runtimes}/harness_{harness_name}-*"
+    agentcore = f"arn:aws:bedrock-agentcore:{region}:{account}"
+    directory = f"{agentcore}:workload-identity-directory/default"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "AgentModels",
+                "Effect": "Allow",
+                "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                "Resource": models,
+            },
+            {
+                "Sid": "OwnLogs",
+                "Effect": "Allow",
+                "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:CreateLogStream",
+                    "logs:DescribeLogStreams",
+                    "logs:PutLogEvents",
+                ],
+                "Resource": [logs, f"{logs}:log-stream:*"],
+            },
+            {
+                "Sid": "DescribeLogGroups",
+                "Effect": "Allow",
+                "Action": "logs:DescribeLogGroups",
+                "Resource": f"arn:aws:logs:{region}:{account}:log-group:*",
+            },
+            {
+                "Sid": "Traces",
+                "Effect": "Allow",
+                "Action": ["xray:PutTraceSegments", "xray:PutTelemetryRecords"],
+                "Resource": "*",
+            },
+            {
+                "Sid": "OwnWorkloadToken",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:GetWorkloadAccessToken",
+                    "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+                ],
+                "Resource": [
+                    directory,
+                    f"{directory}/workload-identity/harness_{harness_name}-*",
+                ],
+            },
+        ],
+    }
+
+
+def trust_policy(*, region: str, account: str) -> dict[str, Any]:
+    """Only AgentCore in this account may assume the role, from a harness or its managed
+    runtime (both source ARNs are used: R3)."""
+    arn = f"arn:aws:bedrock-agentcore:{region}:{account}"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"Service": "bedrock-agentcore.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+                "Condition": {
+                    "StringEquals": {"aws:SourceAccount": account},
+                    "ArnLike": {"aws:SourceArn": [f"{arn}:harness/*", f"{arn}:runtime/*"]},
+                },
+            }
+        ],
+    }
