@@ -48,6 +48,7 @@ class RunStatus(StrEnum):
 class RunKind(StrEnum):
     TEST_CHAT = "test_chat"  # the draft, by a builder
     INVOKE = "invoke"  # the live deployment, by a member or an API key
+    DEPLOYMENT_TEST = "deployment_test"  # a candidate awaiting approval, by a builder
 
 
 class Run(BaseModel):

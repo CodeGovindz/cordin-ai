@@ -25,6 +25,10 @@
 | Publish worker job     | JOBS                    | JOB#<job_id> |
 | API key (by key ID)    | APIKEY#<key_id>         | APIKEY |
 | API key (by workspace) | TENANT#<ws>             | APIKEY#<key_id> |
+| Connector              | TENANT#<ws>             | CONNECTOR#<connector_id> |
+| Connector count        | TENANT#<ws>             | CONNECTORS |
+| Connector revision     | TENANT#<ws>#CONNECTOR#<id> | REV#<6-digit number> |
+| Version pinning it     | TENANT#<ws>#CONNECTOR#<id> | PIN#<agent_id>#<6-digit version> |
 
 Every tenant-owned key is built from the caller's tenant ID, and every read is a GetItem
 or a Query on one partition. Sign-in records are looked up only by the hash of a secret
@@ -104,6 +108,30 @@ DEPLOYMENT_SK_PREFIX: Final = "DEPLOYMENT#"
 
 
 APIKEY_SK: Final = "APIKEY"
+CONNECTOR_SK_PREFIX: Final = "CONNECTOR#"
+CONNECTOR_COUNT_SK: Final = "CONNECTORS"
+REVISION_SK_PREFIX: Final = "REV#"
+
+
+def connector_sk(connector_id: str) -> str:
+    return f"{CONNECTOR_SK_PREFIX}{connector_id}"
+
+
+def connector_revisions_pk(workspace_id: str, connector_id: str) -> str:
+    return f"TENANT#{workspace_id}#CONNECTOR#{connector_id}"
+
+
+def revision_sk(number: int) -> str:
+    return f"{REVISION_SK_PREFIX}{number:06d}"
+
+
+PIN_SK_PREFIX: Final = "PIN#"
+
+
+def pin_sk(agent_id: str, version: int) -> str:
+    return f"{PIN_SK_PREFIX}{agent_id}#{version:06d}"
+
+
 APIKEY_SK_PREFIX: Final = "APIKEY#"
 
 

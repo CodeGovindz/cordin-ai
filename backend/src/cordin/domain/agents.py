@@ -11,10 +11,11 @@ break stored specs; `schema_version` exists for changes that would.
 import re
 import secrets
 from datetime import datetime
-from typing import Final, Self
+from typing import Annotated, Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from cordin.domain.connectors import CONNECTOR_ID_PATTERN, OPERATION_ID_PATTERN
 from cordin.domain.models import ModelRef, ModelStatus, find_capability, supported_models
 
 SPEC_SCHEMA_VERSION: Final = 1
@@ -41,6 +42,25 @@ class AgentLimits(BaseModel):
     timeout_seconds: int = Field(default=300, ge=10, le=900)
 
 
+class ToolRef(BaseModel):
+    """Operations of a workspace connector the agent may call (Task 10). Which revision
+    of the connector is decided when a version is created, and pinned there."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    connector_id: str = Field(pattern=CONNECTOR_ID_PATTERN)
+    operations: list[Annotated[str, Field(pattern=OPERATION_ID_PATTERN, max_length=40)]] = Field(
+        min_length=1, max_length=20
+    )
+
+    @field_validator("operations")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("operations must be unique")
+        return value
+
+
 class AgentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
@@ -49,6 +69,17 @@ class AgentSpec(BaseModel):
     instructions: str = Field(min_length=1, max_length=20_000)
     model: ModelRef
     limits: AgentLimits = Field(default_factory=AgentLimits)
+    # Tools run only in published versions; test chat on a draft runs without them
+    # (Task 10 decision 2).
+    tools: list[ToolRef] = Field(default_factory=list, max_length=5)
+
+    @field_validator("tools")
+    @classmethod
+    def _one_ref_per_connector(cls, value: list[ToolRef]) -> list[ToolRef]:
+        ids = [t.connector_id for t in value]
+        if len(set(ids)) != len(ids):
+            raise ValueError("list each connector once")
+        return value
 
     @field_validator("name")
     @classmethod

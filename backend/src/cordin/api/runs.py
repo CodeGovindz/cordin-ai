@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from cordin.api.agents import AgentId
 from cordin.api.security import AgentInvoker, AgentTester, Invoker, RunReader, auth_service
 from cordin.core.errors import ErrorResponse, ServiceBusyError
+from cordin.domain.lifecycle import DEPLOYMENT_ID_PATTERN
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
 from cordin.integrations.cognito import IdentityProviderError, MachineTokens
 from cordin.repositories.agents import AgentNotFoundError
@@ -165,6 +166,36 @@ def _event_stream(service: RunService, prepared: PreparedRun, message: str) -> S
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post(
+    "/v1/agents/{agent_id}/deployments/{deployment_id}/test-chat",
+    responses={
+        **_start_errors,
+        409: {"model": ErrorResponse, "description": "deployment_not_testable"},
+        200: {"content": {"text/event-stream": {}}, "description": "Stream of run events"},
+    },
+    response_class=StreamingResponse,
+)
+async def test_deployment(
+    agent_id: AgentId,
+    deployment_id: Annotated[str, Path(pattern=DEPLOYMENT_ID_PATTERN)],
+    body: TestChatRequest,
+    access: AgentTester,
+    request: Request,
+) -> StreamingResponse:
+    """Chat with the candidate deployment while it awaits approval, with its real tools.
+    Test chat on the draft (`/test-chat`) runs without tools."""
+    service = _service(request)
+    session = access.session
+    prepared = await service.prepare_deployment_test(
+        access.workspace_id,
+        session.user_sub,
+        agent_id,
+        deployment_id,
+        lambda: auth_service(request).fresh_access_token(session),  # harness builds only
+    )
+    return _event_stream(service, prepared, body.message)
 
 
 @router.post(

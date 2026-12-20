@@ -1,0 +1,16 @@
+{"at": "2026-12-20T14:56:09.209329+00:00", "kind": "connector_created", "seconds": 7.2, "revision": 1, "status": "ready", "target": "rd9720d9aea", "operations": ["getHeaders", "getUuid"]}
+{"at": "2026-12-20T15:04:23.068665+00:00", "kind": "published", "agent": "t10 caller", "state": "live", "seconds": 492.4, "policy": true, "endpoint": "slot_a"}
+{"at": "2026-12-20T15:13:13.884432+00:00", "kind": "published", "agent": "t10 other", "state": "live", "seconds": 530.8, "policy": true, "endpoint": "slot_a"}
+{"at": "2026-12-20T15:13:29.382904+00:00", "kind": "caller_invoke", "seconds": 15.5, "error": null, "tool_events": [{"name": "rd9720d9aea___getHeaders"}, {"result": "success"}], "chars": 825}
+{"at": "2026-12-20T15:13:29.471097+00:00", "kind": "caller_headers", "key_injected": true, "header_names": ["Accept-Encoding", "Baggage", "Host", "Traceparent", "User-Agent", "X-Amzn-Trace-Id"], "baggage_reached_api": true}
+{"at": "2026-12-20T15:13:38.914776+00:00", "kind": "other_invoke", "seconds": 9.4, "error": null, "tool_events": [], "chars": 21}
+{"at": "2026-12-20T15:13:38.915768+00:00", "kind": "other_tools", "reply": "rd9720d9aea___getUuid", "sees_getHeaders": false}
+{"at": "2026-12-20T15:13:51.026481+00:00", "kind": "caller_on_default", "seconds": 12.1, "error": null, "tool_events": [{"name": "rd9720d9aea___getHeaders"}, {"result": "success"}], "chars": 766}
+{"at": "2026-12-20T15:13:53.680493+00:00", "kind": "backend_identity_tools_list", "status": 200, "tool_count": 0, "error": null}
+{"at": "2026-12-20T15:13:55.881341+00:00", "kind": "drift_before", "findings": []}
+{"at": "2026-12-20T15:14:10.122670+00:00", "kind": "drift_after_edit", "findings": [["D1", "tool policy cordin_dev_101444b1184b183d592ca77a_v1-icxiw8ufeu statement", "changed"]]}
+{"at": "2026-12-20T15:14:22.612164+00:00", "kind": "drift_after_restore", "findings": []}
+{"at": "2026-12-20T15:22:41.461943+00:00", "kind": "no_tools_version", "state": "live", "tools": [], "allowed_tools": [], "policies": ["cordin_dev_101444b1184b183d592ca77a_v1"]}
+{"at": "2026-12-20T15:22:49.230558+00:00", "kind": "other_without_tools", "seconds": 7.4, "error": null, "tool_events": [], "chars": 193}
+{"at": "2026-12-20T15:37:14.169661+00:00", "kind": "connector_deleted", "seconds": 2.7}
+{"at": "2026-12-20T15:37:17.756942+00:00", "kind": "after_delete", "targets_left": [], "policies_left": [], "provider": "gone", "secrets_left": 0, "harnesses_left": []}

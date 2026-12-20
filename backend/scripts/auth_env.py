@@ -2,7 +2,7 @@
 
     $env:AWS_PROFILE = "cordin-dev"
     uv run python scripts/auth_env.py | Invoke-Expression
-    uv run python scripts/auth_env.py --agentcore | Invoke-Expression   # real publishing
+    uv run python scripts/auth_env.py --agentcore | Invoke-Expression   # publishing, tools
 
 The values are identifiers, not secrets. App client secrets are read from Cognito by
 the backend itself at startup.
@@ -26,6 +26,13 @@ AGENTS_OUTPUTS = {
     "AgentBoundaryArn": "CORDIN_AGENT_BOUNDARY_ARN",
     "AgentRolePath": "CORDIN_AGENT_ROLE_PATH",
     "HarnessNamePrefix": "CORDIN_HARNESS_NAME_PREFIX",
+}
+TOOLS_STACK = "cordin-dev-tools"
+TOOLS_OUTPUTS = {
+    "ToolsGatewayArn": "CORDIN_TOOLS_GATEWAY_ARN",
+    "ToolsPolicyEngineId": "CORDIN_TOOLS_POLICY_ENGINE_ID",
+    "ConnectorSecretPrefix": "CORDIN_CONNECTOR_SECRET_PREFIX",
+    "CredentialProviderPrefix": "CORDIN_CREDENTIAL_PROVIDER_PREFIX",
 }
 
 
@@ -56,6 +63,8 @@ def main() -> None:
     if args.agentcore:
         emit(outputs(AGENTS_STACK), AGENTS_OUTPUTS)
         print("$env:CORDIN_PUBLISH_TARGET = 'agentcore'")
+        # Connectors (Task 10) need the tool gateway; without it they are unavailable.
+        emit(outputs(TOOLS_STACK), TOOLS_OUTPUTS)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ deleting the failed harness; any other failure ends the build.
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -26,17 +26,32 @@ from botocore.exceptions import ClientError
 
 from cordin.domain.compiler import (
     HarnessContext,
+    assumed_role_arn,
     client_token,
     create_request,
     foundation_model_id,
     harness_name,
     request_sha256,
     role_policy,
+    statement_sha256,
+    tool_policy_name,
+    tool_policy_statement,
+    tool_selectors,
     trust_policy,
     update_request,
 )
-from cordin.domain.lifecycle import AgentVersion, Deployment, HarnessRecord, Manifest
-from cordin.services.publishing import Heartbeat, base_manifest
+from cordin.domain.connectors import schema_sha256
+from cordin.domain.drift import DriftClass, DriftFinding
+from cordin.domain.lifecycle import (
+    AgentVersion,
+    Deployment,
+    DeploymentState,
+    HarnessRecord,
+    Manifest,
+    PinnedTool,
+)
+from cordin.integrations.agentcore_tools import AgentCoreTools
+from cordin.services.publishing import DeployedVersion, Heartbeat, base_manifest
 
 logger = logging.getLogger("cordin.integrations.agentcore_builder")
 
@@ -78,6 +93,7 @@ class AgentCoreBuilder:
         iam: Any,
         logs: Any,
         bedrock: Any,
+        tools: AgentCoreTools | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -86,6 +102,7 @@ class AgentCoreBuilder:
         self._iam = iam
         self._logs = logs
         self._bedrock = bedrock
+        self._tools = tools  # the shared tool gateway, if deployed (Task 10)
         self._sleep = sleep
         self._monotonic = monotonic
 
@@ -102,7 +119,14 @@ class AgentCoreBuilder:
         name = harness_name(self._c.harness_prefix, deployment.agent_id)
         role_name = f"cordin-{self._c.stage}-agent-{name.removeprefix(self._c.harness_prefix)}"
         models = frozenset({version.spec.model.model_id}) | retained_models
-        role_arn = self._ensure_role(role_name, name, models, deployment)
+        if version.tools and self._tools is None:
+            raise BuildError("this version uses connectors, but no tool gateway is configured")
+        gateway_arn = self._tools.gateway_arn if self._tools is not None else None
+        role_arn = self._ensure_role(role_name, name, models, deployment, gateway_arn)
+        # The policy exists before the harness version that relies on it (ADR-0004a).
+        policy: tuple[str, str] | None = None
+        if version.tools and self._tools is not None:
+            policy = self._put_tool_policy(name, role_name, version, deployment)
         ctx = HarnessContext(
             harness_name=name,
             role_arn=role_arn,
@@ -114,6 +138,7 @@ class AgentCoreBuilder:
                 "workspace": deployment.tenant_id,
                 "agent": deployment.agent_id,
             },
+            gateway_arn=gateway_arn,
         )
         found = (
             self._find_harness(name) if harness is None else self._get_harness(harness.harness_id)
@@ -122,11 +147,11 @@ class AgentCoreBuilder:
             self._delete_harness(found["harnessId"], heartbeat)
             found = None
         if found is None:
-            request = create_request(version.spec, ctx)
+            request = create_request(version.spec, ctx, version.tools)
             result = self._create(request, deployment, heartbeat)
         else:
             self._wait_harness(found["harnessId"], heartbeat)  # an earlier update may run
-            request = update_request(version.spec, found["harnessId"], ctx)
+            request = update_request(version.spec, found["harnessId"], ctx, version.tools)
             self._control.update_harness(
                 **request, clientToken=client_token(deployment.id, "update")
             )
@@ -147,9 +172,38 @@ class AgentCoreBuilder:
                 "request_sha256": request_sha256(request),
                 "model_lifecycle": self._model_lifecycle(version.spec.model.model_id),
                 "execution_role_arn": role_arn,
+                "gateway_arn": gateway_arn if version.tools else None,
+                "tool_policy_id": policy[0] if policy else None,
+                "tool_policy_sha256": policy[1] if policy else None,
             }
         )
         return manifest, record
+
+    def _put_tool_policy(
+        self, name: str, role_name: str, version: AgentVersion, deployment: Deployment
+    ) -> tuple[str, str]:
+        """The version's Cedar policy, after checking that every pinned target is still
+        there and ready. Returns the policy ID and the statement's hash."""
+        if self._tools is None:
+            raise BuildError("no tool gateway is configured")
+        for tool in version.tools:
+            target = self._tools.target(tool.target_id)
+            if target is None or target.get("status") != _READY:
+                raise BuildError(
+                    f"connector {tool.connector_id} revision {tool.revision} is not available"
+                )
+        statement = tool_policy_statement(
+            principal_arn=assumed_role_arn(self._c.account, role_name),
+            gateway_arn=self._tools.gateway_arn,
+            tools=version.tools,
+        )
+        policy_id = self._tools.put_policy(
+            tool_policy_name(name, version.number),
+            statement,
+            f"Tools of version {version.number} of Cordin agent {deployment.agent_id}",
+            client_token(deployment.id, "policy"),
+        )
+        return policy_id, statement_sha256(statement)
 
     def _create(
         self, request: dict[str, Any], deployment: Deployment, heartbeat: Heartbeat
@@ -218,7 +272,163 @@ class AgentCoreBuilder:
 
     # ------------------------------------------------------------------ cleanup
 
+    def release(
+        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+    ) -> None:
+        """Delete the tool policies of versions outside `keep`."""
+        if harness is None or self._tools is None:
+            return
+        prefix = f"{harness.harness_name}_v"
+        for found in self._tools.policies_named(prefix):
+            number = str(found["name"]).removeprefix(prefix)
+            if number.isdigit() and int(number) in keep:
+                continue
+            heartbeat()
+            self._tools.delete_policy(str(found["policyId"]))
+            logger.info("deleted tool policy", extra={"policy": found["name"]})
+
+    # ------------------------------------------------------------------ drift
+
+    def drift(
+        self, harness: HarnessRecord | None, deployed: Sequence[DeployedVersion]
+    ) -> list[DriftFinding]:
+        """D1: endpoints, harness versions, pinned targets and tool policies as they are
+        in AWS now, against the manifests. D3: a live model that is no longer active."""
+        findings: list[DriftFinding] = []
+        if harness is None:
+            return findings
+        for deployment, version in deployed:
+            manifest = deployment.manifest
+            if manifest is None or manifest.builder != NAME or manifest.harness_version is None:
+                continue
+
+            def found(
+                resource: str, expected: str, actual: str, deployment_id: str = deployment.id
+            ) -> None:
+                findings.append(
+                    DriftFinding(
+                        drift_class=DriftClass.OUT_OF_BAND,
+                        deployment_id=deployment_id,
+                        resource=resource,
+                        expected=expected,
+                        actual=actual,
+                    )
+                )
+
+            if deployment.state in (DeploymentState.LIVE, DeploymentState.PREVIOUS):
+                self._endpoint_drift(harness, manifest, found)
+            self._harness_drift(harness, manifest, version, found)
+            for tool in version.tools:
+                self._target_drift(tool, found)
+            if manifest.tool_policy_id is not None:
+                self._policy_drift(manifest, found)
+            if deployment.state is DeploymentState.LIVE:
+                status = self._model_lifecycle(manifest.model_id)
+                if status is not None and status != "ACTIVE":
+                    findings.append(
+                        DriftFinding(
+                            drift_class=DriftClass.MODEL_LIFECYCLE,
+                            deployment_id=deployment.id,
+                            resource=f"model {manifest.model_id}",
+                            expected="ACTIVE",
+                            actual=status,
+                        )
+                    )
+        return findings
+
+    def _endpoint_drift(
+        self, harness: HarnessRecord, manifest: Manifest, found: Callable[[str, str, str], None]
+    ) -> None:
+        slot = manifest.endpoint
+        if slot is None:
+            return
+        try:
+            endpoint = self._control.get_harness_endpoint(
+                harnessId=harness.harness_id, endpointName=slot
+            )["endpoint"]
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+                raise
+            found(f"endpoint {slot}", f"version {manifest.harness_version}", "missing")
+            return
+        live = str(endpoint.get("liveVersion"))
+        if live != str(manifest.harness_version):
+            found(f"endpoint {slot}", f"version {manifest.harness_version}", f"version {live}")
+
+    def _harness_drift(
+        self,
+        harness: HarnessRecord,
+        manifest: Manifest,
+        version: AgentVersion,
+        found: Callable[[str, str, str], None],
+    ) -> None:
+        resource = f"harness version {manifest.harness_version}"
+        try:
+            got = self._control.get_harness(
+                harnessId=harness.harness_id, harnessVersion=manifest.harness_version
+            )["harness"]
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+                raise
+            found(resource, "present", "missing")
+            return
+        if (
+            manifest.execution_role_arn
+            and got.get("executionRoleArn") != manifest.execution_role_arn
+        ):
+            found(f"{resource} role", manifest.execution_role_arn, str(got.get("executionRoleArn")))
+        expected_tools = tool_selectors(version.tools)
+        actual_tools = sorted(str(t) for t in got.get("allowedTools") or [])
+        if actual_tools != expected_tools:
+            found(f"{resource} allowed tools", ",".join(expected_tools), ",".join(actual_tools))
+        gateways = sorted(
+            str(t.get("config", {}).get("agentCoreGateway", {}).get("gatewayArn"))
+            for t in got.get("tools") or []
+        )
+        expected_gateways = [manifest.gateway_arn] if manifest.gateway_arn else []
+        if gateways != expected_gateways:
+            found(f"{resource} tools", ",".join(expected_gateways), ",".join(gateways))
+
+    def _target_drift(self, tool: PinnedTool, found: Callable[[str, str, str], None]) -> None:
+        if self._tools is None:
+            found(f"target {tool.target_name}", "present", "no tool gateway configured")
+            return
+        resource = f"target {tool.target_name}"
+        target = self._tools.target(tool.target_id)
+        if target is None:
+            found(resource, "present", "missing")
+            return
+        if target.get("status") != _READY:
+            found(resource, _READY, str(target.get("status")))
+        payload = (
+            target.get("targetConfiguration", {})
+            .get("mcp", {})
+            .get("openApiSchema", {})
+            .get("inlinePayload")
+        )
+        if not isinstance(payload, str) or schema_sha256(payload) != tool.schema_sha256:
+            found(f"{resource} schema", tool.schema_sha256[:12], "changed")
+
+    def _policy_drift(self, manifest: Manifest, found: Callable[[str, str, str], None]) -> None:
+        if self._tools is None or manifest.tool_policy_id is None:
+            return
+        resource = f"tool policy {manifest.tool_policy_id}"
+        policy = self._tools.policy(manifest.tool_policy_id)
+        if policy is None:
+            found(resource, "present", "missing")
+            return
+        statement = policy.get("definition", {}).get("cedar", {}).get("statement")
+        if not isinstance(statement, str) or statement_sha256(statement) != (
+            manifest.tool_policy_sha256
+        ):
+            found(f"{resource} statement", str(manifest.tool_policy_sha256)[:12], "changed")
+        if policy.get("status") != "ACTIVE":
+            found(resource, "ACTIVE", str(policy.get("status")))
+
+    # ------------------------------------------------------------------ cleanup
+
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
+        self.release(harness, frozenset(), heartbeat)  # policies first (ADR-0005)
         if self._get_harness(harness.harness_id) is not None:
             hid = harness.harness_id
             for e in self._control.list_harness_endpoints(harnessId=hid).get("endpoints", []):
@@ -255,7 +465,12 @@ class AgentCoreBuilder:
     # ------------------------------------------------------------------ IAM
 
     def _ensure_role(
-        self, role_name: str, name: str, models: frozenset[str], deployment: Deployment
+        self,
+        role_name: str,
+        name: str,
+        models: frozenset[str],
+        deployment: Deployment,
+        gateway_arn: str | None,
     ) -> str:
         trust = json.dumps(trust_policy(region=self._c.region, account=self._c.account))
         try:
@@ -283,6 +498,7 @@ class AgentCoreBuilder:
             account=self._c.account,
             model_ids=sorted(models),
             harness_name=name,
+            gateway_arn=gateway_arn,
         )
         self._iam.put_role_policy(
             RoleName=role_name, PolicyName=_ROLE_POLICY_NAME, PolicyDocument=json.dumps(policy)

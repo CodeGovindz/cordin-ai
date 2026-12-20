@@ -24,7 +24,7 @@ import anyio
 
 from cordin.core.errors import ConflictError, ServiceBusyError
 from cordin.domain.agents import AgentSpec
-from cordin.domain.lifecycle import AgentVersion, Deployment
+from cordin.domain.lifecycle import AgentVersion, Deployment, DeploymentState
 from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
 from cordin.domain.runtime import runtime_cost_micro_usd, worst_case_runtime_micro_usd
@@ -40,6 +40,7 @@ from cordin.runners.harness import HarnessTarget
 logger = logging.getLogger("cordin.services.runs")
 
 HARNESS_BUILDER = "agentcore_harness"  # Manifest.builder of AgentCoreBuilder
+DEFAULT = "DEFAULT"  # the harness endpoint that always serves the newest version
 
 Clock = Callable[[], datetime]
 
@@ -57,6 +58,13 @@ class AgentNotPublishedError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("This agent has no live deployment. Publish a version first.")
+
+
+class DeploymentNotTestableError(ConflictError):
+    code = "deployment_not_testable"
+
+    def __init__(self) -> None:
+        super().__init__("Only the candidate deployment, while it awaits approval, can be tested.")
 
 
 class DeploymentUnavailableError(ServiceBusyError):
@@ -156,15 +164,56 @@ class RunService:
             version=version.number,
         )
 
-    def _runner_for(self, deployment: Deployment, token: TokenProvider) -> Runner:
+    async def prepare_deployment_test(
+        self,
+        tenant_id: str,
+        principal: str,
+        agent_id: str,
+        deployment_id: str,
+        token: TokenProvider,
+    ) -> PreparedRun:
+        """Run a built deployment that awaits approval, with its real tools, so the
+        approver can try what they approve (Task 10 decision 2). A harness build is
+        reachable only on DEFAULT until it is promoted, and DEFAULT always serves the
+        newest harness version: the candidate's, as long as it is the candidate."""
+
+        def candidate() -> tuple[Deployment, AgentVersion, Runner]:
+            self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
+            deployment = self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
+            pointer = self._lifecycle.pointer(tenant_id, agent_id)
+            if (
+                pointer.candidate != deployment.id
+                or deployment.state is not DeploymentState.AWAITING_APPROVAL
+            ):
+                raise DeploymentNotTestableError()
+            version = self._lifecycle.version(tenant_id, agent_id, deployment.version)
+            return deployment, version, self._runner_for(deployment, token, endpoint=DEFAULT)
+
+        deployment, version, runner = await anyio.to_thread.run_sync(candidate)
+        return await self._prepare(
+            tenant_id,
+            principal,
+            agent_id,
+            version.spec,
+            version.draft_revision,
+            RunKind.DEPLOYMENT_TEST,
+            runner,
+            deployment_id=deployment.id,
+            version=version.number,
+        )
+
+    def _runner_for(
+        self, deployment: Deployment, token: TokenProvider, *, endpoint: str | None = None
+    ) -> Runner:
         manifest = deployment.manifest
         if manifest is None or manifest.builder != HARNESS_BUILDER:
             return self._runner
-        if manifest.harness_arn is None or manifest.endpoint is None:
+        endpoint = endpoint or manifest.endpoint
+        if manifest.harness_arn is None or endpoint is None:
             raise DeploymentUnavailableError()
         if self._harness_runners is None:
             raise DeploymentUnavailableError()
-        target = HarnessTarget(harness_arn=manifest.harness_arn, endpoint=manifest.endpoint)
+        target = HarnessTarget(harness_arn=manifest.harness_arn, endpoint=endpoint)
         return self._harness_runners(target, token())
 
     async def _prepare(

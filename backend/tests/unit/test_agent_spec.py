@@ -52,7 +52,22 @@ def test_whitespace_is_trimmed() -> None:
         ({"name": ""}, "name"),
         ({"name": "bad\nname"}, "control characters"),
         ({"instructions": "x" * 20_001}, "instructions"),
-        ({"tools": []}, "tools"),
+        ({"tools": [{"connector_id": "con_x", "operations": ["a"]}]}, "connector_id"),
+        ({"tools": [{"connector_id": "con_" + "a" * 24, "operations": []}]}, "operations"),
+        ({"tools": [{"connector_id": "con_" + "a" * 24, "operations": ["a__b"]}]}, "operations"),
+        ({"tools": [{"connector_id": "con_" + "a" * 24, "operations": ["a", "a"]}]}, "unique"),
+        (
+            {"tools": [{"connector_id": "con_" + "a" * 24, "operations": ["a"]}] * 2},
+            "each connector once",
+        ),
+        (
+            {
+                "tools": [
+                    {"connector_id": "con_" + f"{i:024x}", "operations": ["a"]} for i in range(6)
+                ]
+            },
+            "tools",
+        ),
     ],
 )
 def test_invalid_specs_are_rejected(overrides: dict[str, Any], fragment: str) -> None:

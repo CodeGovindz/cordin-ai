@@ -20,11 +20,12 @@ import logging
 import queue
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
-from typing import Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
-from cordin.core.errors import ForbiddenError
+from cordin.core.errors import ConflictError, ForbiddenError
+from cordin.domain.drift import DriftFinding
 from cordin.domain.lifecycle import (
     AgentVersion,
     Deployment,
@@ -42,6 +43,9 @@ from cordin.domain.workspaces import Permission, Role, allows
 from cordin.repositories.agents import AgentRepository, RevisionMismatchError
 from cordin.repositories.lifecycle import LifecycleChangedError, LifecycleRepository
 from cordin.repositories.workspaces import WorkspaceNotFoundError, WorkspaceRepository
+
+if TYPE_CHECKING:
+    from cordin.services.connectors import ConnectorService
 
 logger = logging.getLogger("cordin.services.publishing")
 
@@ -61,8 +65,30 @@ class PublishedAgentDeleteError(ForbiddenError):
         super().__init__("Only owners can delete an agent that is published.")
 
 
+class DriftDetectedError(ConflictError):
+    code = "drift_detected"
+
+    def __init__(self, findings: Sequence[DriftFinding]) -> None:
+        super().__init__(
+            "AWS resources of this agent were changed outside Cordin: "
+            + "; ".join(f"{f.resource} (expected {f.expected}, found {f.actual})" for f in findings)
+            + ". Restore them, or delete the agent, before publishing."
+        )
+
+
+class ToolsUnavailableError(ConflictError):
+    code = "tools_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("This agent uses connectors, which need the AgentCore publish target.")
+
+
 class LeaseLostError(Exception):
     """Another worker took the job over; stop without changing anything."""
+
+
+# A version with its deployment, as the builder's drift check needs them.
+DeployedVersion = tuple[Deployment, AgentVersion]
 
 
 class Builder(Protocol):
@@ -86,6 +112,16 @@ class Builder(Protocol):
     ) -> Manifest: ...
 
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None: ...
+
+    def release(
+        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+    ) -> None:
+        """Remove what only versions outside `keep` needed (their tool policies)."""
+        ...
+
+    def drift(
+        self, harness: HarnessRecord | None, deployed: Sequence[DeployedVersion]
+    ) -> list[DriftFinding]: ...
 
 
 def base_manifest(builder: str, version: AgentVersion) -> Manifest:
@@ -129,6 +165,16 @@ class LocalBuilder:
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
         return None
 
+    def release(
+        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+    ) -> None:
+        return None
+
+    def drift(
+        self, harness: HarnessRecord | None, deployed: Sequence[DeployedVersion]
+    ) -> list[DriftFinding]:
+        return []
+
 
 class JobRunner(Protocol):
     def submit(self, job: Job) -> None: ...
@@ -141,11 +187,13 @@ class PublishingService:
         lifecycle: LifecycleRepository,
         workspaces: WorkspaceRepository,
         builder: Builder,
+        connectors: "ConnectorService | None" = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
         self._workspaces = workspaces
         self._builder = builder
+        self._connectors = connectors
         self.runner: JobRunner = InlineJobRunner(self)
 
     @property
@@ -157,14 +205,49 @@ class PublishingService:
     def create_version(
         self, tenant_id: str, agent_id: str, *, expected_revision: int, actor: str
     ) -> AgentVersion:
+        """Snapshot the draft, pinning the current revision of each connector it uses
+        (ADR-0005). The same transaction checks that each revision is still current."""
         agent = self._agents.get(tenant_id, agent_id)
         if agent.revision != expected_revision:
             raise RevisionMismatchError(agent.revision)
+        if not agent.spec.tools:
+            return self._lifecycle.create_version(
+                agent, expected_revision=expected_revision, actor=actor
+            )
+        if self._connectors is None:
+            raise ToolsUnavailableError()
+        pinned = self._connectors.pin(tenant_id, agent.spec.tools)
         return self._lifecycle.create_version(
-            agent, expected_revision=expected_revision, actor=actor
+            agent,
+            expected_revision=expected_revision,
+            actor=actor,
+            tools=pinned,
+            pin=self._connectors.pin_items(tenant_id, agent.id, pinned),
         )
 
+    def drift(self, tenant_id: str, agent_id: str) -> list[DriftFinding]:
+        """Compare the live, previous and candidate deployments with AWS."""
+        self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
+        pointer = self._lifecycle.pointer(tenant_id, agent_id)
+        deployed: list[DeployedVersion] = []
+        for deployment_id in (pointer.live, pointer.previous, pointer.candidate):
+            if deployment_id is None:
+                continue
+            deployment = self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
+            if deployment.manifest is None:
+                continue  # still building: nothing to compare yet
+            version = self._lifecycle.version(tenant_id, agent_id, deployment.version)
+            deployed.append((deployment, version))
+        if not deployed:
+            return []
+        return self._builder.drift(self._lifecycle.harness(tenant_id, agent_id), deployed)
+
     def publish(self, tenant_id: str, agent_id: str, version: int, *, actor: str) -> Deployment:
+        """Start a deployment, unless AWS has drifted from what the agent's retained
+        deployments were built with (ADR-0005: D1 blocks publishing)."""
+        blocking = [f for f in self.drift(tenant_id, agent_id) if f.blocking]
+        if blocking:
+            raise DriftDetectedError(blocking)
         deployment = self._lifecycle.start_deployment(tenant_id, agent_id, version, actor=actor)
         job = self._lifecycle.job(build_job_id(deployment.id))
         if job is not None:
@@ -229,6 +312,7 @@ class PublishingService:
             return []
         version = self._lifecycle.version(t, a, deployment.version)
         existing = self._lifecycle.harness(t, a)
+        self._release(t, a, existing, heartbeat)  # what a rejected or failed build left
         try:
             manifest, record = self._builder.build(
                 deployment, version, existing, self._retained_models(t, a), heartbeat
@@ -271,7 +355,24 @@ class PublishingService:
             )
             return []
         self._lifecycle.finish_promotion(t, a, deployment.id, manifest)
+        self._release(t, a, self._lifecycle.harness(t, a), heartbeat)  # the retired version
         return []
+
+    def _release(
+        self, tenant_id: str, agent_id: str, harness: HarnessRecord | None, heartbeat: Heartbeat
+    ) -> None:
+        """Remove tool policies of versions no retained deployment runs. A failure is
+        logged and left for the next build or promotion, which repeats this step: the
+        leftover policy grants only tools a retired version was approved to use."""
+        if harness is None:
+            return
+        try:
+            keep = self._lifecycle.retained_versions(tenant_id, agent_id)
+            self._builder.release(harness, keep, heartbeat)
+        except LeaseLostError:
+            raise
+        except Exception:
+            logger.exception("releasing tool policies failed", extra={"agent_id": agent_id})
 
     def _submit_promotion(self, deployment_id: str) -> None:
         job = self._lifecycle.job(promote_job_id(deployment_id))

@@ -192,5 +192,7 @@ Live tests in Task 10. The design does not depend on their answers:
   `test_cannot_drop_below_two_owners_while_approval_required`,
   `tests/db/test_audit_log.py::test_publish_approve_rollback_are_audited`.
 - Task 9: `tests/unit/test_manifest.py::test_manifest_hashes_exact_request`.
-- Task 10: `tests/unit/test_connector_revisions.py::test_edit_creates_new_target`,
-  `tests/aws/test_drift.py::test_out_of_band_target_edit_detected` (`-m aws`).
+- Task 10: `tests/db/test_connectors_api.py::test_a_new_schema_is_a_new_target_and_unused_old_ones_go`,
+  `test_revisions_stay_while_a_retained_deployment_uses_them`,
+  `tests/unit/test_agentcore_tools.py::test_drift_finds_out_of_band_changes`; live, an
+  out-of-band policy edit was detected (`docs/research/task-10/findings-10.md` F43).

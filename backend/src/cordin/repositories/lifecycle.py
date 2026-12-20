@@ -12,7 +12,7 @@ A cancelled transaction is reported as a 409 the client can retry after reloadin
 """
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
@@ -33,6 +33,7 @@ from cordin.domain.lifecycle import (
     Job,
     JobKind,
     Manifest,
+    PinnedTool,
     Pointer,
     VersionStatus,
     build_job_id,
@@ -264,8 +265,18 @@ class LifecycleRepository:
 
     # ------------------------------------------------------------------ versions
 
-    def create_version(self, agent: Agent, *, expected_revision: int, actor: str) -> AgentVersion:
-        """Snapshot the draft. Fails if the draft is no longer at `expected_revision`."""
+    def create_version(
+        self,
+        agent: Agent,
+        *,
+        expected_revision: int,
+        actor: str,
+        tools: Sequence[PinnedTool] = (),
+        pin: "Callable[[int], list[TransactWriteItemTypeDef]] | None" = None,
+    ) -> AgentVersion:
+        """Snapshot the draft with its pinned tools. Fails if the draft is no longer at
+        `expected_revision`. `pin` gives the connector repository's items for the same
+        transaction (each pinned revision is still current; the pins are recorded)."""
         pointer = self.pointer(agent.tenant_id, agent.id)
         number = pointer.last_version + 1
         if number > MAX_VERSION:
@@ -280,6 +291,7 @@ class LifecycleRepository:
             draft_revision=expected_revision,
             created_by=actor,
             created_at=now,
+            tools=list(tools),
         )
         pointer_key = self._key(agent.tenant_id, agent.id, POINTER_SK)
         if pointer.last_version == 0:
@@ -335,8 +347,39 @@ class LifecycleRepository:
                 now,
             ),
         ]
+        if tools and pin is not None:
+            items += pin(number)
         self._transact(items)
         return version
+
+    def archive_version(self, tenant_id: str, agent_id: str, number: int) -> None:
+        """A dependency the version pinned is gone: it can only be copied into a draft
+        from now on (ADR-0005). A version that no longer exists is left alone."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=self._key(tenant_id, agent_id, version_sk(number)),
+                UpdateExpression="SET #status = :archived",
+                ConditionExpression="attribute_exists(#pk)",
+                ExpressionAttributeNames={"#status": "status", "#pk": PK},
+                ExpressionAttributeValues={":archived": _s(VersionStatus.ARCHIVED.value)},
+            )
+        except ClientError as exc:
+            if not _canceled(exc):
+                raise
+
+    def retained_versions(self, tenant_id: str, agent_id: str) -> frozenset[int]:
+        """Versions of the live, previous and candidate deployments: what AWS must keep
+        serving or building (ADR-0005 retention)."""
+        pointer = self.pointer(tenant_id, agent_id)
+        numbers: set[int] = set()
+        for deployment_id in (pointer.live, pointer.previous, pointer.candidate):
+            if deployment_id is not None:
+                try:
+                    numbers.add(self.deployment(tenant_id, agent_id, deployment_id).version)
+                except DeploymentNotFoundError:
+                    continue
+        return frozenset(numbers)
 
     # ------------------------------------------------------------------ deployments
 

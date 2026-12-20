@@ -51,6 +51,30 @@ def test_invalid_values_are_rejected(
         Settings()
 
 
+GATEWAY = "arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/cordin-dev-tools-abcdefghij"
+AGENTCORE = {
+    "publish_target": "agentcore",
+    "auth_user_pool_id": "us-east-1_abc",
+    "auth_client_id": "bff",
+    "auth_domain_url": "https://cordin-dev-auth.auth.us-east-1.amazoncognito.com",
+    "auth_invoker_client_id": "invoker",
+    "agent_boundary_arn": "arn:aws:iam::000000000000:policy/cordin-dev-agent-boundary",
+}
+
+
+def test_the_tool_gateway_needs_its_policy_engine_and_agentcore() -> None:
+    engine = "cordin_dev_tools-abcdefghij"
+    ok = Settings.model_validate(
+        {**AGENTCORE, "tools_gateway_arn": GATEWAY, "tools_policy_engine_id": engine}
+    )
+    assert ok.tools_enabled
+    with pytest.raises(ValidationError, match="go together"):
+        Settings.model_validate({**AGENTCORE, "tools_gateway_arn": GATEWAY})
+    with pytest.raises(ValidationError, match="publish_target=agentcore"):
+        Settings(tools_gateway_arn=GATEWAY, tools_policy_engine_id=engine)
+    assert not Settings().tools_enabled
+
+
 def test_settings_are_immutable() -> None:
     settings = Settings()
 

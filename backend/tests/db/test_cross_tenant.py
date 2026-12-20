@@ -26,6 +26,7 @@ from tests.db.test_workspaces_api import invite_and_join
 from tests.support.agents import spec_payload
 from tests.support.auth import FakeCognito, SignedIn, sign_in
 from tests.support.dynamodb import TABLE, LocalDynamo
+from tests.support.tools import connector_payload, openapi_doc
 
 
 @dataclass
@@ -38,6 +39,7 @@ class Victim:
     invite_id: str
     deployment_id: str
     key_id: str
+    connector_id: str
 
     @property
     def secrets(self) -> list[str]:
@@ -47,8 +49,10 @@ class Victim:
             self.invite_id,
             self.deployment_id,
             self.key_id,
+            self.connector_id,
             self.member.sub,
             "Acme secret",
+            "sk-test-not-a-real-key",
         ]
 
 
@@ -82,6 +86,10 @@ def victim(auth_app: FastAPI, cognito: FakeCognito, dynamodb_local: LocalDynamo)
         json={"name": "Acme secret key", "agent_ids": [agent["id"]]},
     )
     assert key.status_code == 201, key.text
+    connector = owner.client.post(
+        f"/v1/workspaces/{ws}/connectors", json=connector_payload(name="Acme secret API")
+    )
+    assert connector.status_code == 201, connector.text
     return Victim(
         owner,
         member,
@@ -91,6 +99,7 @@ def victim(auth_app: FastAPI, cognito: FakeCognito, dynamodb_local: LocalDynamo)
         invite["id"],
         published.json()["id"],
         key.json()["id"],
+        connector.json()["id"],
     )
 
 
@@ -120,10 +129,43 @@ def both_ways(
 
 def via_path(method: str, path: str, **kwargs: object) -> Attack:
     def attack(c: TestClient, v: Victim) -> list[Response]:
-        url = path.format(ws=v.workspace_id, member=v.member.sub, invite=v.invite_id, key=v.key_id)
+        url = path.format(
+            ws=v.workspace_id,
+            member=v.member.sub,
+            invite=v.invite_id,
+            key=v.key_id,
+            connector=v.connector_id,
+        )
         return [c.request(method, url, **kwargs)]  # type: ignore[arg-type]
 
     return attack
+
+
+def connector_in_own_workspace(method: str, suffix: str = "", **kwargs: object) -> Attack:
+    """A's connector ID, inside the outsider's own workspace."""
+
+    def attack(c: TestClient, v: Victim) -> list[Response]:
+        own_ws = c.get("/v1/me").json()["default_workspace_id"]
+        url = f"/v1/workspaces/{own_ws}/connectors/{v.connector_id}{suffix}"
+        return [c.request(method, url, **kwargs)]  # type: ignore[arg-type]
+
+    return attack
+
+
+def both(*attacks: Attack) -> Attack:
+    def attack(c: TestClient, v: Victim) -> list[Response]:
+        return [r for a in attacks for r in a(c, v)]
+
+    return attack
+
+
+def attach_victims_connector(c: TestClient, v: Victim) -> list[Response]:
+    """An agent in the outsider's own workspace that lists A's connector."""
+    spec = {
+        **spec_payload(),
+        "tools": [{"connector_id": v.connector_id, "operations": ["getAnything"]}],
+    }
+    return [c.post("/v1/agents", json=spec)]
 
 
 def accept_victims_invite(c: TestClient, v: Victim) -> list[Response]:
@@ -225,6 +267,39 @@ ATTACKS: dict[tuple[str, str], Attack] = {
     ("PUT", "/v1/workspaces/{workspace_id}/budget"): via_path(
         "PUT", "/v1/workspaces/{ws}/budget", json={"monthly_micro_usd": 0}
     ),
+    ("GET", "/v1/agents/{agent_id}/drift"): both_ways("GET", "/v1/agents/{agent}/drift"),
+    ("POST", "/v1/agents/{agent_id}/deployments/{deployment_id}/test-chat"): both_ways(
+        "POST", "/v1/agents/{agent}/deployments/{deployment}/test-chat", json={"message": "x"}
+    ),
+    ("POST", "/v1/workspaces/{workspace_id}/connectors"): both(
+        via_path("POST", "/v1/workspaces/{ws}/connectors", json=connector_payload()),
+        attach_victims_connector,
+    ),
+    ("GET", "/v1/workspaces/{workspace_id}/connectors"): via_path(
+        "GET", "/v1/workspaces/{ws}/connectors"
+    ),
+    ("GET", "/v1/workspaces/{workspace_id}/connectors/{connector_id}"): both(
+        via_path("GET", "/v1/workspaces/{ws}/connectors/{connector}"),
+        connector_in_own_workspace("GET"),
+    ),
+    ("POST", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/revisions"): both(
+        via_path(
+            "POST",
+            "/v1/workspaces/{ws}/connectors/{connector}/revisions",
+            json={"openapi": openapi_doc(["pwned"])},
+        ),
+        connector_in_own_workspace("POST", "/revisions", json={"openapi": openapi_doc(["pwned"])}),
+    ),
+    ("PUT", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/key"): both(
+        via_path(
+            "PUT", "/v1/workspaces/{ws}/connectors/{connector}/key", json={"api_key": "stolen"}
+        ),
+        connector_in_own_workspace("PUT", "/key", json={"api_key": "stolen"}),
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/connectors/{connector_id}"): both(
+        via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}"),
+        connector_in_own_workspace("DELETE"),
+    ),
 }
 
 # Routes that act only on the caller's own account, with no tenant-owned input.
@@ -309,3 +384,11 @@ def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> 
     assert detail["require_approval"] is False
     keys = owner.get(f"/v1/workspaces/{victim.workspace_id}/api-keys").json()["items"]
     assert [(k["id"], k["status"]) for k in keys] == [(victim.key_id, "active")]
+    connector = owner.get(
+        f"/v1/workspaces/{victim.workspace_id}/connectors/{victim.connector_id}"
+    ).json()
+    assert (connector["current_revision"], connector["deleting"]) == (1, False)
+    assert [r["number"] for r in connector["revisions"]] == [1]
+    app: FastAPI = owner.app  # type: ignore[assignment]
+    tools = app.state.connectors._backend  # the FakeTools behind this app
+    assert tools.keys[(victim.workspace_id, victim.connector_id)].startswith("sk-test-")

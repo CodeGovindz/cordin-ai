@@ -9,6 +9,7 @@
     POST /v1/agents/{id}/deployments/{dep}/approve        owner
     POST /v1/agents/{id}/deployments/{dep}/reject         owner
     POST /v1/agents/{id}/rollback                         builder+  live <-> previous
+    GET  /v1/agents/{id}/drift                            viewer+   AWS vs manifests (Task 10)
 
 Publishing returns 202: until Task 9 the build finishes within the request, so the
 response already shows `awaiting_approval` or `live`; with the AgentCore builder it will
@@ -27,6 +28,7 @@ from cordin.api.agents import AgentId, expected_revision
 from cordin.api.security import WorkspaceAccess, header_workspace
 from cordin.core.errors import ErrorResponse
 from cordin.domain.agents import AgentSpec
+from cordin.domain.drift import DriftClass
 from cordin.domain.lifecycle import (
     DEPLOYMENT_ID_PATTERN,
     MAX_VERSION,
@@ -34,6 +36,7 @@ from cordin.domain.lifecycle import (
     Deployment,
     DeploymentState,
     Manifest,
+    PinnedTool,
     Pointer,
     VersionStatus,
 )
@@ -61,6 +64,7 @@ class VersionResponse(BaseModel):
     spec_hash: str
     draft_revision: int
     status: VersionStatus
+    tools: list[PinnedTool] = Field(description="Connector revisions this version pinned")
     created_by: str
     created_at: datetime
 
@@ -269,6 +273,33 @@ async def reject(
         )
     )
     return DeploymentResponse.of(deployment)
+
+
+class DriftView(BaseModel):
+    drift_class: DriftClass
+    blocking: bool
+    deployment_id: str
+    resource: str
+    expected: str
+    actual: str
+
+
+class DriftReport(BaseModel):
+    drifted: bool = Field(description="True if anything blocks publishing (D1)")
+    findings: list[DriftView]
+
+
+@router.get("/{agent_id}/drift", responses=_errors)
+async def drift(agent_id: AgentId, access: Reader, request: Request) -> DriftReport:
+    """Compare the live, previous and candidate deployments with AWS (ADR-0005). Every
+    publish runs the same check and is refused while anything blocking is found."""
+    findings = await anyio.to_thread.run_sync(
+        _service(request).drift, access.workspace_id, agent_id
+    )
+    return DriftReport(
+        drifted=any(f.blocking for f in findings),
+        findings=[DriftView(**f.model_dump(), blocking=f.blocking) for f in findings],
+    )
 
 
 @router.post("/{agent_id}/rollback", responses=_errors)

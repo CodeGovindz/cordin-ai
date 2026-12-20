@@ -10,15 +10,22 @@ manifest can record a hash of exactly what was sent (ADR-0005 decision 4). Rules
 - Memory is off until multi-turn sessions arrive (Task 13).
 - Sessions idle out after 60 s; the runner also stops each one (ADR-0008).
 - Only typed model parameters are sent; never `additionalParams` (ADR-0002a).
+- Tools (Task 10, ADR-0004a): one `agentcore_gateway` entry for the shared gateway,
+  signed with the agent's own role, and one exact selector per pinned operation. The
+  version's Cedar policy permits exactly the same operations for that role, so the
+  selectors and the policy each deny what the other would miss.
 """
 
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.connectors import GATEWAY_TOOL_NAME
+from cordin.domain.lifecycle import PinnedTool
 
 IDLE_SESSION_SECONDS: Final = 60
 MAX_SESSION_SECONDS: Final = 960  # longest run (900 s) plus room to stop it
@@ -52,9 +59,30 @@ class HarnessContext:
     discovery_url: str
     allowed_clients: tuple[str, ...]
     tags: dict[str, str] = field(default_factory=dict)
+    gateway_arn: str | None = None  # the shared tool gateway; needed only with tools
 
 
-def _common(spec: AgentSpec, ctx: HarnessContext) -> dict[str, Any]:
+def tool_selectors(tools: Sequence[PinnedTool]) -> list[str]:
+    """`@tools/<target>___<operation>` for each pinned operation, sorted."""
+    return sorted(f"@{GATEWAY_TOOL_NAME}/{a}" for t in tools for a in t.actions)
+
+
+def _tool_fields(tools: Sequence[PinnedTool], ctx: HarnessContext) -> dict[str, Any]:
+    if not tools:
+        return {"tools": [], "allowedTools": []}
+    if ctx.gateway_arn is None:
+        raise ValueError("an agent with tools needs the tool gateway")
+    entry = {
+        "type": "agentcore_gateway",
+        "name": GATEWAY_TOOL_NAME,
+        "config": {
+            "agentCoreGateway": {"gatewayArn": ctx.gateway_arn, "outboundAuth": {"awsIam": {}}}
+        },
+    }
+    return {"tools": [entry], "allowedTools": tool_selectors(tools)}
+
+
+def _common(spec: AgentSpec, ctx: HarnessContext, tools: Sequence[PinnedTool]) -> dict[str, Any]:
     model: dict[str, Any] = {
         "modelId": spec.model.model_id,
         "maxTokens": spec.model.inference.max_tokens,
@@ -69,7 +97,7 @@ def _common(spec: AgentSpec, ctx: HarnessContext) -> dict[str, Any]:
         "executionRoleArn": ctx.role_arn,
         "model": {"bedrockModelConfig": model},
         "systemPrompt": [{"text": spec.instructions}],
-        "allowedTools": [],
+        **_tool_fields(tools, ctx),
         "maxIterations": spec.limits.max_iterations,
         "maxTokens": spec.limits.max_tokens_per_run,
         "timeoutSeconds": spec.limits.timeout_seconds,
@@ -94,23 +122,27 @@ def _authorizer(ctx: HarnessContext) -> dict[str, Any]:
     }
 
 
-def create_request(spec: AgentSpec, ctx: HarnessContext) -> dict[str, Any]:
+def create_request(
+    spec: AgentSpec, ctx: HarnessContext, tools: Sequence[PinnedTool] = ()
+) -> dict[str, Any]:
     return {
         "harnessName": ctx.harness_name,
-        **_common(spec, ctx),
+        **_common(spec, ctx, tools),
         "memory": {"disabled": {}},
         "authorizerConfiguration": _authorizer(ctx),
         "tags": dict(ctx.tags),
     }
 
 
-def update_request(spec: AgentSpec, harness_id: str, ctx: HarnessContext) -> dict[str, Any]:
+def update_request(
+    spec: AgentSpec, harness_id: str, ctx: HarnessContext, tools: Sequence[PinnedTool] = ()
+) -> dict[str, Any]:
     """UpdateHarness replaces every field it is given; optional structures are wrapped
     in `optionalValue`. Every field is sent, so the new version never inherits a value
-    from an older one."""
+    from an older one (`tools: []` removes an older version's gateway)."""
     return {
         "harnessId": harness_id,
-        **_common(spec, ctx),
+        **_common(spec, ctx, tools),
         "memory": {"optionalValue": {"disabled": {}}},
         "authorizerConfiguration": {"optionalValue": _authorizer(ctx)},
     }
@@ -132,11 +164,18 @@ def foundation_model_id(model_id: str) -> str:
 
 
 def role_policy(
-    *, region: str, account: str, model_ids: list[str], harness_name: str
+    *,
+    region: str,
+    account: str,
+    model_ids: list[str],
+    harness_name: str,
+    gateway_arn: str | None = None,
 ) -> dict[str, Any]:
     """The agent's own execution role policy: the models of its retained versions (they
-    share the role), its own logs and workload token. The permissions boundary
-    (AgentsStack) caps it in any case."""
+    share the role), its own logs and workload token, and calls to the shared tool
+    gateway when one is configured. The gateway's Cedar policies decide which tools the
+    role may see and call; without a policy for this role it gets none (ADR-0004a).
+    The permissions boundary (AgentsStack) caps everything in any case."""
     if not model_ids:
         raise ValueError("an execution role needs at least one model")
     models = sorted(
@@ -147,9 +186,20 @@ def role_policy(
     logs = f"arn:aws:logs:{region}:{account}:log-group:{runtimes}/harness_{harness_name}-*"
     agentcore = f"arn:aws:bedrock-agentcore:{region}:{account}"
     directory = f"{agentcore}:workload-identity-directory/default"
+    gateway: list[dict[str, Any]] = []
+    if gateway_arn is not None:
+        gateway.append(
+            {
+                "Sid": "ToolGateway",
+                "Effect": "Allow",
+                "Action": "bedrock-agentcore:InvokeGateway",
+                "Resource": gateway_arn,
+            }
+        )
     return {
         "Version": "2012-10-17",
         "Statement": [
+            *gateway,
             {
                 "Sid": "AgentModels",
                 "Effect": "Allow",
@@ -213,3 +263,52 @@ def trust_policy(*, region: str, account: str) -> dict[str, Any]:
             }
         ],
     }
+
+
+# ---------------------------------------------------------------------- Cedar (ADR-0004a)
+
+_CEDAR_SAFE_RE: Final = re.compile(r"^[A-Za-z0-9:/_.\-]+$")
+MAX_POLICY_STATEMENT: Final = 10_000  # CreatePolicy limit
+
+
+def tool_policy_name(harness_name: str, version: int) -> str:
+    """One policy per version that has tools: `cordin_dev_<24 hex>_v<n>`, at most 48
+    characters (the policy name limit)."""
+    name = f"{harness_name}_v{version}"
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", name):
+        raise ValueError(f"policy name {name!r} is not valid")
+    return name
+
+
+def assumed_role_arn(account: str, role_name: str) -> str:
+    """The Cedar principal for calls signed by a role: the assumed-role ARN without the
+    session name or the role's path (the gateway removes the session name)."""
+    return f"arn:aws:sts::{account}:assumed-role/{role_name}"
+
+
+def tool_policy_statement(
+    *, principal_arn: str, gateway_arn: str, tools: Sequence[PinnedTool]
+) -> str:
+    """Permit exactly the version's operations to its agent's role on the shared gateway.
+    Every other caller and tool stays denied by default."""
+    actions = sorted(a for t in tools for a in t.actions)
+    if not actions:
+        raise ValueError("a tool policy needs at least one operation")
+    for value in (principal_arn, gateway_arn, *actions):
+        if not _CEDAR_SAFE_RE.fullmatch(value):  # nothing here may need escaping
+            raise ValueError(f"unexpected characters in {value!r}")
+    listed = ",\n    ".join(f'AgentCore::Action::"{a}"' for a in actions)
+    statement = (
+        "permit(\n"
+        f'  principal == AgentCore::IamEntity::"{principal_arn}",\n'
+        f"  action in [\n    {listed}\n  ],\n"
+        f'  resource == AgentCore::Gateway::"{gateway_arn}"\n'
+        ");"
+    )
+    if len(statement) > MAX_POLICY_STATEMENT:
+        raise ValueError("the tool policy is longer than AgentCore allows")
+    return statement
+
+
+def statement_sha256(statement: str) -> str:
+    return hashlib.sha256(statement.encode()).hexdigest()

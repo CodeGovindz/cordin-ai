@@ -7,6 +7,7 @@ boundary, so even a bug in the backend's role policy cannot grant more than:
 
 - invoking Bedrock models (the role's own policy narrows this to the agent's model);
 - writing the agent's own runtime log groups;
+- invoking the shared tool gateway, where Cedar limits each agent to its own tools;
 - X-Ray traces;
 - fetching the harness's own workload token.
 
@@ -21,6 +22,7 @@ from aws_cdk import aws_iam as iam
 from constructs import Construct
 
 from cordin_infra.config import StageConfig
+from cordin_infra.tools_stack import gateway_name
 
 
 def harness_name_prefix(stage: StageConfig) -> str:
@@ -76,6 +78,16 @@ class AgentsStack(cdk.Stack):
                     sid="Traces",
                     actions=["xray:PutTraceSegments", "xray:PutTelemetryRecords"],
                     resources=["*"],
+                ),
+                # The shared tool gateway (ToolsStack, ADR-0004a); Cedar then decides which
+                # tools each agent's role may call.
+                iam.PolicyStatement(
+                    sid="ToolGateway",
+                    actions=["bedrock-agentcore:InvokeGateway"],
+                    resources=[
+                        f"arn:aws:bedrock-agentcore:{region}:{account}:gateway/"
+                        f"{gateway_name(stage)}-*"
+                    ],
                 ),
                 iam.PolicyStatement(
                     sid="OwnWorkloadToken",

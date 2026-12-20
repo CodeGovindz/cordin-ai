@@ -52,6 +52,7 @@ def test_boundary_allows_only_the_agent_runtime_actions(template: Template) -> N
         "xray:PutTelemetryRecords",
         "bedrock-agentcore:GetWorkloadAccessToken",
         "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+        "bedrock-agentcore:InvokeGateway",
     }
     assert all(s["Effect"] == "Allow" for s in statements(template).values())
 

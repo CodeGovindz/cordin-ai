@@ -4,12 +4,13 @@ failures, the background worker's resume and leases, and cleanup of deleted agen
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
+from cordin.domain.drift import DriftFinding
 from cordin.domain.lifecycle import (
     AgentVersion,
     Deployment,
@@ -24,6 +25,7 @@ from cordin.repositories.lifecycle import LifecycleRepository, NoPreviousDeploym
 from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.services.publishing import (
     BackgroundJobRunner,
+    DeployedVersion,
     Heartbeat,
     PublishingService,
     base_manifest,
@@ -41,6 +43,8 @@ class FakeBuilder:
         self.builds: list[int] = []
         self.promotions: list[tuple[int, str | None]] = []
         self.cleanups: list[str] = []
+        self.releases: list[frozenset[int]] = []
+        self.findings: list[DriftFinding] = []
         self.fail_promotion = False
         self.hold_promotion: threading.Event | None = None
         self.promoting = threading.Event()
@@ -84,6 +88,16 @@ class FakeBuilder:
 
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
         self.cleanups.append(harness.harness_id)
+
+    def release(
+        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+    ) -> None:
+        self.releases.append(keep)
+
+    def drift(
+        self, harness: HarnessRecord | None, deployed: Sequence[DeployedVersion]
+    ) -> list[DriftFinding]:
+        return list(self.findings)
 
 
 class Parked:

@@ -14,16 +14,18 @@ import httpx2
 from fastapi import FastAPI
 
 from cordin import __version__
-from cordin.api import agents, api_keys, auth, health, lifecycle, runs, workspaces
+from cordin.api import agents, api_keys, auth, connectors, health, lifecycle, runs, workspaces
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
+from cordin.domain.connectors import Resolver
 from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.agentcore import bearer_client_factory
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
+from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig
 from cordin.integrations.bedrock import create_runtime_client
 from cordin.integrations.cognito import (
     CognitoConfig,
@@ -38,6 +40,7 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
+from cordin.repositories.connectors import ConnectorRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
@@ -47,6 +50,7 @@ from cordin.runners.base import Runner
 from cordin.runners.harness import HarnessRunner, HarnessTarget
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
+from cordin.services.connectors import ConnectorService, ToolBackend
 from cordin.services.publishing import (
     BackgroundJobRunner,
     Builder,
@@ -73,6 +77,8 @@ def create_app(
     builder: Builder | None = None,
     harness_runners: HarnessRunnerFactory | None = None,
     machine_tokens: MachineTokens | None = None,
+    tools: ToolBackend | None = None,
+    connector_resolver: Resolver | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -120,13 +126,25 @@ def create_app(
     app.state.lifecycle = LifecycleRepository(
         dynamodb, settings.dynamodb_table, clock=app.state.clock
     )
+    if tools is None and settings.tools_enabled:
+        tools = build_agentcore_tools(settings)
     if builder is None and settings.publish_target == "agentcore":
-        builder = build_agentcore_builder(settings)
+        builder = build_agentcore_builder(
+            settings, tools if isinstance(tools, AgentCoreTools) else None
+        )
+    app.state.connectors = ConnectorService(
+        ConnectorRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock),
+        app.state.lifecycle,
+        tools,
+        clock=app.state.clock,
+        resolve=connector_resolver,
+    )
     app.state.publishing = PublishingService(
         app.state.agent_repository,
         app.state.lifecycle,
         app.state.workspaces,
         builder or LocalBuilder(),
+        app.state.connectors,
     )
     if settings.publish_target == "agentcore":
         # Builds take minutes: run them on worker threads, resumed after a restart.
@@ -163,6 +181,7 @@ def create_app(
     app.include_router(runs.router)
     app.include_router(usage_api.router)
     app.include_router(api_keys.router)
+    app.include_router(connectors.router)
     return app
 
 
@@ -201,7 +220,30 @@ def harness_runner_factory(settings: Settings) -> HarnessRunnerFactory:
     return build
 
 
-def build_agentcore_builder(settings: Settings) -> AgentCoreBuilder:
+def build_agentcore_tools(settings: Settings) -> AgentCoreTools:
+    """The shared tool gateway (ADR-0004a)."""
+    gateway_arn, engine = settings.tools_gateway_arn, settings.tools_policy_engine_id
+    if gateway_arn is None or engine is None:
+        raise ValueError("the tool gateway needs its ARN and policy engine ID")
+    session = boto3.session.Session(region_name=settings.aws_region)
+    config = ToolsConfig(
+        stage=settings.agent_role_path.strip("/").split("/")[1],
+        gateway_id=gateway_arn.rsplit("/", 1)[1],
+        gateway_arn=gateway_arn,
+        policy_engine_id=engine,
+        secret_prefix=settings.connector_secret_prefix,
+        provider_prefix=settings.credential_provider_prefix,
+    )
+    return AgentCoreTools(
+        config,
+        control=session.client("bedrock-agentcore-control"),
+        secrets=session.client("secretsmanager"),
+    )
+
+
+def build_agentcore_builder(
+    settings: Settings, tools: AgentCoreTools | None = None
+) -> AgentCoreBuilder:
     """One harness and execution role per published agent (ADR-0009)."""
     if (
         settings.auth_client_id is None
@@ -229,6 +271,7 @@ def build_agentcore_builder(settings: Settings) -> AgentCoreBuilder:
         iam=session.client("iam"),
         logs=session.client("logs"),
         bedrock=session.client("bedrock"),
+        tools=tools,
     )
 
 

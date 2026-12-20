@@ -53,6 +53,7 @@ def test_create_request_is_explicit_about_everything() -> None:
             }
         },
         "systemPrompt": [{"text": "Triage tickets."}],
+        "tools": [],
         "allowedTools": [],  # F32: omitted would mean the default set, with shell
         "maxIterations": 6,
         "maxTokens": 9000,

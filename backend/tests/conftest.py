@@ -28,6 +28,7 @@ from tests.support.auth import (
 )
 from tests.support.bedrock import MODEL_ID, offline_runtime_client
 from tests.support.dynamodb import TABLE, LocalDynamo, local_client, running_dynamodb_local
+from tests.support.tools import FakeTools, public_resolver
 
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
@@ -181,6 +182,9 @@ def make_auth_app(
     kwargs.setdefault(
         "usage", UsageRepository(dynamodb.client, TABLE, platform_id=uuid.uuid4().hex)
     )
+    # Connectors work against an in-memory tool backend, without DNS (tests/support/tools).
+    kwargs.setdefault("tools", FakeTools())
+    kwargs.setdefault("connector_resolver", public_resolver)
     return create_app(
         settings, bedrock_runtime=bedrock, dynamodb=dynamodb.client, auth_service=service, **kwargs
     )

@@ -1,6 +1,9 @@
 # ADR-0004: Gateway topology and what a connector compiles to
 
-- **Status:** Accepted
+- **Status:** Accepted. Decisions 1 and 4 are amended for workspace-owned connectors by
+  [ADR-0004a](0004a-tool-gateway-iam-and-connectors.md): their gateway uses IAM sign-in
+  and one Cedar policy per agent version. First-party per-user connectors (Task 10b)
+  keep the JWT design here, on a second gateway.
 - **Date:** 2026-12-14
 - **Evidence level:** Validated for the topology and Cedar boundary (R3 spike,
   `docs/research/r3/findings-r3.md`); Accepted design for the connector contract
@@ -92,14 +95,16 @@ Limits: [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/
 ## Open uncertainties
 
 - Where response trimming runs: a Gateway interceptor, or Cordin-hosted connector
-  targets. Task 10.
-- Quota for API key credential providers (one per workspace-owned connector). Task 10.
+  targets. Moved to Task 10c (owner's choice, Task 10).
+- ~~Quota for API key credential providers~~: 50 per account (L-B04D9A86), one per
+  connector (Task 10).
 - Whether a model can trigger a tool it was not offered by naming it. The docs say no;
   not tested. Task 10c.
 
 ## Acceptance test
 
 - Task 8: `tests/unit/test_harness_runner.py::test_invoke_sends_no_overrides`.
-- Task 10: `tests/unit/test_connector_compiler.py::test_allowed_tools_are_exact_selectors`
-  and `test_member_policy_tracks_membership`.
+- Task 10: `tests/unit/test_compiler_tools.py::test_tools_become_one_gateway_entry_and_exact_selectors`
+  (exact selectors). The member policy no longer applies to workspace-owned connectors
+  (ADR-0004a); it returns with first-party connectors in Task 10b.
 - Task 10c: `tests/aws/test_gateway_policy.py::test_non_member_denied` (`-m aws`).

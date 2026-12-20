@@ -56,7 +56,8 @@ class HarnessTarget:
     """Where a deployment runs (from its manifest, Task 9)."""
 
     harness_arn: str
-    endpoint: str  # the named endpoint, e.g. "live"; never DEFAULT for published runs
+    # The deployment's slot (slot_a, slot_b). DEFAULT only for a candidate's test run.
+    endpoint: str
 
 
 def new_session_id() -> str:

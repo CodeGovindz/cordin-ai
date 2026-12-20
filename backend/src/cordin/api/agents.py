@@ -16,9 +16,10 @@ from pydantic import BaseModel
 from cordin.api.deps import Agents
 from cordin.api.security import AgentReader, AgentWriter, WorkspaceAccess, header_workspace
 from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredError
-from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec
+from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec, ToolRef
 from cordin.domain.models import ModelRef
 from cordin.domain.workspaces import Permission
+from cordin.services.connectors import ConnectorService
 from cordin.services.publishing import PublishingService
 
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
@@ -35,6 +36,7 @@ class AgentResponse(BaseModel):
     instructions: str
     model: ModelRef
     limits: AgentLimits
+    tools: list[ToolRef]
     revision: int
     created_at: datetime
     updated_at: datetime
@@ -79,10 +81,19 @@ _errors: dict[int | str, dict[str, Any]] = {
 }
 
 
+def _check_tools(request: Request, tenant: str, spec: AgentSpec) -> None:
+    """Report a connector or operation that does not exist when the draft is saved;
+    the revisions are pinned only when a version is created."""
+    if spec.tools:
+        connectors: ConnectorService = request.app.state.connectors
+        connectors.pin(tenant, spec.tools)
+
+
 @router.post("", status_code=HTTPStatus.CREATED, responses=_errors)
 def create_agent(
-    spec: AgentSpec, tenant: AgentWriter, agents: Agents, response: Response
+    spec: AgentSpec, tenant: AgentWriter, agents: Agents, request: Request, response: Response
 ) -> AgentResponse:
+    _check_tools(request, tenant, spec)
     agent = agents.create(tenant, spec)
     response.headers["ETag"] = _etag(agent)
     response.headers["Location"] = f"/v1/agents/{agent.id}"
@@ -125,8 +136,10 @@ def replace_agent(
     tenant: AgentWriter,
     agents: Agents,
     response: Response,
+    request: Request,
     if_match: Annotated[str | None, Header(max_length=40)] = None,
 ) -> AgentResponse:
+    _check_tools(request, tenant, spec)
     agent = agents.replace(tenant, agent_id, spec, expected_revision=expected_revision(if_match))
     response.headers["ETag"] = _etag(agent)
     return AgentResponse.of(agent)

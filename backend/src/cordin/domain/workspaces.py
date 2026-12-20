@@ -59,6 +59,8 @@ class Permission(StrEnum):
     AUDIT_READ = "audit:read"
     AGENT_INVOKE = "agent:invoke"  # run the live deployment; every role (owner's choice)
     API_KEY_MANAGE = "apikey:manage"
+    CONNECTOR_READ = "connector:read"  # see connectors and attach them to agents
+    CONNECTOR_MANAGE = "connector:manage"  # create, revise, change keys, delete
 
 
 _VIEWER: Final = frozenset(
@@ -75,6 +77,7 @@ _BUILDER: Final = _VIEWER | {
     Permission.AGENT_TEST,
     Permission.AGENT_PUBLISH,
     Permission.AGENT_ROLLBACK,
+    Permission.CONNECTOR_READ,
 }
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
     Role.VIEWER: _VIEWER,
@@ -87,6 +90,7 @@ ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
         Permission.AGENT_DELETE_PUBLISHED,
         Permission.AUDIT_READ,
         Permission.API_KEY_MANAGE,
+        Permission.CONNECTOR_MANAGE,
     },
 }
 

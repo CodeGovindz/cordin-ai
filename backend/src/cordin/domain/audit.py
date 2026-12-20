@@ -33,6 +33,10 @@ class AuditAction(StrEnum):
     ROLLED_BACK = "agent.rolled_back"
     APIKEY_CREATED = "apikey.created"
     APIKEY_REVOKED = "apikey.revoked"
+    CONNECTOR_CREATED = "connector.created"
+    CONNECTOR_REVISED = "connector.revised"
+    CONNECTOR_KEY_CHANGED = "connector.key_changed"
+    CONNECTOR_DELETED = "connector.deleted"
 
 
 @dataclass(frozen=True, slots=True)

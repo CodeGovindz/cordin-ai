@@ -89,6 +89,23 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class PinnedTool(_Frozen):
+    """A connector revision a version was built with (ADR-0005 decision 3): its gateway
+    target and the operations the agent may call there."""
+
+    connector_id: str
+    revision: int
+    target_name: str
+    target_id: str
+    schema_sha256: str
+    operations: list[str]
+
+    @property
+    def actions(self) -> list[str]:
+        """Gateway tool names, which are also the Cedar actions."""
+        return [f"{self.target_name}___{op}" for op in self.operations]
+
+
 class AgentVersion(_Frozen):
     tenant_id: str
     agent_id: str
@@ -99,6 +116,7 @@ class AgentVersion(_Frozen):
     created_by: str
     created_at: datetime
     status: VersionStatus = VersionStatus.ACTIVE
+    tools: list[PinnedTool] = Field(default_factory=list)
 
 
 class Manifest(_Frozen):
@@ -119,6 +137,11 @@ class Manifest(_Frozen):
     request_sha256: str | None = None
     model_lifecycle: str | None = None
     execution_role_arn: str | None = None
+    # Tools (Task 10): the shared gateway and the version's Cedar policy. The pinned
+    # targets are the version's `tools`.
+    gateway_arn: str | None = None
+    tool_policy_id: str | None = None
+    tool_policy_sha256: str | None = None
 
 
 class Deployment(_Frozen):

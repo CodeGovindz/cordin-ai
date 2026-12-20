@@ -83,6 +83,19 @@ class Settings(BaseSettings):
     harness_name_prefix: str = Field(default="cordin_dev_", pattern=r"^[a-z][a-z0-9_]{1,15}$")
     # The machine client for API key runs (ADR-0008). Its secret is read from Cognito.
     auth_invoker_client_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,128}$")
+    # The shared tool gateway (cordin-<stage>-tools stack outputs, ADR-0004a). Without
+    # both, connectors are unavailable and agents with tools cannot be versioned.
+    tools_gateway_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:gateway/([0-9a-z][-]?){1,48}-[a-z0-9]{10}$",
+    )
+    tools_policy_engine_id: str | None = Field(
+        default=None, pattern=r"^[A-Za-z][A-Za-z0-9_]*-[a-z0-9_]{10}$"
+    )
+    connector_secret_prefix: str = Field(
+        default="cordin/dev/connectors/", pattern=r"^cordin/[a-z0-9]+/connectors/$"
+    )
+    credential_provider_prefix: str = Field(default="cordin-dev-", pattern=r"^cordin-[a-z0-9]+-$")
 
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
@@ -130,7 +143,15 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(f"publish_target=agentcore needs {', '.join(missing)}")
+        if (self.tools_gateway_arn is None) != (self.tools_policy_engine_id is None):
+            raise ValueError("tools_gateway_arn and tools_policy_engine_id go together")
+        if self.tools_gateway_arn is not None and self.publish_target != "agentcore":
+            raise ValueError("the tool gateway needs publish_target=agentcore")
         return self
+
+    @property
+    def tools_enabled(self) -> bool:
+        return self.tools_gateway_arn is not None
 
     @property
     def auth_enabled(self) -> bool:

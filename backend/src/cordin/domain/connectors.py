@@ -1,0 +1,307 @@
+"""Shared-credential connectors (Task 10, ADR-0004a, ADR-0005).
+
+A connector is a workspace's own HTTP API, described by an OpenAPI 3 document and called
+through the shared tool gateway with one credential (an API key, or none).
+
+- Each schema edit creates an immutable **revision**, which becomes its own gateway
+  target with a generated name. Agent versions pin the revision they were built with, so
+  editing a connector never changes a published version (ADR-0005).
+- The credential is kept outside Cordin's database: in Secrets Manager, read by the
+  gateway through an AgentCore API key credential provider. Changing the key changes
+  every revision at once; it is audited, not versioned.
+
+Schemas are uploaded, never fetched from a URL, so the backend makes no request to an
+address a user chose. The API's own server address is checked (`check_server_url`) so
+the gateway is only ever pointed at public HTTPS hosts.
+"""
+
+import hashlib
+import ipaddress
+import json
+import re
+import secrets
+import socket
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Any, Final
+from urllib.parse import urlsplit
+
+CONNECTOR_ID_PATTERN: Final = r"^con_[0-9a-f]{24}$"
+OPERATION_ID_PATTERN: Final = r"^[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*$"
+_OPERATION_ID_RE: Final = re.compile(OPERATION_ID_PATTERN)
+MAX_OPERATION_ID: Final = 40  # `@tools/` + target (11) + `___` + 40 = 61 <= 64 (allowedTools)
+MAX_OPERATIONS: Final = 20
+MAX_SCHEMA_BYTES: Final = 100_000  # stored with the revision; DynamoDB items are 400 KB
+MAX_CONNECTORS_PER_WORKSPACE: Final = 5  # each holds a secret: $0.40 a month (owner's choice)
+GATEWAY_TOOL_NAME: Final = "tools"  # the harness tool entry for the shared gateway
+_METHODS: Final = ("get", "put", "post", "delete", "patch")
+_BLOCKED_SUFFIXES: Final = (
+    ".local",
+    ".localhost",
+    ".internal",
+    ".localdomain",
+    ".amazonaws.com",
+    ".aws",
+    ".arpa",
+)
+_BLOCKED_HOSTS: Final = frozenset({"localhost", "metadata", "instance-data"})
+_FORBIDDEN_HEADERS: Final = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection", "cookie", "x-amz-date"}
+)
+_PARAMETER_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+Resolver = Callable[[str], Iterable[str]]  # host -> IP addresses
+
+
+def new_connector_id() -> str:
+    return f"con_{secrets.token_hex(12)}"
+
+
+def new_target_name() -> str:
+    """Gateway target names: `r` + 10 hex. Never reused, so a deleted revision's tools
+    can never come back under another revision (ADR-0005)."""
+    return f"r{secrets.token_hex(5)}"
+
+
+def tool_action(target_name: str, operation_id: str) -> str:
+    """The gateway's tool name, which is also the Cedar action."""
+    return f"{target_name}___{operation_id}"
+
+
+def tool_selector(target_name: str, operation_id: str) -> str:
+    """The exact `allowedTools` selector (ADR-0004 decision 3)."""
+    return f"@{GATEWAY_TOOL_NAME}/{tool_action(target_name, operation_id)}"
+
+
+class ConnectorValidationError(ValueError):
+    """The schema or settings are unusable. The message is safe to show."""
+
+
+class CredentialLocation(StrEnum):
+    HEADER = "header"
+    QUERY = "query"
+
+
+@dataclass(frozen=True, slots=True)
+class ApiKeyAuth:
+    location: CredentialLocation
+    parameter_name: str
+    prefix: str | None = None  # e.g. "Bearer "
+
+    def __post_init__(self) -> None:
+        if not _PARAMETER_RE.fullmatch(self.parameter_name):
+            raise ConnectorValidationError("parameter_name: letters, digits, '-' and '_' only")
+        if (
+            self.location is CredentialLocation.HEADER
+            and self.parameter_name.lower() in _FORBIDDEN_HEADERS
+        ):
+            raise ConnectorValidationError(f"the {self.parameter_name} header cannot carry a key")
+        if self.prefix is not None and not (0 < len(self.prefix) <= 64):
+            raise ConnectorValidationError("prefix: 1 to 64 characters")
+
+
+@dataclass(frozen=True, slots=True)
+class Operation:
+    operation_id: str
+    method: str
+    path: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
+class Connector:
+    id: str
+    tenant_id: str
+    name: str
+    description: str
+    auth: ApiKeyAuth | None  # None: the API needs no credential
+    current_revision: int
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+    credential_provider_arn: str | None = None
+    secret_arn: str | None = None
+    deleting: bool = False  # deletion started; repeating DELETE finishes it
+
+
+@dataclass(frozen=True, slots=True)
+class Pin:
+    """An agent version that pinned a revision of this connector."""
+
+    agent_id: str
+    version: int
+    revision: int
+
+
+class RevisionStatus(StrEnum):
+    CREATING = "creating"
+    READY = "ready"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorRevision:
+    connector_id: str
+    number: int
+    target_name: str
+    schema_sha256: str
+    server_url: str
+    operations: tuple[Operation, ...]
+    status: RevisionStatus
+    created_by: str
+    created_at: datetime
+    target_id: str | None = None
+
+    def operation(self, operation_id: str) -> Operation | None:
+        return next((o for o in self.operations if o.operation_id == operation_id), None)
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedSchema:
+    canonical: str  # canonical JSON, what the gateway target receives
+    sha256: str
+    server_url: str
+    operations: tuple[Operation, ...]
+
+
+# ---------------------------------------------------------------------- server address
+
+
+def _system_resolver(host: str) -> list[str]:
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ConnectorValidationError(f"the server host {host} does not resolve") from exc
+    return sorted({str(info[4][0]) for info in infos})
+
+
+def check_server_url(url: str, resolve: Resolver = _system_resolver) -> str:
+    """The API's address, if the gateway may call it: HTTPS on port 443, a host name (not
+    an IP), not a local, internal or AWS name, and resolving only to public addresses.
+
+    DNS can change after this check. The gateway calls from AWS's network, not from a
+    network of ours, so a later change can reach only public addresses or AWS's own; the
+    name checks keep the obvious internal targets out.
+    """
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise ConnectorValidationError("the server URL must use https")
+    if parts.username or parts.password:
+        raise ConnectorValidationError("the server URL must not contain credentials")
+    if parts.query or parts.fragment or "{" in url:
+        raise ConnectorValidationError("the server URL must be a plain https://host/path")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ConnectorValidationError("the server URL has an invalid port") from exc
+    if port not in (None, 443):
+        raise ConnectorValidationError("the server URL must use port 443")
+    host = (parts.hostname or "").rstrip(".").lower()
+    if not host or "." not in host:
+        raise ConnectorValidationError("the server URL needs a public host name")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ConnectorValidationError("use a host name, not an IP address")
+    if (
+        host in _BLOCKED_HOSTS
+        or host.endswith(_BLOCKED_SUFFIXES)
+        or f".{host}" in _BLOCKED_SUFFIXES
+    ):
+        raise ConnectorValidationError(f"{host} is not a public API host")
+    addresses = list(resolve(host))
+    if not addresses:
+        raise ConnectorValidationError(f"the server host {host} does not resolve")
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        if not ip.is_global or ip.is_multicast:
+            raise ConnectorValidationError(f"{host} resolves to a non-public address")
+    path = parts.path.rstrip("/")
+    return f"https://{host}{path}"
+
+
+# ---------------------------------------------------------------------- OpenAPI
+
+
+def schema_sha256(canonical: str) -> str:
+    """Hash of the schema text a gateway target was given (drift check)."""
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _local_refs_only(node: Any) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and not ref.startswith("#/"):
+            raise ConnectorValidationError("only local $ref values (#/...) are allowed")
+        for value in node.values():
+            _local_refs_only(value)
+    elif isinstance(node, list):
+        for value in node:
+            _local_refs_only(value)
+
+
+def parse_openapi(document: Any, resolve: Resolver = _system_resolver) -> ParsedSchema:
+    """Validate an uploaded OpenAPI 3 document and list its operations."""
+    if not isinstance(document, dict):
+        raise ConnectorValidationError("the schema must be a JSON object")
+    version = document.get("openapi")
+    if not isinstance(version, str) or not version.startswith(("3.0.", "3.1.")):
+        raise ConnectorValidationError("only OpenAPI 3.0 and 3.1 documents are supported")
+    info = document.get("info")
+    if not isinstance(info, dict) or not isinstance(info.get("title"), str):
+        raise ConnectorValidationError("the schema needs info.title")
+    servers = document.get("servers")
+    if not isinstance(servers, list) or len(servers) != 1 or not isinstance(servers[0], dict):
+        raise ConnectorValidationError("the schema needs exactly one entry in servers")
+    if servers[0].get("variables"):
+        raise ConnectorValidationError("server variables are not supported")
+    server_url = check_server_url(str(servers[0].get("url", "")), resolve)
+    _local_refs_only(document)
+    paths = document.get("paths")
+    if not isinstance(paths, dict) or not paths:
+        raise ConnectorValidationError("the schema has no paths")
+    operations: list[Operation] = []
+    for path, item in paths.items():
+        if not isinstance(path, str) or not path.startswith("/") or not isinstance(item, dict):
+            raise ConnectorValidationError("paths must start with '/'")
+        for method in _METHODS:
+            op = item.get(method)
+            if op is None:
+                continue
+            if not isinstance(op, dict):
+                raise ConnectorValidationError(f"{method.upper()} {path} is not an object")
+            op_id = op.get("operationId")
+            if (
+                not isinstance(op_id, str)
+                or len(op_id) > MAX_OPERATION_ID
+                or not _OPERATION_ID_RE.fullmatch(op_id)
+            ):
+                raise ConnectorValidationError(
+                    f"{method.upper()} {path} needs an operationId of letters and digits, "
+                    f"single underscores between them, at most {MAX_OPERATION_ID} characters"
+                )
+            summary = op.get("summary") or op.get("description") or ""
+            operations.append(Operation(op_id, method.upper(), path, str(summary)[:200]))
+    if not operations:
+        raise ConnectorValidationError("the schema has no operations")
+    if len(operations) > MAX_OPERATIONS:
+        raise ConnectorValidationError(f"at most {MAX_OPERATIONS} operations per connector")
+    ids = [o.operation_id for o in operations]
+    if len(set(ids)) != len(ids):
+        raise ConnectorValidationError("operationId values must be unique")
+    # The gateway calls the checked address, whatever the document said.
+    servers_out = [{"url": server_url}]
+    canonical_doc = {**document, "servers": servers_out}
+    canonical = json.dumps(canonical_doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if len(canonical.encode()) > MAX_SCHEMA_BYTES:
+        raise ConnectorValidationError(f"the schema is larger than {MAX_SCHEMA_BYTES} bytes")
+    return ParsedSchema(
+        canonical=canonical,
+        sha256=schema_sha256(canonical),
+        server_url=server_url,
+        operations=tuple(operations),
+    )
