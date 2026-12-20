@@ -88,7 +88,7 @@ class ToolControl(FakeControl):
 
     # targets
     def list_gateway_targets(self, gatewayIdentifier: str, **_: Any) -> dict[str, Any]:  # noqa: N803
-        assert gatewayIdentifier == GATEWAY_ID
+        assert gatewayIdentifier in (GATEWAY_ID, "cordin-dev-user-tools-abcdefghij")
         return {
             "items": [{"targetId": t["targetId"], "name": t["name"]} for t in self.targets.values()]
         }

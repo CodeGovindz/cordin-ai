@@ -19,8 +19,8 @@ from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredErro
 from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec, ToolRef
 from cordin.domain.models import ModelRef
 from cordin.domain.workspaces import Permission
-from cordin.services.connectors import ConnectorService
 from cordin.services.publishing import PublishingService
+from cordin.services.tools import ToolPinner
 
 router = APIRouter(prefix="/v1/agents", tags=["agents"])
 
@@ -85,8 +85,8 @@ def _check_tools(request: Request, tenant: str, spec: AgentSpec) -> None:
     """Report a connector or operation that does not exist when the draft is saved;
     the revisions are pinned only when a version is created."""
     if spec.tools:
-        connectors: ConnectorService = request.app.state.connectors
-        connectors.pin(tenant, spec.tools)
+        pinner: ToolPinner = request.app.state.tool_pinner
+        pinner.pin(tenant, spec.tools)
 
 
 @router.post("", status_code=HTTPStatus.CREATED, responses=_errors)

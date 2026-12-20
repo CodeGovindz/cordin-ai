@@ -5,9 +5,17 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from cordin.domain.agents import AgentSpec
-from cordin.runners.events import Done, RunError, TextDelta, ToolCall, ToolResult, Usage
+from cordin.runners.events import (
+    ConsentRequired,
+    Done,
+    RunError,
+    TextDelta,
+    ToolCall,
+    ToolResult,
+    Usage,
+)
 
-RunnerEvent = TextDelta | ToolCall | ToolResult | Usage | Done | RunError
+RunnerEvent = TextDelta | ToolCall | ToolResult | ConsentRequired | Usage | Done | RunError
 
 
 @dataclass

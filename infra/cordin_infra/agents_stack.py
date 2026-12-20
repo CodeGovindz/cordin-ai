@@ -8,6 +8,7 @@ boundary, so even a bug in the backend's role policy cannot grant more than:
 - invoking Bedrock models (the role's own policy narrows this to the agent's model);
 - writing the agent's own runtime log groups;
 - invoking the shared tool gateway, where Cedar limits each agent to its own tools;
+- exchanging the running member's token for the per-user tool gateway (Task 10b);
 - X-Ray traces;
 - fetching the harness's own workload token.
 
@@ -23,6 +24,7 @@ from constructs import Construct
 
 from cordin_infra.config import StageConfig
 from cordin_infra.tools_stack import gateway_name
+from cordin_infra.user_tools_stack import client_secret_name, exchange_provider_name
 
 
 def harness_name_prefix(stage: StageConfig) -> str:
@@ -44,6 +46,7 @@ class AgentsStack(cdk.Stack):
         directory = (
             f"arn:aws:bedrock-agentcore:{region}:{account}:workload-identity-directory/default"
         )
+        vault = f"arn:aws:bedrock-agentcore:{region}:{account}:token-vault/default"
 
         self.boundary = iam.ManagedPolicy(
             self,
@@ -87,6 +90,27 @@ class AgentsStack(cdk.Stack):
                     resources=[
                         f"arn:aws:bedrock-agentcore:{region}:{account}:gateway/"
                         f"{gateway_name(stage)}-*"
+                    ],
+                ),
+                # Per-user tools (UserToolsStack, ADR-0003 decision 4): the harness
+                # exchanges the member's token at Cognito through this one provider,
+                # whose client secret it must read.
+                iam.PolicyStatement(
+                    sid="TokenExchange",
+                    actions=["bedrock-agentcore:GetResourceOauth2Token"],
+                    resources=[
+                        directory,
+                        f"{directory}/workload-identity/harness_{prefix}*",
+                        vault,
+                        f"{vault}/oauth2credentialprovider/{exchange_provider_name(stage)}",
+                    ],
+                ),
+                iam.PolicyStatement(
+                    sid="TokenExchangeSecret",
+                    actions=["secretsmanager:GetSecretValue"],
+                    resources=[
+                        f"arn:aws:secretsmanager:{region}:{account}:secret:"
+                        f"{client_secret_name(stage, 'exchange')}-*"
                     ],
                 ),
                 iam.PolicyStatement(

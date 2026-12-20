@@ -135,7 +135,9 @@ def run(cfg: Settings) -> None:
 
     async def invoke(label: str) -> str:
         started = time.monotonic()
-        prepared = await runs.prepare_invoke(ws, "apikey:t9", agent.id, machine.token)
+        prepared = await runs.prepare_invoke(
+            ws, "apikey:t9", agent.id, machine.token, as_member=False
+        )
         text, error = "", None
         async for event in runs.stream(prepared, "Hello, which word?"):
             if isinstance(event, TextDelta):

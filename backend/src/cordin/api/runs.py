@@ -23,7 +23,7 @@ from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReas
 from cordin.integrations.cognito import IdentityProviderError, MachineTokens
 from cordin.repositories.agents import AgentNotFoundError
 from cordin.repositories.runs import RunRepository
-from cordin.runners.events import RunError, RunEvent, TextDelta
+from cordin.runners.events import ConsentRequired, RunError, RunEvent, TextDelta
 from cordin.services.runs import PreparedRun, RunService, TokenProvider
 
 router = APIRouter(tags=["runs"])
@@ -80,6 +80,11 @@ class RunErrorBody(BaseModel):
     message: str
 
 
+class ConsentView(BaseModel):
+    connector: str
+    url: str = Field(description="Open in a browser to connect the account (10 minutes)")
+
+
 class InvokeResponse(BaseModel):
     run_id: str
     agent_id: str
@@ -93,6 +98,9 @@ class InvokeResponse(BaseModel):
     output_tokens: int
     cost_micro_usd: int
     usage_estimated: bool
+    consent_required: list[ConsentView] = Field(
+        default_factory=list, description="Accounts the member must connect first"
+    )
 
 
 def sse(event: Any) -> bytes:
@@ -224,18 +232,25 @@ async def invoke(
         raise AgentNotFoundError()  # do not reveal agents the key may not use
     service = _service(request)
     prepared = await service.prepare_invoke(
-        invoker.workspace_id, invoker.principal, agent_id, _token_provider(request, invoker)
+        invoker.workspace_id,
+        invoker.principal,
+        agent_id,
+        _token_provider(request, invoker),
+        as_member=invoker.session is not None,
     )
     if accept is not None and "text/event-stream" in accept:
         return _event_stream(service, prepared, body.message)
     text: list[str] = []
     error: RunErrorBody | None = None
+    consent: list[ConsentView] = []
     # aclosing: if the client goes away mid-run, the stream's cleanup (which records the
     # outcome and settles usage) runs now, not when the generator is garbage-collected.
     async with aclosing(service.stream(prepared, body.message)) as events:
         async for event in events:
             if isinstance(event, TextDelta):
                 text.append(event.text)
+            elif isinstance(event, ConsentRequired):
+                consent.append(ConsentView(connector=event.connector, url=event.url))
             elif isinstance(event, RunError):
                 error = RunErrorBody(code=event.code, message=event.message)
     # The stream has ended, so the run's outcome (and cost) is recorded.
@@ -253,6 +268,7 @@ async def invoke(
         output_tokens=run.output_tokens,
         cost_micro_usd=run.cost_micro_usd,
         usage_estimated=run.usage_estimated,
+        consent_required=consent,
     )
     return JSONResponse(result.model_dump(mode="json"))
 

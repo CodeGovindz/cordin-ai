@@ -37,6 +37,8 @@ class AuditAction(StrEnum):
     CONNECTOR_REVISED = "connector.revised"
     CONNECTOR_KEY_CHANGED = "connector.key_changed"
     CONNECTOR_DELETED = "connector.deleted"
+    CATALOG_ENABLED = "catalog.enabled"
+    CATALOG_DISABLED = "catalog.disabled"
 
 
 @dataclass(frozen=True, slots=True)

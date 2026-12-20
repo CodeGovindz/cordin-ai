@@ -29,6 +29,8 @@
 | Connector count        | TENANT#<ws>             | CONNECTORS |
 | Connector revision     | TENANT#<ws>#CONNECTOR#<id> | REV#<6-digit number> |
 | Version pinning it     | TENANT#<ws>#CONNECTOR#<id> | PIN#<agent_id>#<6-digit version> |
+| Catalog connector on   | TENANT#<ws>             | CATALOG#<catalog_id> |
+| Version pinning it     | TENANT#<ws>#CATALOG#<catalog_id> | PIN#<agent_id>#<6-digit version> |
 
 Every tenant-owned key is built from the caller's tenant ID, and every read is a GetItem
 or a Query on one partition. Sign-in records are looked up only by the hash of a secret
@@ -123,6 +125,17 @@ def connector_revisions_pk(workspace_id: str, connector_id: str) -> str:
 
 def revision_sk(number: int) -> str:
     return f"{REVISION_SK_PREFIX}{number:06d}"
+
+
+CATALOG_SK_PREFIX: Final = "CATALOG#"
+
+
+def catalog_sk(catalog_id: str) -> str:
+    return f"{CATALOG_SK_PREFIX}{catalog_id}"
+
+
+def catalog_pins_pk(workspace_id: str, catalog_id: str) -> str:
+    return f"TENANT#{workspace_id}#CATALOG#{catalog_id}"
 
 
 PIN_SK_PREFIX: Final = "PIN#"

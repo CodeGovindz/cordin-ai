@@ -45,6 +45,18 @@ class ToolResult(_Event):
     preview: str = Field(default="", max_length=500)
 
 
+class ConsentRequired(_Event):
+    """The member has not connected this account yet (Task 10b, R2b F15). Clients show
+    a "Connect" button for `url`, an AgentCore authorize link; the link is never taken
+    from model text. It is valid for 10 minutes, works only for the member who started
+    the run (session binding on the Consent Portal), and is never stored or logged."""
+
+    type: Literal["consent_required"] = "consent_required"
+    tool_use_id: str
+    connector: str  # catalog ID, e.g. "github"
+    url: str
+
+
 class Usage(_Event):
     type: Literal["usage"] = "usage"
     input_tokens: int = Field(ge=0)
@@ -63,7 +75,7 @@ class RunError(_Event):
 
 
 RunEvent = Annotated[
-    RunStarted | TextDelta | ToolCall | ToolResult | Usage | Done | RunError,
+    RunStarted | TextDelta | ToolCall | ToolResult | ConsentRequired | Usage | Done | RunError,
     Field(discriminator="type"),
 ]
 TerminalEvent = Done | RunError

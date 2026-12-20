@@ -45,7 +45,7 @@ from cordin.repositories.lifecycle import LifecycleChangedError, LifecycleReposi
 from cordin.repositories.workspaces import WorkspaceNotFoundError, WorkspaceRepository
 
 if TYPE_CHECKING:
-    from cordin.services.connectors import ConnectorService
+    from cordin.services.tools import ToolPinner
 
 logger = logging.getLogger("cordin.services.publishing")
 
@@ -105,6 +105,8 @@ class Builder(Protocol):
         harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
+        *,
+        retained_user_tools: bool = False,
     ) -> tuple[Manifest, HarnessRecord | None]: ...
 
     def promote(
@@ -152,6 +154,8 @@ class LocalBuilder:
         harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
+        *,
+        retained_user_tools: bool = False,
     ) -> tuple[Manifest, HarnessRecord | None]:
         return base_manifest(self.name, version), None
 
@@ -187,13 +191,13 @@ class PublishingService:
         lifecycle: LifecycleRepository,
         workspaces: WorkspaceRepository,
         builder: Builder,
-        connectors: "ConnectorService | None" = None,
+        tools: "ToolPinner | None" = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
         self._workspaces = workspaces
         self._builder = builder
-        self._connectors = connectors
+        self._tools = tools
         self.runner: JobRunner = InlineJobRunner(self)
 
     @property
@@ -214,15 +218,15 @@ class PublishingService:
             return self._lifecycle.create_version(
                 agent, expected_revision=expected_revision, actor=actor
             )
-        if self._connectors is None:
+        if self._tools is None:
             raise ToolsUnavailableError()
-        pinned = self._connectors.pin(tenant_id, agent.spec.tools)
+        pinned = self._tools.pin(tenant_id, agent.spec.tools)
         return self._lifecycle.create_version(
             agent,
             expected_revision=expected_revision,
             actor=actor,
             tools=pinned,
-            pin=self._connectors.pin_items(tenant_id, agent.id, pinned),
+            pin=self._tools.pin_items(tenant_id, agent.id, pinned),
         )
 
     def drift(self, tenant_id: str, agent_id: str) -> list[DriftFinding]:
@@ -315,7 +319,12 @@ class PublishingService:
         self._release(t, a, existing, heartbeat)  # what a rejected or failed build left
         try:
             manifest, record = self._builder.build(
-                deployment, version, existing, self._retained_models(t, a), heartbeat
+                deployment,
+                version,
+                existing,
+                self._retained_models(t, a),
+                heartbeat,
+                retained_user_tools=self._retained_user_tools(t, a),
             )
         except LeaseLostError:
             raise
@@ -378,6 +387,18 @@ class PublishingService:
         job = self._lifecycle.job(promote_job_id(deployment_id))
         if job is not None:
             self.runner.submit(job)
+
+    def _retained_user_tools(self, tenant_id: str, agent_id: str) -> bool:
+        """Whether the live or previous version uses catalog connectors: the shared role
+        must keep its token exchange while the new version is built (Task 10b)."""
+        pointer = self._lifecycle.pointer(tenant_id, agent_id)
+        for deployment_id in (pointer.live, pointer.previous):
+            if deployment_id is None:
+                continue
+            deployment = self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
+            if self._lifecycle.version(tenant_id, agent_id, deployment.version).uses_user_tools:
+                return True
+        return False
 
     def _retained_models(self, tenant_id: str, agent_id: str) -> frozenset[str]:
         """Models the live and previous versions use: the shared execution role must

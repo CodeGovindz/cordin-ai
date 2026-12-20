@@ -4,6 +4,8 @@ backend (the AWS side of connectors)."""
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from cordin.domain.catalog import CatalogConnector
+from cordin.domain.compiler import UserGateway
 from cordin.domain.connectors import Connector, ConnectorRevision
 from cordin.integrations.agentcore_tools import Credential, ToolBackendError
 
@@ -45,6 +47,44 @@ def connector_payload(
         body["auth"] = {"location": "header", "parameter_name": "X-API-Key"}
         body["api_key"] = "sk-test-not-a-real-key-12345"
     return body
+
+
+USER_GATEWAY = UserGateway(
+    gateway_arn="arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/cordin-dev-user-tools-abcdefghij",
+    exchange_provider_arn="arn:aws:bedrock-agentcore:us-east-1:000000000000:token-vault/default/"
+    "oauth2credentialprovider/cordin-dev-exchange",
+    exchange_secret_arn="arn:aws:secretsmanager:us-east-1:000000000000:secret:"
+    "cordin/dev/cognito/exchange-AbCdEf",
+)
+PORTAL_URL = (
+    "https://cordin-dev-user-tools.consent-portal.bedrock-agentcore.us-east-1.amazonaws.com"
+)
+
+
+class FakeUserTools:
+    """The per-user gateway in memory. `connectors` are the ones with an OAuth app."""
+
+    def __init__(self, connectors: Sequence[str] = ("github",)) -> None:
+        self.connectors = set(connectors)
+        self.targets: dict[str, str] = {}  # target name -> ID
+        self.fail_with: str | None = None
+
+    @property
+    def gateway(self) -> UserGateway:
+        return USER_GATEWAY
+
+    @property
+    def portal_url(self) -> str:
+        return PORTAL_URL
+
+    def available(self, connector: CatalogConnector) -> bool:
+        return connector.id in self.connectors
+
+    def ensure_target(self, connector: CatalogConnector) -> str:
+        if self.fail_with is not None:
+            message, self.fail_with = self.fail_with, None
+            raise ToolBackendError(message)
+        return self.targets.setdefault(connector.target_name, f"U{len(self.targets):09d}")
 
 
 class FakeTools:

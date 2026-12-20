@@ -1,0 +1,11 @@
+{"at": "2026-12-20T17:38:34.760894+00:00", "kind": "github_enabled", "available": true, "enabled": true}
+{"at": "2026-12-20T17:38:36.407015+00:00", "kind": "version", "tools": [{"gateway": "user", "target_name": "githubv1", "operations": ["getAuthenticatedUser"]}]}
+{"at": "2026-12-20T17:46:57.330659+00:00", "kind": "published", "state": "live", "seconds": 500.9, "user_gateway": true, "tool_policy": false}
+{"at": "2026-12-20T17:49:25.569384+00:00", "kind": "ask_A", "seconds": 11.6, "error": null, "tool_events": ["githubv1___getAuthenticatedUser", "result:success"], "consent_required": [], "got_github_login": false, "model_said_connect": false}
+{"at": "2026-12-20T17:50:11.860815+00:00", "kind": "ask_B", "seconds": 11.1, "error": null, "tool_events": ["githubv1___getAuthenticatedUser", "result:error"], "consent_required": ["github"], "got_github_login": false, "model_said_connect": true}
+{"at": "2026-12-20T17:51:12.838305+00:00", "kind": "ask_B", "seconds": 9.8, "error": null, "tool_events": ["githubv1___getAuthenticatedUser", "result:error"], "consent_required": ["github"], "got_github_login": false, "model_said_connect": true}
+{"at": "2026-12-20T17:52:27.996608+00:00", "kind": "ask_B", "seconds": 12.6, "error": null, "tool_events": ["githubv1___getAuthenticatedUser", "result:success"], "consent_required": [], "got_github_login": false, "model_said_connect": false}
+{"at": "2026-12-20T17:54:53.690266+00:00", "kind": "ask_A", "seconds": 12.8, "error": null, "tool_events": ["githubv1___getAuthenticatedUser", "result:success"], "consent_required": [], "github_returned_a_login": true, "model_named_it": true, "model_said_connect": false}
+{"at": "2026-12-20T17:56:04.312274+00:00", "kind": "direct_with_member_bff_token", "status": 403, "refused": true}
+{"at": "2026-12-20T17:56:11.619379+00:00", "kind": "apikey_invoke", "refused": true, "error": "user_tools_need_a_member"}
+{"at": "2026-12-20T18:06:40.962813+00:00", "kind": "teardown", "harness_left": false, "github_enabled": false}

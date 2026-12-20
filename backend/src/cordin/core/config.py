@@ -96,6 +96,28 @@ class Settings(BaseSettings):
         default="cordin/dev/connectors/", pattern=r"^cordin/[a-z0-9]+/connectors/$"
     )
     credential_provider_prefix: str = Field(default="cordin-dev-", pattern=r"^cordin-[a-z0-9]+-$")
+    # The per-user tool gateway and Consent Portal (cordin-<stage>-user-tools outputs,
+    # Task 10b). Without them, catalog connectors (GitHub) are unavailable.
+    user_tools_gateway_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:gateway/([0-9a-z][-]?){1,48}-[a-z0-9]{10}$",
+    )
+    exchange_provider_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:token-vault/default/oauth2credentialprovider/[A-Za-z0-9_-]{1,128}$",
+    )
+    exchange_secret_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+$",
+    )
+    consent_portal_url: str | None = Field(
+        default=None,
+        pattern=r"^https://[a-z0-9-]+\.consent-portal\.bedrock-agentcore\.[a-z0-9-]+\.amazonaws\.com$",
+    )
+    github_provider_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:token-vault/default/oauth2credentialprovider/[A-Za-z0-9_-]{1,128}$",
+    )
 
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
@@ -147,7 +169,26 @@ class Settings(BaseSettings):
             raise ValueError("tools_gateway_arn and tools_policy_engine_id go together")
         if self.tools_gateway_arn is not None and self.publish_target != "agentcore":
             raise ValueError("the tool gateway needs publish_target=agentcore")
+        user = [
+            self.user_tools_gateway_arn,
+            self.exchange_provider_arn,
+            self.exchange_secret_arn,
+            self.consent_portal_url,
+        ]
+        if any(v is not None for v in user) and not all(v is not None for v in user):
+            raise ValueError(
+                "user_tools_gateway_arn, exchange_provider_arn, exchange_secret_arn and "
+                "consent_portal_url go together"
+            )
+        if self.user_tools_enabled and self.publish_target != "agentcore":
+            raise ValueError("the per-user tool gateway needs publish_target=agentcore")
+        if self.github_provider_arn is not None and not self.user_tools_enabled:
+            raise ValueError("github_provider_arn needs the per-user tool gateway")
         return self
+
+    @property
+    def user_tools_enabled(self) -> bool:
+        return self.user_tools_gateway_arn is not None
 
     @property
     def tools_enabled(self) -> bool:

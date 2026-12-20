@@ -15,17 +15,20 @@ from fastapi import FastAPI
 
 from cordin import __version__
 from cordin.api import agents, api_keys, auth, connectors, health, lifecycle, runs, workspaces
+from cordin.api import catalog as catalog_api
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
+from cordin.domain.compiler import UserGateway
 from cordin.domain.connectors import Resolver
 from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.agentcore import bearer_client_factory
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
 from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig
+from cordin.integrations.agentcore_user_tools import AgentCoreUserTools, UserToolsConfig
 from cordin.integrations.bedrock import create_runtime_client
 from cordin.integrations.cognito import (
     CognitoConfig,
@@ -40,6 +43,7 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
+from cordin.repositories.catalog import CatalogRepository
 from cordin.repositories.connectors import ConnectorRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
@@ -50,6 +54,7 @@ from cordin.runners.base import Runner
 from cordin.runners.harness import HarnessRunner, HarnessTarget
 from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_factory
 from cordin.services.auth import AuthService
+from cordin.services.catalog import CatalogService, UserToolBackend
 from cordin.services.connectors import ConnectorService, ToolBackend
 from cordin.services.publishing import (
     BackgroundJobRunner,
@@ -58,6 +63,7 @@ from cordin.services.publishing import (
     PublishingService,
 )
 from cordin.services.runs import Clock, HarnessRunnerFactory, RunService
+from cordin.services.tools import ToolPinner
 
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
@@ -78,6 +84,7 @@ def create_app(
     harness_runners: HarnessRunnerFactory | None = None,
     machine_tokens: MachineTokens | None = None,
     tools: ToolBackend | None = None,
+    user_tools: UserToolBackend | None = None,
     connector_resolver: Resolver | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
@@ -128,9 +135,13 @@ def create_app(
     )
     if tools is None and settings.tools_enabled:
         tools = build_agentcore_tools(settings)
+    if user_tools is None and settings.user_tools_enabled:
+        user_tools = build_agentcore_user_tools(settings)
     if builder is None and settings.publish_target == "agentcore":
         builder = build_agentcore_builder(
-            settings, tools if isinstance(tools, AgentCoreTools) else None
+            settings,
+            tools if isinstance(tools, AgentCoreTools) else None,
+            user_tools if isinstance(user_tools, AgentCoreUserTools) else None,
         )
     app.state.connectors = ConnectorService(
         ConnectorRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock),
@@ -139,12 +150,18 @@ def create_app(
         clock=app.state.clock,
         resolve=connector_resolver,
     )
+    app.state.catalog = CatalogService(
+        CatalogRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock),
+        app.state.lifecycle,
+        user_tools,
+    )
+    app.state.tool_pinner = ToolPinner(app.state.connectors, app.state.catalog)
     app.state.publishing = PublishingService(
         app.state.agent_repository,
         app.state.lifecycle,
         app.state.workspaces,
         builder or LocalBuilder(),
-        app.state.connectors,
+        app.state.tool_pinner,
     )
     if settings.publish_target == "agentcore":
         # Builds take minutes: run them on worker threads, resumed after a restart.
@@ -182,6 +199,7 @@ def create_app(
     app.include_router(usage_api.router)
     app.include_router(api_keys.router)
     app.include_router(connectors.router)
+    app.include_router(catalog_api.router)
     return app
 
 
@@ -241,8 +259,30 @@ def build_agentcore_tools(settings: Settings) -> AgentCoreTools:
     )
 
 
+def build_agentcore_user_tools(settings: Settings) -> AgentCoreUserTools:
+    """The per-user tool gateway and Consent Portal (Task 10b)."""
+    gateway_arn = settings.user_tools_gateway_arn
+    provider, secret = settings.exchange_provider_arn, settings.exchange_secret_arn
+    portal = settings.consent_portal_url
+    if gateway_arn is None or provider is None or secret is None or portal is None:
+        raise ValueError("the per-user tool gateway settings are incomplete")
+    providers = {"github": settings.github_provider_arn} if settings.github_provider_arn else {}
+    config = UserToolsConfig(
+        gateway=UserGateway(
+            gateway_arn=gateway_arn, exchange_provider_arn=provider, exchange_secret_arn=secret
+        ),
+        gateway_id=gateway_arn.rsplit("/", 1)[1],
+        portal_url=portal,
+        providers=providers,
+    )
+    session = boto3.session.Session(region_name=settings.aws_region)
+    return AgentCoreUserTools(config, control=session.client("bedrock-agentcore-control"))
+
+
 def build_agentcore_builder(
-    settings: Settings, tools: AgentCoreTools | None = None
+    settings: Settings,
+    tools: AgentCoreTools | None = None,
+    user_tools: AgentCoreUserTools | None = None,
 ) -> AgentCoreBuilder:
     """One harness and execution role per published agent (ADR-0009)."""
     if (
@@ -272,6 +312,7 @@ def build_agentcore_builder(
         logs=session.client("logs"),
         bedrock=session.client("bedrock"),
         tools=tools,
+        user_tools=user_tools,
     )
 
 

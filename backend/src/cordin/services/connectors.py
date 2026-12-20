@@ -270,11 +270,13 @@ class ConnectorService:
         """The current revision of each referenced connector, if it offers every listed
         operation. Used when a draft is saved (to report mistakes early) and when a
         version is created (to pin)."""
-        if not refs:
+        if not any(r.connector_id is not None for r in refs):
             return []
         self._need_backend()
         pinned: list[PinnedTool] = []
         for i, ref in enumerate(refs):
+            if ref.connector_id is None:
+                continue  # a catalog connector (services/catalog.py)
             where = f"tools[{i}]"
             try:
                 connector = self._repo.get(tenant_id, ref.connector_id)
@@ -307,7 +309,8 @@ class ConnectorService:
     def pin_items(
         self, tenant_id: str, agent_id: str, pinned: Sequence[PinnedTool]
     ) -> "Callable[[int], list[TransactWriteItemTypeDef]]":
-        return lambda version: self._repo.pin_items(tenant_id, agent_id, version, list(pinned))
+        mine = [p for p in pinned if p.gateway == "tools"]
+        return lambda version: self._repo.pin_items(tenant_id, agent_id, version, mine)
 
     # ------------------------------------------------------------------ helpers
 

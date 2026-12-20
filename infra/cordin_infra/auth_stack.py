@@ -11,6 +11,8 @@ What is here and why:
 - One confidential app client for the backend-for-frontend (BFF): authorization code flow
   only, no password or SRP flows, so only Cognito's login pages ever see passwords.
 - The `cordin-gateway/invoke` scope that every login requests (R2b F11).
+- Two clients for per-user tools (Task 10b): token exchange (impersonation) for
+  harnesses, and the Consent Portal's sign-in.
 - Google sign-in (Task 5c). Google's email maps to `custom:google_email`, never onto
   `email`, so a linked Google sign-in cannot rename a local account (R2c F19). Nothing
   maps onto `email` from any provider. Linking is explicit and done by the backend.
@@ -22,7 +24,7 @@ import aws_cdk as cdk
 from aws_cdk import aws_cognito as cognito
 from constructs import Construct
 
-from cordin_infra.config import StageConfig
+from cordin_infra.config import REGION, StageConfig
 
 GATEWAY_RESOURCE_SERVER = "cordin-gateway"
 GOOGLE_EMAIL_ATTRIBUTE = "google_email"  # custom:google_email
@@ -31,6 +33,24 @@ BFF_CLIENT_NAME = "cordin-bff"
 RUNTIME_RESOURCE_SERVER = "cordin-runtime"
 RUNTIME_SCOPE_NAME = "invoke"
 INVOKER_CLIENT_NAME = "cordin-invoker"
+EXCHANGE_CLIENT_NAME = "cordin-exchange"
+PORTAL_CLIENT_NAME = "cordin-consent-portal"
+
+
+def user_tools_gateway_name(stage: StageConfig) -> str:
+    return f"cordin-{stage.name}-user-tools"
+
+
+def portal_url(stage: StageConfig) -> str | None:
+    """The managed Consent Portal's URL: `https://<gateway ID>.consent-portal.
+    bedrock-agentcore.<region>.amazonaws.com`. The AWS blog says the gateway's name, but
+    the live portal uses its ID (Task 10b F45). None before the gateway's first deploy."""
+    if stage.user_tools_gateway_id is None:
+        return None
+    return (
+        f"https://{stage.user_tools_gateway_id}.consent-portal.bedrock-agentcore."
+        f"{REGION}.amazonaws.com"
+    )
 
 
 class AuthStack(cdk.Stack):
@@ -227,6 +247,82 @@ class AuthStack(cdk.Stack):
         )
         self.invoker_client.node.add_dependency(runtime_server)
         cdk.CfnOutput(self, "InvokerClientId", value=self.invoker_client.user_pool_client_id)
+
+        # Per-user tools (Task 10b, ADR-0003 decisions 4 and 5).
+        # The harness exchanges the member's access token at this client for a token for
+        # the same user (RFC 8693 impersonation), and calls the user-tools gateway with
+        # it. Cognito requires an OAuth flow next to custom scopes, so client credentials
+        # is allowed but unused (R2b F10). The secret lives only in AgentCore Identity's
+        # credential provider (scripts/sync_client_secrets.py copies it there).
+        self.exchange_client = self.user_pool.add_client(
+            "ExchangeClient",
+            user_pool_client_name=EXCHANGE_CLIENT_NAME,
+            generate_secret=True,
+            auth_flows=cognito.AuthFlow(),
+            o_auth=cognito.OAuthSettings(
+                flows=cognito.OAuthFlows(client_credentials=True),
+                scopes=[cognito.OAuthScope.resource_server(gateway_server, gateway_scope)],
+            ),
+            supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
+            access_token_validity=cdk.Duration.minutes(15),
+            enable_token_revocation=True,
+            prevent_user_existence_errors=True,
+        )
+        self.exchange_client.node.add_dependency(gateway_server)
+        exchange_cfn = self.exchange_client.node.default_child
+        if not isinstance(exchange_cfn, cognito.CfnUserPoolClient):
+            raise TypeError("unexpected construct under the exchange client")
+        exchange_cfn.explicit_auth_flows = ["ALLOW_TOKEN_EXCHANGE_IMPERSONATION"]
+        cdk.Validations.of(self.exchange_client).acknowledge(
+            cdk.Acknowledgment(
+                id="CloudFormation-Validate::W3030",
+                reason="CDK's bundled schema predates Cognito's token-exchange auth flows. "
+                "The live CloudFormation schema takes any string here (checked "
+                "2026-12-20) and the Cognito API lists ALLOW_TOKEN_EXCHANGE_IMPERSONATION.",
+            )
+        )
+
+        # The managed Consent Portal signs users in with this client, then binds each
+        # GitHub consent to the signed-in user (gate 5). Its callback is the portal's URL,
+        # which AgentCore derives from the gateway's name.
+        self.portal_client = self.user_pool.add_client(
+            "PortalClient",
+            user_pool_client_name=PORTAL_CLIENT_NAME,
+            generate_secret=True,
+            auth_flows=cognito.AuthFlow(),
+            o_auth=cognito.OAuthSettings(
+                flows=cognito.OAuthFlows(authorization_code_grant=True),
+                scopes=[
+                    cognito.OAuthScope.OPENID,
+                    cognito.OAuthScope.EMAIL,
+                    cognito.OAuthScope.PROFILE,
+                ],
+                # A placeholder until the gateway exists (Cognito needs one callback).
+                callback_urls=[f"{portal_url(stage) or 'https://localhost.invalid'}/callback"],
+            ),
+            supported_identity_providers=providers,
+            access_token_validity=cdk.Duration.minutes(15),
+            id_token_validity=cdk.Duration.minutes(15),
+            refresh_token_validity=cdk.Duration.hours(8),
+            enable_token_revocation=True,
+            prevent_user_existence_errors=True,
+        )
+        if google is not None:
+            self.portal_client.node.add_dependency(google)
+        portal_cfn = self.portal_client.node.default_child
+        if not isinstance(portal_cfn, cognito.CfnUserPoolClient):
+            raise TypeError("unexpected construct under the portal client")
+        portal_cfn.explicit_auth_flows = ["ALLOW_CUSTOM_AUTH"]  # as the BFF client
+        portal_branding = cognito.CfnManagedLoginBranding(
+            self,
+            "PortalBranding",
+            user_pool_id=self.user_pool.user_pool_id,
+            client_id=self.portal_client.user_pool_client_id,
+            use_cognito_provided_values=True,
+        )
+        portal_branding.node.add_dependency(self.domain)
+        cdk.CfnOutput(self, "ExchangeClientId", value=self.exchange_client.user_pool_client_id)
+        cdk.CfnOutput(self, "PortalClientId", value=self.portal_client.user_pool_client_id)
 
         # Acknowledged security-rule findings (cdk-nag), each with its reason.
         cdk.Validations.of(self.user_pool).acknowledge(

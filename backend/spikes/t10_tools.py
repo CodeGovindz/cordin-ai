@@ -273,7 +273,9 @@ def run(cfg: Settings) -> None:
 
     async def invoke(label: str, agent_id: str, message: str) -> str:
         started = time.monotonic()
-        prepared = await runs.prepare_invoke(ws, "apikey:t10", agent_id, machine.token)
+        prepared = await runs.prepare_invoke(
+            ws, "apikey:t10", agent_id, machine.token, as_member=False
+        )
         return await collect(label, runs.stream(prepared, message), started)
 
     async def on_default(label: str, agent_id: str, message: str) -> str:

@@ -15,7 +15,7 @@ import re
 import secrets
 from datetime import datetime
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -91,8 +91,13 @@ class _Frozen(BaseModel):
 
 class PinnedTool(_Frozen):
     """A connector revision a version was built with (ADR-0005 decision 3): its gateway
-    target and the operations the agent may call there."""
+    target and the operations the agent may call there.
 
+    `gateway` is `tools` for a workspace connector (`connector_id` is its ID, `revision`
+    its revision) or `user` for a catalog connector (`connector_id` is the catalog ID,
+    `revision` the catalog version)."""
+
+    gateway: Literal["tools", "user"] = "tools"
     connector_id: str
     revision: int
     target_name: str
@@ -118,6 +123,11 @@ class AgentVersion(_Frozen):
     status: VersionStatus = VersionStatus.ACTIVE
     tools: list[PinnedTool] = Field(default_factory=list)
 
+    @property
+    def uses_user_tools(self) -> bool:
+        """Its tools act as the member who runs it, so it needs a member's token."""
+        return any(t.gateway == "user" for t in self.tools)
+
 
 class Manifest(_Frozen):
     """What a deployment runs (ADR-0005 decision 4). Fields Task 9 fills from the AWS
@@ -142,6 +152,7 @@ class Manifest(_Frozen):
     gateway_arn: str | None = None
     tool_policy_id: str | None = None
     tool_policy_sha256: str | None = None
+    user_gateway_arn: str | None = None  # per-user tools (Task 10b)
 
 
 class Deployment(_Frozen):

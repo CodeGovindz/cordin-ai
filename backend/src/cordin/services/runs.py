@@ -60,6 +60,16 @@ class AgentNotPublishedError(ConflictError):
         super().__init__("This agent has no live deployment. Publish a version first.")
 
 
+class UserToolsNeedMemberError(ConflictError):
+    code = "user_tools_need_a_member"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This agent's tools act as the member who runs it (for example their GitHub), "
+            "so it cannot run with an API key. Invoke it signed in as a member."
+        )
+
+
 class DeploymentNotTestableError(ConflictError):
     code = "deployment_not_testable"
 
@@ -135,7 +145,13 @@ class RunService:
         )
 
     async def prepare_invoke(
-        self, tenant_id: str, principal: str, agent_id: str, token: TokenProvider
+        self,
+        tenant_id: str,
+        principal: str,
+        agent_id: str,
+        token: TokenProvider,
+        *,
+        as_member: bool,
     ) -> PreparedRun:
         """Run the live deployment's version, on the runtime it was built for. The run
         stays on the deployment read here, even if the pointer moves while it runs
@@ -149,6 +165,10 @@ class RunService:
                 raise AgentNotPublishedError()
             deployment = self._lifecycle.deployment(tenant_id, agent_id, pointer.live)
             version = self._lifecycle.version(tenant_id, agent_id, deployment.version)
+            if version.uses_user_tools and not as_member:
+                # A machine token has no member to act as, so the token exchange would
+                # fail and end the run before the model starts (R2b F11; owner's choice).
+                raise UserToolsNeedMemberError()
             return deployment, version, self._runner_for(deployment, token)
 
         deployment, version, runner = await anyio.to_thread.run_sync(live)

@@ -44,6 +44,7 @@ class FakeBuilder:
         self.promotions: list[tuple[int, str | None]] = []
         self.cleanups: list[str] = []
         self.releases: list[frozenset[int]] = []
+        self.retained_user_tools: list[bool] = []
         self.findings: list[DriftFinding] = []
         self.fail_promotion = False
         self.hold_promotion: threading.Event | None = None
@@ -56,8 +57,11 @@ class FakeBuilder:
         harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
+        *,
+        retained_user_tools: bool = False,
     ) -> tuple[Manifest, HarnessRecord | None]:
         self.builds.append(version.number)
+        self.retained_user_tools.append(retained_user_tools)
         record = harness or HarnessRecord(
             harness_name="cordin_dev_x",
             harness_id="cordin_dev_x-AbCdE12345",

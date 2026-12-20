@@ -75,6 +75,34 @@ def test_the_tool_gateway_needs_its_policy_engine_and_agentcore() -> None:
     assert not Settings().tools_enabled
 
 
+USER_TOOLS = {
+    "user_tools_gateway_arn": "arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/"
+    "cordin-dev-user-tools-abcdefghij",
+    "exchange_provider_arn": "arn:aws:bedrock-agentcore:us-east-1:000000000000:token-vault/"
+    "default/oauth2credentialprovider/cordin-dev-exchange",
+    "exchange_secret_arn": "arn:aws:secretsmanager:us-east-1:000000000000:secret:"
+    "cordin/dev/cognito/exchange-AbCdEf",
+    "consent_portal_url": "https://cordin-dev-user-tools.consent-portal.bedrock-agentcore."
+    "us-east-1.amazonaws.com",
+}
+
+
+def test_the_user_tool_settings_go_together() -> None:
+    assert Settings.model_validate({**AGENTCORE, **USER_TOOLS}).user_tools_enabled
+    partial = {k: v for k, v in USER_TOOLS.items() if k != "consent_portal_url"}
+    with pytest.raises(ValidationError, match="go together"):
+        Settings.model_validate({**AGENTCORE, **partial})
+    with pytest.raises(ValidationError, match="publish_target=agentcore"):
+        Settings.model_validate(USER_TOOLS)
+    github = {"github_provider_arn": USER_TOOLS["exchange_provider_arn"]}
+    with pytest.raises(ValidationError, match="per-user tool gateway"):
+        Settings.model_validate({**AGENTCORE, **github})
+    with pytest.raises(ValidationError):
+        Settings.model_validate(
+            {**AGENTCORE, **USER_TOOLS, "consent_portal_url": "https://evil.example.com"}
+        )
+
+
 def test_settings_are_immutable() -> None:
     settings = Settings()
 

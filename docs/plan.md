@@ -66,7 +66,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 |---|---|---|---|
 | 9 Compiler + real publishing | 25 | T7, T8 | Pure compiler, async PublishJob, retained endpoints, per-agent execution roles, invoke on the harness runner (routing pointer done in Task 7). Deployment gate. **Done** (ADR-0009, `docs/research/task-09/findings-9.md`). Gate 3 met: v1 restored 11.6 s after rolling back a bad v2 |
 | 10 Connectors v1 (shared creds) | 15 | R3 | Revisioned connectors via Gateway, schema fingerprints, drift check, SSRF validation. **Done** (ADR-0004a, `docs/research/task-10/findings-10.md`). IAM sign-in on the tool gateway with one Cedar policy per agent version; test chat on drafts runs without tools, candidates are tested on DEFAULT. Response trimming and dropping `Baggage` moved to 10c |
-| 10b Per-user OAuth connectors | 20 | R2, T10 | Consent Portal or 2b flow. Consent gate |
+| 10b Per-user OAuth connectors | 20 | R2, T10 | Consent Portal or 2b flow. Consent gate. **Done** (ADR-0004b, `docs/research/task-10b/findings-10b.md`). Gate 5 met: another member's consent link was refused. GitHub (read-only) on a second JWT gateway with the managed Consent Portal; API key runs of such agents are refused |
 | 10c Tool policies | 20 | | Cedar on Gateway + hook for built-ins; tested tool inventory; `before_tool_call` Lambda (moved from Task 8); gateway interceptor for response trimming and dropping `Baggage` (moved from Task 10) |
 | 10d Security audit | 10 | | Full suite, threat model. Security and Governance gates |
 

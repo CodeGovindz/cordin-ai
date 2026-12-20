@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.catalog import USER_GATEWAY_TOOL_NAME
 from cordin.domain.connectors import GATEWAY_TOOL_NAME
 from cordin.domain.lifecycle import PinnedTool
 
@@ -60,26 +61,75 @@ class HarnessContext:
     allowed_clients: tuple[str, ...]
     tags: dict[str, str] = field(default_factory=dict)
     gateway_arn: str | None = None  # the shared tool gateway; needed only with tools
+    user_gateway: "UserGateway | None" = None  # needed only with catalog connectors
+
+
+ACCESS_TOKEN_TYPE: Final = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105
+
+
+@dataclass(frozen=True, slots=True)
+class UserGateway:
+    """The per-user tool gateway and how a harness reaches it as the running member:
+    Cognito token exchange through one AgentCore credential provider (ADR-0003
+    decision 4). `scope` and `audience` are the gateway resource server's."""
+
+    gateway_arn: str
+    exchange_provider_arn: str
+    exchange_secret_arn: str
+    scope: str = "cordin-gateway/invoke"
+    audience: str = "cordin-gateway"
 
 
 def tool_selectors(tools: Sequence[PinnedTool]) -> list[str]:
-    """`@tools/<target>___<operation>` for each pinned operation, sorted."""
-    return sorted(f"@{GATEWAY_TOOL_NAME}/{a}" for t in tools for a in t.actions)
+    """`@<gateway>/<target>___<operation>` for each pinned operation, sorted. The
+    gateway is `tools` (shared credentials) or `user` (catalog connectors)."""
+    return sorted(f"@{t.gateway}/{a}" for t in tools for a in t.actions)
 
 
 def _tool_fields(tools: Sequence[PinnedTool], ctx: HarnessContext) -> dict[str, Any]:
-    if not tools:
-        return {"tools": [], "allowedTools": []}
-    if ctx.gateway_arn is None:
-        raise ValueError("an agent with tools needs the tool gateway")
-    entry = {
-        "type": "agentcore_gateway",
-        "name": GATEWAY_TOOL_NAME,
-        "config": {
-            "agentCoreGateway": {"gatewayArn": ctx.gateway_arn, "outboundAuth": {"awsIam": {}}}
-        },
-    }
-    return {"tools": [entry], "allowedTools": tool_selectors(tools)}
+    entries: list[dict[str, Any]] = []
+    if any(t.gateway == GATEWAY_TOOL_NAME for t in tools):
+        if ctx.gateway_arn is None:
+            raise ValueError("an agent with connectors needs the tool gateway")
+        entries.append(
+            {
+                "type": "agentcore_gateway",
+                "name": GATEWAY_TOOL_NAME,
+                "config": {
+                    "agentCoreGateway": {
+                        "gatewayArn": ctx.gateway_arn,
+                        "outboundAuth": {"awsIam": {}},
+                    }
+                },
+            }
+        )
+    if any(t.gateway == USER_GATEWAY_TOOL_NAME for t in tools):
+        user = ctx.user_gateway
+        if user is None:
+            raise ValueError("an agent with catalog connectors needs the per-user gateway")
+        entries.append(
+            {
+                "type": "agentcore_gateway",
+                "name": USER_GATEWAY_TOOL_NAME,
+                "config": {
+                    "agentCoreGateway": {
+                        "gatewayArn": user.gateway_arn,
+                        "outboundAuth": {
+                            "oauth": {
+                                "providerArn": user.exchange_provider_arn,
+                                "scopes": [user.scope],
+                                "grantType": "TOKEN_EXCHANGE",
+                                "customParameters": {
+                                    "subject_token_type": ACCESS_TOKEN_TYPE,
+                                    "audience": user.audience,
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        )
+    return {"tools": entries, "allowedTools": tool_selectors(tools)}
 
 
 def _common(spec: AgentSpec, ctx: HarnessContext, tools: Sequence[PinnedTool]) -> dict[str, Any]:
@@ -170,12 +220,15 @@ def role_policy(
     model_ids: list[str],
     harness_name: str,
     gateway_arn: str | None = None,
+    user_gateway: UserGateway | None = None,
 ) -> dict[str, Any]:
     """The agent's own execution role policy: the models of its retained versions (they
     share the role), its own logs and workload token, and calls to the shared tool
     gateway when one is configured. The gateway's Cedar policies decide which tools the
     role may see and call; without a policy for this role it gets none (ADR-0004a).
-    The permissions boundary (AgentsStack) caps everything in any case."""
+    `user_gateway` adds the token exchange, only for agents whose new or retained
+    versions use catalog connectors (Task 10b). The permissions boundary (AgentsStack)
+    caps everything in any case."""
     if not model_ids:
         raise ValueError("an execution role needs at least one model")
     models = sorted(
@@ -196,6 +249,29 @@ def role_policy(
                 "Resource": gateway_arn,
             }
         )
+    if user_gateway is not None:
+        # The harness gets the running member's exchanged token through this provider
+        # (ADR-0003 decision 4), and the provider's client secret with it. Nothing else
+        # in the token vault.
+        gateway += [
+            {
+                "Sid": "TokenExchange",
+                "Effect": "Allow",
+                "Action": "bedrock-agentcore:GetResourceOauth2Token",
+                "Resource": [
+                    directory,
+                    f"{directory}/workload-identity/harness_{harness_name}-*",
+                    f"{agentcore}:token-vault/default",
+                    user_gateway.exchange_provider_arn,
+                ],
+            },
+            {
+                "Sid": "TokenExchangeSecret",
+                "Effect": "Allow",
+                "Action": "secretsmanager:GetSecretValue",
+                "Resource": user_gateway.exchange_secret_arn,
+            },
+        ]
     return {
         "Version": "2012-10-17",
         "Statement": [

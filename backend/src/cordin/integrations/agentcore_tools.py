@@ -70,6 +70,115 @@ def _message(exc: ClientError) -> str:
     return str(exc.response.get("Error", {}).get("Message", ""))[:500]
 
 
+class GatewayTargets:
+    """Targets of one gateway, found by their never-reused names, so every call is safe
+    to repeat after a crash. Targets are created once and never updated (ADR-0005)."""
+
+    def __init__(
+        self,
+        gateway_id: str,
+        control: Any,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+        poll_seconds: float = 3.0,
+        timeout_seconds: float = 300.0,
+    ) -> None:
+        self._gateway = gateway_id
+        self._control = control
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self._poll = poll_seconds
+        self._timeout = timeout_seconds
+
+    def _list(self) -> Iterator[dict[str, Any]]:
+        token: str | None = None
+        while True:
+            page = self._control.list_gateway_targets(
+                gatewayIdentifier=self._gateway, **({"nextToken": token} if token else {})
+            )
+            yield from page.get("items", [])
+            token = page.get("nextToken")
+            if not token:
+                return
+
+    def names(self) -> set[str]:
+        return {str(t["name"]) for t in self._list()}
+
+    def find(self, name: str) -> dict[str, Any] | None:
+        found = next((t for t in self._list() if t["name"] == name), None)
+        return None if found is None else self.get(str(found["targetId"]))
+
+    def get(self, target_id: str) -> dict[str, Any] | None:
+        try:
+            return dict(
+                self._control.get_gateway_target(
+                    gatewayIdentifier=self._gateway, targetId=target_id
+                )
+            )
+        except ClientError as exc:
+            if _code(exc) == _NOT_FOUND:
+                return None
+            raise
+
+    def ensure(
+        self, name: str, description: str, schema: str, credentials: list[dict[str, Any]]
+    ) -> str:
+        """Create an OpenAPI target, or find the one an earlier attempt created, and
+        wait until it is ready. A failed one is replaced. Returns the target ID."""
+        found = self.find(name)
+        if found is not None and str(found["status"]) in ("FAILED", "CREATE_PENDING_AUTH"):
+            self.delete(name)
+            found = None
+        if found is None:
+            request: dict[str, Any] = {
+                "gatewayIdentifier": self._gateway,
+                "name": name,
+                "description": description[:200],
+                "targetConfiguration": {"mcp": {"openApiSchema": {"inlinePayload": schema}}},
+            }
+            if credentials:
+                request["credentialProviderConfigurations"] = credentials
+            try:
+                target_id = str(self._control.create_gateway_target(**request)["targetId"])
+            except ClientError as exc:
+                if _code(exc) in ("ValidationException", "ConflictException"):
+                    raise ToolBackendError(_message(exc)) from None
+                raise
+        else:
+            target_id = str(found["targetId"])
+        self._wait(target_id)
+        return target_id
+
+    def _wait(self, target_id: str) -> None:
+        deadline = self._monotonic() + self._timeout
+        while True:
+            found = self.get(target_id)
+            if found is None:
+                raise ToolBackendError(f"gateway target {target_id} disappeared")
+            status = str(found["status"])
+            if status == _READY:
+                return
+            if status.endswith(("FAILED", "UNSUCCESSFUL", "PENDING_AUTH")):
+                reasons = "; ".join(str(r) for r in found.get("statusReasons", []))
+                raise ToolBackendError(reasons or status)
+            if self._monotonic() > deadline:
+                raise ToolBackendError("timed out waiting for the gateway target")
+            self._sleep(self._poll)
+
+    def delete(self, name: str) -> None:
+        found = next((t for t in self._list() if t["name"] == name), None)
+        if found is None:
+            return
+        try:
+            self._control.delete_gateway_target(
+                gatewayIdentifier=self._gateway, targetId=found["targetId"]
+            )
+        except ClientError as exc:
+            if _code(exc) != _NOT_FOUND:
+                raise
+
+
 class AgentCoreTools:
     def __init__(
         self,
@@ -85,6 +194,14 @@ class AgentCoreTools:
         self._secrets = secrets
         self._sleep = sleep
         self._monotonic = monotonic
+        self._targets = GatewayTargets(
+            config.gateway_id,
+            control,
+            sleep=sleep,
+            monotonic=monotonic,
+            poll_seconds=config.poll_seconds,
+            timeout_seconds=config.timeout_seconds,
+        )
 
     @property
     def gateway_arn(self) -> str:
@@ -166,35 +283,14 @@ class AgentCoreTools:
 
     # ------------------------------------------------------------------ targets
 
-    def _targets(self) -> Iterator[dict[str, Any]]:
-        token: str | None = None
-        while True:
-            page = self._control.list_gateway_targets(
-                gatewayIdentifier=self._c.gateway_id, **({"nextToken": token} if token else {})
-            )
-            yield from page.get("items", [])
-            token = page.get("nextToken")
-            if not token:
-                return
-
     def find_target(self, target_name: str) -> dict[str, Any] | None:
-        found = next((t for t in self._targets() if t["name"] == target_name), None)
-        return None if found is None else self.target(str(found["targetId"]))
+        return self._targets.find(target_name)
 
     def target(self, target_id: str) -> dict[str, Any] | None:
-        try:
-            return dict(
-                self._control.get_gateway_target(
-                    gatewayIdentifier=self._c.gateway_id, targetId=target_id
-                )
-            )
-        except ClientError as exc:
-            if _code(exc) == _NOT_FOUND:
-                return None
-            raise
+        return self._targets.get(target_id)
 
     def target_names(self) -> set[str]:
-        return {str(t["name"]) for t in self._targets()}
+        return self._targets.names()
 
     def create_target(
         self,
@@ -205,61 +301,20 @@ class AgentCoreTools:
     ) -> str:
         """Create the revision's target, or find the one an earlier attempt created,
         and wait until it is ready. Returns the target ID."""
-        found = self.find_target(revision.target_name)
-        if found is not None and str(found["status"]) in ("FAILED", "CREATE_PENDING_AUTH"):
-            self.delete_target(revision.target_name)
-            found = None
-        if found is None:
-            request: dict[str, Any] = {
-                "gatewayIdentifier": self._c.gateway_id,
-                "name": revision.target_name,
-                "description": f"{connector.name} (revision {revision.number})"[:200],
-                "targetConfiguration": {"mcp": {"openApiSchema": {"inlinePayload": schema}}},
-            }
-            if connector.auth is not None:
-                if credential is None:
-                    raise ToolBackendError("the connector has no stored API key")
-                request["credentialProviderConfigurations"] = [
-                    credential_configuration(connector.auth, credential.provider_arn)
-                ]
-            try:
-                target_id = str(self._control.create_gateway_target(**request)["targetId"])
-            except ClientError as exc:
-                if _code(exc) in ("ValidationException", "ConflictException"):
-                    raise ToolBackendError(_message(exc)) from None
-                raise
-        else:
-            target_id = str(found["targetId"])
-        self._wait_target(target_id)
-        return target_id
-
-    def _wait_target(self, target_id: str) -> None:
-        deadline = self._monotonic() + self._c.timeout_seconds
-        while True:
-            found = self.target(target_id)
-            if found is None:
-                raise ToolBackendError(f"gateway target {target_id} disappeared")
-            status = str(found["status"])
-            if status == _READY:
-                return
-            if status.endswith(("FAILED", "UNSUCCESSFUL", "PENDING_AUTH")):
-                reasons = "; ".join(str(r) for r in found.get("statusReasons", []))
-                raise ToolBackendError(reasons or status)
-            if self._monotonic() > deadline:
-                raise ToolBackendError("timed out waiting for the gateway target")
-            self._sleep(self._c.poll_seconds)
+        credentials: list[dict[str, Any]] = []
+        if connector.auth is not None:
+            if credential is None:
+                raise ToolBackendError("the connector has no stored API key")
+            credentials = [credential_configuration(connector.auth, credential.provider_arn)]
+        return self._targets.ensure(
+            revision.target_name,
+            f"{connector.name} (revision {revision.number})",
+            schema,
+            credentials,
+        )
 
     def delete_target(self, target_name: str) -> None:
-        found = next((t for t in self._targets() if t["name"] == target_name), None)
-        if found is None:
-            return
-        try:
-            self._control.delete_gateway_target(
-                gatewayIdentifier=self._c.gateway_id, targetId=found["targetId"]
-            )
-        except ClientError as exc:
-            if _code(exc) != _NOT_FOUND:
-                raise
+        self._targets.delete(target_name)
 
     # ------------------------------------------------------------------ policies
 

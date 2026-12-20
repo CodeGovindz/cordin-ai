@@ -12,12 +12,15 @@ from the start. Observed in R1:
 
 import json
 import logging
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from cordin.domain.catalog import catalog_for_target
 from cordin.runners.base import RunnerEvent
 from cordin.runners.events import (
+    ConsentRequired,
     Done,
     RunError,
     StopReason,
@@ -46,6 +49,37 @@ STOP_REASONS: Final[dict[str, StopReason]] = {
 _INTERMEDIATE: Final = frozenset({"tool_result"})
 
 
+# A per-user tool the member has not connected returns an MCP URL elicitation, which the
+# harness turns into this tool result text (R2b F15):
+#   MCP Elicitation required: [...] with data [{"mode": "url", ..., "url": "https://..."}]
+_ELICITATION_PREFIX: Final = "MCP Elicitation required"
+_URL_IN_DATA: Final = re.compile(r'"url"\s*:\s*"([^"\s]+)"')
+# Only AgentCore Identity's own authorize endpoint is passed on, so a tool result can
+# never make the client show some other link as a "Connect" button.
+_AUTHORIZE_URL: Final = re.compile(
+    r"^https://bedrock-agentcore\.[a-z0-9-]+\.amazonaws\.com/identities/oauth2/authorize\?"
+    r"[A-Za-z0-9._~%&=+\-]+$"
+)
+
+
+def consent_url(tool_result: str) -> str | None:
+    """The consent link in an elicitation tool result, if it is AgentCore's own."""
+    if not tool_result.startswith(_ELICITATION_PREFIX):
+        return None
+    for match in _URL_IN_DATA.finditer(tool_result):
+        url = match.group(1).replace("\\u0026", "&")
+        if _AUTHORIZE_URL.fullmatch(url):
+            return url
+    logger.warning("consent request without an AgentCore authorize link")
+    return None
+
+
+def connector_of(tool_name: str) -> str:
+    """`githubv1___getAuthenticatedUser` -> `github`."""
+    found = catalog_for_target(tool_name.split("___", 1)[0])
+    return found.id if found is not None else "unknown"
+
+
 @dataclass
 class _Block:
     kind: str  # "tool_use" | "tool_result" | "text"
@@ -62,6 +96,7 @@ def map_harness_stream(
     """`on_usage` gets the running token totals at every `metadata` event, so a caller
     keeps them even if the stream is closed before the final `Usage` (ADR-0006)."""
     blocks: dict[int, _Block] = {}
+    tool_names: dict[str, str] = {}  # tool use ID -> tool name, for consent events
     input_tokens = output_tokens = 0
     final_stop: str | None = None
 
@@ -92,16 +127,28 @@ def map_harness_stream(
         elif kind == "contentBlockStop":
             block = blocks.pop(body["contentBlockIndex"], None)
             if block is not None and block.kind == "tool_use":
+                tool_names[block.tool_use_id] = block.name
                 yield ToolCall(
                     tool_use_id=block.tool_use_id,
                     name=block.name,
                     input=json.loads("".join(block.parts) or "{}"),
                 )
             elif block is not None and block.kind == "tool_result":
+                text = " ".join(block.parts)
+                consent = consent_url(text)
+                if consent is not None:
+                    # The link goes to the client only as a structured event; the tool
+                    # result shown in test chat does not repeat it (R2b F15).
+                    yield ConsentRequired(
+                        tool_use_id=block.tool_use_id,
+                        connector=connector_of(tool_names.get(block.tool_use_id, "")),
+                        url=consent,
+                    )
+                    text = "The member must connect this account first."
                 yield ToolResult(
                     tool_use_id=block.tool_use_id,
                     status="error" if block.status == "error" else "success",
-                    preview=preview(" ".join(block.parts)),
+                    preview=preview(text),
                 )
         elif kind == "messageStop":
             if body["stopReason"] not in _INTERMEDIATE:

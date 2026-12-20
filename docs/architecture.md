@@ -80,6 +80,8 @@ flowchart TB
 | Tool gateway with IAM sign-in: each agent calls it with its own role; one Cedar policy per published version with tools, principal = the role's assumed-role ARN; exact selectors; API keys in Cordin-owned secrets behind `EXTERNAL` credential providers; SSRF checks on the server URL (ADR-0004a) | **Validated** (live findings F38–F43: per-agent tool lists, the backend's own identity sees no tools, key injected) | Task 10 |
 | Drift check (D1 blocks publishing, D3 warns) before every publish and on `GET /v1/agents/{id}/drift` (ADR-0005, ADR-0004a) | **Validated** (offline; live F43); scheduled checks in Task 15 | Task 10 |
 | `Baggage` (account ID, session ID) reaches every connector's API (R3 F27, Task 10 F40) | Known gap; interceptor in Task 10c | Task 10c |
+| Catalog connectors (GitHub, read-only) on a second, JWT gateway: token exchange per run, managed Consent Portal with session binding, `consent_required` events with AgentCore links only, owners turn them on, API key runs refused (ADR-0004b) | **Validated** (offline; live findings F45–F51) | Task 10b |
+| Acceptance gate 5: the initiating and consenting member are the same | **Met**: a link opened by another member was refused and stored nothing; the right member's link connected (Task 10b live) | Task 10b |
 | Drift classes D1–D5 and retention: runs 90 days, audit log 400 days, harness versions cannot be deleted (ADR-0005) | Accepted design | Task 6, Task 7, Task 10 |
 | One harness per agent | Accepted design | R1 |
 | Harness session pinning on Runtime V2 | **Validated** (R2a F1) | R2a experiments 3, 12 |
@@ -89,7 +91,7 @@ flowchart TB
 | User logins request the `cordin-gateway/invoke` scope; tool-load failures end the run (R2b F11) | Accepted design, required | Task 5, Task 8 |
 | Gateway `allowedClients` = exchange client + Consent Portal client, no audience check; tokens the backend holds for users are rejected | **Validated** (R2b F14) | R2b hardening test |
 | Consent Portal covers our per-user OAuth flow, both ahead of a chat and inside one | **Validated** (R2b F13, F15) | R2b browser tests |
-| Consent URL reaches the UI as a structured `consent_required` run event, not through model text | Accepted design, required (R2b F15) | Task 8, Task 10b |
+| Consent URL reaches the UI as a structured `consent_required` run event, not through model text | **Validated** (`tests/unit/test_user_tools.py`; live Task 10b F48) | Task 8, Task 10b |
 | BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
 | Publishing on AgentCore: pure compiler; durable BUILD/PROMOTE/CLEANUP jobs with leases and resume; versions built on DEFAULT, promoted onto the non-live slot of two (`slot_a`, `slot_b`) after approval; per-agent roles inside a CDK permissions boundary (ADR-0009) | **Validated** (offline tests; live publish, rollback and delete, findings F34-F37) | Task 9 |
 | Acceptance gate 3: a bad v2 rolled back to v1 | **Met**: pointer flip 0.02 s, v1 answered 11.6 s after the rollback (Task 9 live) | Task 9 |

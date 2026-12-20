@@ -11,10 +11,19 @@ break stored specs; `schema_version` exists for changes that would.
 import re
 import secrets
 from datetime import datetime
-from typing import Annotated, Final, Self
+from typing import Annotated, Any, Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
+from cordin.domain.catalog import CATALOG_ID_PATTERN
 from cordin.domain.connectors import CONNECTOR_ID_PATTERN, OPERATION_ID_PATTERN
 from cordin.domain.models import ModelRef, ModelStatus, find_capability, supported_models
 
@@ -43,12 +52,15 @@ class AgentLimits(BaseModel):
 
 
 class ToolRef(BaseModel):
-    """Operations of a workspace connector the agent may call (Task 10). Which revision
-    of the connector is decided when a version is created, and pinned there."""
+    """Operations the agent may call, of either a workspace connector (Task 10: shared
+    credential) or a catalog connector (Task 10b: each member's own account). Exactly one
+    of `connector_id` and `catalog`. Which revision or catalog version is decided when a
+    version is created, and pinned there."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    connector_id: str = Field(pattern=CONNECTOR_ID_PATTERN)
+    connector_id: str | None = Field(default=None, pattern=CONNECTOR_ID_PATTERN)
+    catalog: str | None = Field(default=None, pattern=CATALOG_ID_PATTERN)
     operations: list[Annotated[str, Field(pattern=OPERATION_ID_PATTERN, max_length=40)]] = Field(
         min_length=1, max_length=20
     )
@@ -59,6 +71,23 @@ class ToolRef(BaseModel):
         if len(set(value)) != len(value):
             raise ValueError("operations must be unique")
         return value
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if (self.connector_id is None) == (self.catalog is None):
+            raise ValueError("give exactly one of connector_id and catalog")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _without_unset_source(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Only the source that is set: responses stay as before, and so do the spec
+        hashes of versions that pinned connectors before catalogs existed."""
+        data: dict[str, Any] = handler(self)
+        return {k: v for k, v in data.items() if k not in ("connector_id", "catalog") or v}
+
+    @property
+    def key(self) -> str:
+        return self.connector_id or f"catalog:{self.catalog}"
 
 
 class AgentSpec(BaseModel):
@@ -76,7 +105,7 @@ class AgentSpec(BaseModel):
     @field_validator("tools")
     @classmethod
     def _one_ref_per_connector(cls, value: list[ToolRef]) -> list[ToolRef]:
-        ids = [t.connector_id for t in value]
+        ids = [t.key for t in value]
         if len(set(ids)) != len(ids):
             raise ValueError("list each connector once")
         return value

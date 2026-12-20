@@ -90,6 +90,8 @@ def victim(auth_app: FastAPI, cognito: FakeCognito, dynamodb_local: LocalDynamo)
         f"/v1/workspaces/{ws}/connectors", json=connector_payload(name="Acme secret API")
     )
     assert connector.status_code == 201, connector.text
+    github = owner.client.put(f"/v1/workspaces/{ws}/catalog/github")
+    assert github.status_code == 200, github.text
     return Victim(
         owner,
         member,
@@ -160,12 +162,15 @@ def both(*attacks: Attack) -> Attack:
 
 
 def attach_victims_connector(c: TestClient, v: Victim) -> list[Response]:
-    """An agent in the outsider's own workspace that lists A's connector."""
-    spec = {
-        **spec_payload(),
-        "tools": [{"connector_id": v.connector_id, "operations": ["getAnything"]}],
-    }
-    return [c.post("/v1/agents", json=spec)]
+    """An agent in the outsider's own workspace that lists A's connector, and one that
+    uses GitHub, which only A's workspace turned on."""
+    attempts = []
+    for tools in (
+        [{"connector_id": v.connector_id, "operations": ["getAnything"]}],
+        [{"catalog": "github", "operations": ["getAuthenticatedUser"]}],
+    ):
+        attempts.append(c.post("/v1/agents", json={**spec_payload(), "tools": tools}))
+    return attempts
 
 
 def accept_victims_invite(c: TestClient, v: Victim) -> list[Response]:
@@ -300,6 +305,15 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}"),
         connector_in_own_workspace("DELETE"),
     ),
+    ("GET", "/v1/workspaces/{workspace_id}/catalog"): via_path(
+        "GET", "/v1/workspaces/{ws}/catalog"
+    ),
+    ("PUT", "/v1/workspaces/{workspace_id}/catalog/{catalog_id}"): via_path(
+        "PUT", "/v1/workspaces/{ws}/catalog/github"
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/catalog/{catalog_id}"): via_path(
+        "DELETE", "/v1/workspaces/{ws}/catalog/github"
+    ),
 }
 
 # Routes that act only on the caller's own account, with no tenant-owned input.
@@ -392,3 +406,5 @@ def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> 
     app: FastAPI = owner.app  # type: ignore[assignment]
     tools = app.state.connectors._backend  # the FakeTools behind this app
     assert tools.keys[(victim.workspace_id, victim.connector_id)].startswith("sk-test-")
+    catalog = owner.get(f"/v1/workspaces/{victim.workspace_id}/catalog").json()["items"]
+    assert [(c["id"], c["enabled"]) for c in catalog] == [("github", True)]

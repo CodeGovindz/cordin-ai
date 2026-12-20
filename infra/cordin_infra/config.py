@@ -20,6 +20,15 @@ class StageConfig:
     # client (the owner stores it with backend/scripts/set_google_secret.py). None: no
     # Google sign-in. CloudFormation resolves it at deploy time; it is never in a template.
     google_secret_name: str | None = None
+    # Secrets Manager secret holding {"client_id", "client_secret"} of the GitHub OAuth
+    # App behind the GitHub catalog connector (Task 10b; the owner stores it with
+    # backend/scripts/set_github_secret.py). None: no GitHub credential provider yet.
+    github_secret_name: str | None = None
+    # The per-user tool gateway's ID, known after its first deploy. The Consent Portal's
+    # URL is built from it (Task 10b F45), and the portal's Cognito client needs that URL
+    # as its callback. It cannot be a reference: the gateway already depends on the
+    # client. scripts/sync_client_secrets.py checks it against the live portal.
+    user_tools_gateway_id: str | None = None
 
 
 DEV = StageConfig(
@@ -29,6 +38,8 @@ DEV = StageConfig(
     domain_prefix="cordin-dev-auth",
     protect_user_pool=False,
     google_secret_name="cordin/dev/google-oauth",  # noqa: S106 (a secret's name)
+    github_secret_name="cordin/dev/github-oauth",  # noqa: S106 (a secret's name)
+    user_tools_gateway_id="cordin-dev-user-tools-8pfltlpgmk",
 )
 
 STAGES = {s.name: s for s in (DEV,)}

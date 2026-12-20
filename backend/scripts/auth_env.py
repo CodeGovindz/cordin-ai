@@ -34,6 +34,13 @@ TOOLS_OUTPUTS = {
     "ConnectorSecretPrefix": "CORDIN_CONNECTOR_SECRET_PREFIX",
     "CredentialProviderPrefix": "CORDIN_CREDENTIAL_PROVIDER_PREFIX",
 }
+USER_TOOLS_STACK = "cordin-dev-user-tools"
+USER_TOOLS_OUTPUTS = {
+    "UserToolsGatewayArn": "CORDIN_USER_TOOLS_GATEWAY_ARN",
+    "ExchangeProviderArn": "CORDIN_EXCHANGE_PROVIDER_ARN",
+    "ExchangeSecretArn": "CORDIN_EXCHANGE_SECRET_ARN",
+    "ConsentPortalUrl": "CORDIN_CONSENT_PORTAL_URL",
+}
 
 
 def outputs(name: str) -> dict[str, str]:
@@ -65,6 +72,11 @@ def main() -> None:
         print("$env:CORDIN_PUBLISH_TARGET = 'agentcore'")
         # Connectors (Task 10) need the tool gateway; without it they are unavailable.
         emit(outputs(TOOLS_STACK), TOOLS_OUTPUTS)
+        # Catalog connectors (Task 10b); GitHub only once its OAuth App is configured.
+        user_tools = outputs(USER_TOOLS_STACK)
+        emit(user_tools, USER_TOOLS_OUTPUTS)
+        if "GithubProviderArn" in user_tools:
+            print(f"$env:CORDIN_GITHUB_PROVIDER_ARN = '{user_tools['GithubProviderArn']}'")
 
 
 if __name__ == "__main__":

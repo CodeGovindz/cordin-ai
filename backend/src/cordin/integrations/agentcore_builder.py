@@ -26,6 +26,7 @@ from botocore.exceptions import ClientError
 
 from cordin.domain.compiler import (
     HarnessContext,
+    UserGateway,
     assumed_role_arn,
     client_token,
     create_request,
@@ -51,6 +52,7 @@ from cordin.domain.lifecycle import (
     PinnedTool,
 )
 from cordin.integrations.agentcore_tools import AgentCoreTools
+from cordin.integrations.agentcore_user_tools import AgentCoreUserTools
 from cordin.services.publishing import DeployedVersion, Heartbeat, base_manifest
 
 logger = logging.getLogger("cordin.integrations.agentcore_builder")
@@ -94,6 +96,7 @@ class AgentCoreBuilder:
         logs: Any,
         bedrock: Any,
         tools: AgentCoreTools | None = None,
+        user_tools: AgentCoreUserTools | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -103,6 +106,7 @@ class AgentCoreBuilder:
         self._logs = logs
         self._bedrock = bedrock
         self._tools = tools  # the shared tool gateway, if deployed (Task 10)
+        self._user_tools = user_tools  # the per-user tool gateway, if deployed (Task 10b)
         self._sleep = sleep
         self._monotonic = monotonic
 
@@ -115,18 +119,34 @@ class AgentCoreBuilder:
         harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
+        *,
+        retained_user_tools: bool = False,
     ) -> tuple[Manifest, HarnessRecord | None]:
         name = harness_name(self._c.harness_prefix, deployment.agent_id)
         role_name = f"cordin-{self._c.stage}-agent-{name.removeprefix(self._c.harness_prefix)}"
         models = frozenset({version.spec.model.model_id}) | retained_models
-        if version.tools and self._tools is None:
+        shared = [t for t in version.tools if t.gateway == "tools"]
+        own = [t for t in version.tools if t.gateway == "user"]
+        if shared and self._tools is None:
             raise BuildError("this version uses connectors, but no tool gateway is configured")
+        if own and self._user_tools is None:
+            raise BuildError(
+                "this version uses GitHub or other catalog connectors, but no "
+                "per-user tool gateway is configured"
+            )
         gateway_arn = self._tools.gateway_arn if self._tools is not None else None
-        role_arn = self._ensure_role(role_name, name, models, deployment, gateway_arn)
+        # The token exchange only for agents whose new or retained versions need it.
+        user_gateway = (
+            self._user_tools.gateway
+            if self._user_tools is not None and (own or retained_user_tools)
+            else None
+        )
+        self._check_user_targets(own)
+        role_arn = self._ensure_role(role_name, name, models, deployment, gateway_arn, user_gateway)
         # The policy exists before the harness version that relies on it (ADR-0004a).
         policy: tuple[str, str] | None = None
-        if version.tools and self._tools is not None:
-            policy = self._put_tool_policy(name, role_name, version, deployment)
+        if shared and self._tools is not None:
+            policy = self._put_tool_policy(name, role_name, version, shared, deployment)
         ctx = HarnessContext(
             harness_name=name,
             role_arn=role_arn,
@@ -139,6 +159,7 @@ class AgentCoreBuilder:
                 "agent": deployment.agent_id,
             },
             gateway_arn=gateway_arn,
+            user_gateway=self._user_tools.gateway if self._user_tools is not None else None,
         )
         found = (
             self._find_harness(name) if harness is None else self._get_harness(harness.harness_id)
@@ -172,21 +193,40 @@ class AgentCoreBuilder:
                 "request_sha256": request_sha256(request),
                 "model_lifecycle": self._model_lifecycle(version.spec.model.model_id),
                 "execution_role_arn": role_arn,
-                "gateway_arn": gateway_arn if version.tools else None,
+                "gateway_arn": gateway_arn if shared else None,
+                "user_gateway_arn": (
+                    self._user_tools.gateway.gateway_arn
+                    if own and self._user_tools is not None
+                    else None
+                ),
                 "tool_policy_id": policy[0] if policy else None,
                 "tool_policy_sha256": policy[1] if policy else None,
             }
         )
         return manifest, record
 
+    def _check_user_targets(self, tools: Sequence[PinnedTool]) -> None:
+        if not tools or self._user_tools is None:
+            return
+        for tool in tools:
+            target = self._user_tools.target(tool.target_id)
+            if target is None or target.get("status") != _READY:
+                raise BuildError(f"catalog connector {tool.connector_id} is not available")
+
     def _put_tool_policy(
-        self, name: str, role_name: str, version: AgentVersion, deployment: Deployment
+        self,
+        name: str,
+        role_name: str,
+        version: AgentVersion,
+        tools: Sequence[PinnedTool],
+        deployment: Deployment,
     ) -> tuple[str, str]:
-        """The version's Cedar policy, after checking that every pinned target is still
-        there and ready. Returns the policy ID and the statement's hash."""
+        """The version's Cedar policy for its shared-credential connectors, after
+        checking that every pinned target is still there and ready. Returns the policy
+        ID and the statement's hash."""
         if self._tools is None:
             raise BuildError("no tool gateway is configured")
-        for tool in version.tools:
+        for tool in tools:
             target = self._tools.target(tool.target_id)
             if target is None or target.get("status") != _READY:
                 raise BuildError(
@@ -195,7 +235,7 @@ class AgentCoreBuilder:
         statement = tool_policy_statement(
             principal_arn=assumed_role_arn(self._c.account, role_name),
             gateway_arn=self._tools.gateway_arn,
-            tools=version.tools,
+            tools=tools,
         )
         policy_id = self._tools.put_policy(
             tool_policy_name(name, version.number),
@@ -385,16 +425,19 @@ class AgentCoreBuilder:
             str(t.get("config", {}).get("agentCoreGateway", {}).get("gatewayArn"))
             for t in got.get("tools") or []
         )
-        expected_gateways = [manifest.gateway_arn] if manifest.gateway_arn else []
+        expected_gateways = sorted(
+            g for g in (manifest.gateway_arn, manifest.user_gateway_arn) if g is not None
+        )
         if gateways != expected_gateways:
             found(f"{resource} tools", ",".join(expected_gateways), ",".join(gateways))
 
     def _target_drift(self, tool: PinnedTool, found: Callable[[str, str, str], None]) -> None:
-        if self._tools is None:
+        backend = self._tools if tool.gateway == "tools" else self._user_tools
+        if backend is None:
             found(f"target {tool.target_name}", "present", "no tool gateway configured")
             return
         resource = f"target {tool.target_name}"
-        target = self._tools.target(tool.target_id)
+        target = backend.target(tool.target_id)
         if target is None:
             found(resource, "present", "missing")
             return
@@ -471,6 +514,7 @@ class AgentCoreBuilder:
         models: frozenset[str],
         deployment: Deployment,
         gateway_arn: str | None,
+        user_gateway: UserGateway | None,
     ) -> str:
         trust = json.dumps(trust_policy(region=self._c.region, account=self._c.account))
         try:
@@ -499,6 +543,7 @@ class AgentCoreBuilder:
             model_ids=sorted(models),
             harness_name=name,
             gateway_arn=gateway_arn,
+            user_gateway=user_gateway,
         )
         self._iam.put_role_policy(
             RoleName=role_name, PolicyName=_ROLE_POLICY_NAME, PolicyDocument=json.dumps(policy)
