@@ -172,37 +172,6 @@ from [AWS access](docs/runbooks/task-02-aws-access.md) to
 | Access | `/v1/workspaces/{ws}/api-keys` |
 | Tools | `/v1/workspaces/{ws}/connectors` (revisions, key), `/v1/workspaces/{ws}/catalog` |
 
-## Roadmap
-
-- [x] Foundations: tooling, CI, AWS account safety, model access
-- [x] Agents, streaming test chat, sign-in, workspaces and roles
-- [x] Usage budgets, versions, approval, audit log, API keys
-- [x] Publishing on AgentCore Harness with measured rollback
-- [x] Shared-credential connectors with per-version Cedar policies and drift checks
-- [x] Per-user GitHub connector with consent bound to the right member
-- [ ] Tool policies: response trimming, kill switch, tested tool inventory *(in progress)*
-- [ ] Security audit and threat model
-- [ ] Built-in tools, knowledge bases, multi-turn sessions and memory
-- [ ] Evaluation gate before publishing
-- [ ] Production hardening and a web UI
-- [ ] Workflows (multi-agent)
-
-Acceptance gates met so far: **deployment** (rollback with measured recovery) and
-**consent** (initiating and consenting member verified identical). The full plan, with
-hours and dependencies, is in [docs/plan.md](docs/plan.md).
-
-## How this project is built
-
-- **Root causes, not workarounds.** Every bug starts with a failing test.
-- **Unvalidated assumptions block work.** Risky assumptions are tested in a live spike
-  first; each finding (F1–F51 so far) is written up in [docs/research](docs/research).
-- **Decisions are written down.** Each ADR states the decision, the alternatives,
-  evidence, consequences, open questions and the test that proves it.
-- **Cost-aware.** The dev environment runs for under $20 a month; nothing idles that
-  costs money without a reason.
-- **Tested.** Over 500 offline backend tests run on every push, including a cross-tenant
-  suite and DynamoDB Local; key security checks are mutation-tested.
-
 ## Contributing
 
 This is an early-stage project. Issues with questions, bugs or ideas are welcome.
