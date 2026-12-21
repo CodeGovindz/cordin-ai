@@ -1,5 +1,6 @@
 """LifecycleRepository under concurrency, against DynamoDB Local (ADR-0005)."""
 
+import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +10,7 @@ import pytest
 
 from cordin.core.errors import ConflictError
 from cordin.domain.agents import Agent
-from cordin.domain.lifecycle import DeploymentState, Manifest, spec_hash
+from cordin.domain.lifecycle import DeploymentState, Manifest, Pointer, spec_hash
 from cordin.domain.workspaces import Role
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.lifecycle import LifecycleChangedError, LifecycleRepository
@@ -115,6 +116,7 @@ def test_approve_and_rollback_cannot_interleave(
     repos: tuple[AgentRepository, LifecycleRepository, WorkspaceRepository],
     agent: Agent,
     owner: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, life, _ = repos
     t, a = agent.tenant_id, agent.id
@@ -128,12 +130,29 @@ def test_approve_and_rollback_cannot_interleave(
     waiting = life.start_deployment(t, a, 3, actor=owner)
     life.mark_built(t, a, waiting.id, manifest())
 
+    # Both read the same pointer before either writes. Without this the threads may run
+    # one after the other, and then both succeeding is correct (CI run 36): only the
+    # overlap tests the pointer's conditional write.
+    both_read = threading.Barrier(2, timeout=10)
+    real_pointer = life.pointer
+    first_read: set[int] = set()
+
+    def pointer_then_wait(tenant_id: str, agent_id: str) -> Pointer:
+        found = real_pointer(tenant_id, agent_id)
+        if threading.get_ident() not in first_read:
+            first_read.add(threading.get_ident())
+            both_read.wait()
+        return found
+
+    monkeypatch.setattr(life, "pointer", pointer_then_wait)
+
     def act(i: int) -> object:
         if i % 2:
             return life.rollback(t, a, actor=owner)
         return life.approve(t, a, waiting.id, approver=owner)
 
     outcomes = race(act, 2)
+    monkeypatch.undo()
 
     assert outcomes.count("ok") == 1, outcomes
     pointer = life.pointer(t, a)
