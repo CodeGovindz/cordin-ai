@@ -1,0 +1,302 @@
+/* Page tokens. Light paper, dark ink, status colours only where they mean a state. */
+:root {
+  --paper: #f5f5f2;
+  --panel: #ffffff;
+  --ink: #17181b;
+  --muted: #53565e;
+  --line: #dcdbd5;
+  --live: #1b6a44;
+  --wait: #8a5200;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Figtree", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.visually-hidden {
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+
+/* Opening */
+.ts-track { max-inline-size: 1600px; margin-inline: auto; }
+.ts-track > .menu > a:not([rel~=home]) { color: var(--muted); }
+.ts-track > .menu > a:not([rel~=home]):hover { color: var(--ink); }
+/* Wide screens: the menu runs along the top edge so the title gets two lines. */
+@media (min-width: 761px) {
+  .ts-track {
+    grid-template-rows: auto auto auto 1fr auto;
+    grid-template-areas:
+      "menu menu menu"
+      "title title ."
+      "context context ."
+      "work work action"
+      "other other other";
+  }
+  .ts-track > .menu { justify-content: start; }
+  .ts-track > .menu > [rel~=home] { margin-inline-end: auto; }
+  .ts-track > .title { font-size: clamp(2rem, 4.2vw, 5.25rem); max-inline-size: 22ch; }
+}
+.ts-track > .context { color: var(--muted); }
+.ts-track > .work { align-self: stretch; }
+
+/* Product windows */
+.window {
+  margin: 0;
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / .08), 0 14px 34px -18px rgb(0 0 0 / .28);
+  overflow: hidden;
+  min-inline-size: 0;
+}
+.window .bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: .7rem 1rem;
+  border-block-end: 1px solid #ebeae5;
+  font-size: .875rem;
+}
+.window .agent { font-weight: 600; }
+.window .state, .window .sample {
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.window .state::before {
+  content: "";
+  display: inline-block;
+  inline-size: .5rem; block-size: .5rem;
+  margin-inline-end: .45rem;
+  border-radius: 50%;
+  background: #9a9ca3;
+  vertical-align: .05em;
+}
+.window .state.live::before, .window .state[data-tone=live]::before { background: var(--live); }
+.window .state.wait::before, .window .state[data-tone=wait]::before { background: var(--wait); }
+.window .state.live, .window .state[data-tone=live] { color: var(--live); }
+.window .state.wait, .window .state[data-tone=wait] { color: var(--wait); }
+.window figcaption {
+  padding: .8rem 1rem .95rem;
+  border-block-start: 1px solid #ebeae5;
+  font-size: .9375rem;
+  color: var(--muted);
+}
+.exchange {
+  margin: 0;
+  padding: 1rem 1.1rem 1.15rem;
+  font-family: var(--mono);
+  font-size: clamp(.8125rem, .74rem + .28vw, 1.0625rem);
+  line-height: 1.6;
+  color: #2b2d33;
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+.exchange .verb { font-weight: 700; color: var(--ink); }
+.exchange .status { font-weight: 700; color: var(--live); }
+.exchange mark {
+  background: #e9efe7;
+  color: inherit;
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px #e9efe7;
+}
+
+/* The release window keeps one height while its content changes. */
+.release .exchange { min-block-size: 15.5em; }
+
+/* Release strip: a playhead across the steps */
+.strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem 1.5rem;
+}
+.play {
+  font: inherit;
+  font-size: .9375rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .55rem 1rem;
+  min-block-size: 44px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.play:hover { border-color: #b9b8b1; }
+.stops {
+  --at: 5;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 0;
+  padding: .9rem 0 0;
+  list-style: none;
+}
+.stops::before, .stops::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  block-size: 3px;
+  border-radius: 3px;
+}
+.stops::before { inline-size: 100%; background: var(--line); }
+.stops::after {
+  inline-size: calc((var(--at) + 1) / 6 * 100%);
+  background: var(--ink);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stops::after { transition: inline-size 420ms cubic-bezier(.22, 1, .36, 1); }
+}
+.stops button {
+  font: inherit;
+  font-size: .9375rem;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: .35rem 0;
+  min-block-size: 44px;
+  text-align: start;
+  cursor: pointer;
+}
+.stops button:hover { color: var(--ink); }
+.stops button[aria-current] { color: var(--ink); font-weight: 600; }
+
+/* Flow below the opening */
+.ts-flow {
+  max-inline-size: 1600px;
+  margin-inline: auto;
+  padding-block: clamp(3rem, 6vw, 6rem) clamp(4rem, 8vw, 8rem);
+}
+.ts-flow .heading { font-weight: 600; letter-spacing: -0.01em; }
+.ts-flow .context, .ts-flow .second { color: var(--muted); font-size: 1.125rem; }
+.ts-flow .work .window, .ts-flow .other .window { inline-size: 100%; }
+
+.records {
+  display: grid;
+  margin: 0;
+  border-block-start: 1px solid var(--line);
+}
+.records > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) 3fr;
+  gap: 1rem;
+  padding: 1rem 0;
+  border-block-end: 1px solid var(--line);
+}
+.records dt { font-weight: 600; }
+.records dd { margin: 0; color: var(--muted); }
+
+/* Policy example */
+.ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.25rem;
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border: 0;
+  border-block-end: 1px solid #ebeae5;
+}
+.ops label {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 44px;
+  font-family: var(--mono);
+  font-size: .9375rem;
+  cursor: pointer;
+}
+.ops input { inline-size: 1.05rem; block-size: 1.05rem; accent-color: var(--ink); margin: 0; }
+.calls { margin: 0; padding: .6rem 1.1rem; list-style: none; }
+.calls li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .55rem 0;
+  font-size: .9375rem;
+}
+.calls li + li { border-block-start: 1px solid #f0efea; }
+.calls code { font-family: var(--mono); font-size: .875rem; }
+.calls li > span { white-space: nowrap; }
+.calls .ok { color: var(--live); font-weight: 600; }
+.calls .no { color: #a1261b; font-weight: 600; }
+
+.ts-flow .piece-6 .heading { font-size: clamp(1.9rem, 4.4vw, 5.25rem); max-inline-size: 22ch; }
+.ts-flow .piece-6 .context { font-size: clamp(1.125rem, 1.4vw, 1.5rem); }
+.ts-flow .piece-7 .lead { font-size: clamp(1.5rem, 2.6vw, 3rem); line-height: 1.1; font-weight: 600; margin: 0; }
+
+.action { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
+.link {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+  text-decoration-thickness: 1px;
+  min-block-size: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* The main button outside the opening uses the same shape as the opening's. */
+.ts-flow .ts-button {
+  display: inline-block;
+  box-sizing: border-box;
+  min-block-size: 3.125em;
+  padding: .78em 1.42em;
+  border-radius: .65em;
+  color: var(--paper);
+  background: var(--ink);
+  text-decoration: none;
+  font-size: clamp(1rem, 1.2vw, 1.25rem);
+  font-weight: 590;
+  line-height: 1.28;
+  box-shadow: inset 0 .11em .08em -.04em rgb(255 255 255 / .38), inset 0 -.16em .1em -.04em rgb(0 0 0 / .24), 0 .13em .24em rgb(0 0 0 / .15);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ts-flow .ts-button:hover { transform: translateY(-1px); }
+}
+
+.foot {
+  max-inline-size: 1600px;
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.75rem;
+  padding: 1.5rem clamp(1.25rem, 4vw, 6rem) 2.5rem;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .9375rem;
+}
+.foot a { color: inherit; text-underline-offset: .2em; }
+
+@media (max-width: 760px) {
+  .strip { grid-template-columns: minmax(0, 1fr); }
+  .play { justify-self: start; }
+  .stops { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: .25rem; }
+  .stops::after { inline-size: calc((var(--at) + 1) / 6 * 100%); }
+  .records > div { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+  /* Phones: windows take the full width; their captions keep a small offset. */
+  .ts-flow > .piece-5 { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-areas: "work work work work work work" "context context context context context ." "other other other other other other" ". second second second second second"; }
+  .ts-flow > .piece-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-areas: "heading heading heading heading heading heading" ". context context context context context"; }
+  .ts-flow > .piece-7 { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-areas: "work work work work work work" "other other other other other ." "context context context context context ."; }
+  .ts-flow > .piece-8 { grid-template-columns: minmax(0, 1fr); grid-template-areas: "work" "context" "action"; }
+  .exchange { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .calls code { overflow-wrap: anywhere; }
+  .release .exchange { min-block-size: 14em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

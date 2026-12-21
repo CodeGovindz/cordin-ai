@@ -3,124 +3,192 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cordin AI: governed AI agents for teams</title>
-  <meta name="description" content="Cordin AI is a platform for building, testing, approving, publishing and rolling back AI agents, with tools that act as the person who runs them. Work in progress.">
+  <title>Cordin AI: build, approve and publish AI agents</title>
+  <meta name="description" content="Cordin AI lets teams build, test, approve, publish and roll back AI agents. Each version calls only the tools it was published with.">
   <meta property="og:title" content="Cordin AI">
-  <meta property="og:description" content="Build, test, approve, publish and roll back AI agents, with tools that act as the person who runs them.">
+  <meta property="og:description" content="Build, approve and publish AI agents for your team. Each version calls only the tools it was published with.">
   <meta property="og:url" content="https://cordin.tech/">
   <meta property="og:type" content="website">
+  <meta name="theme-color" content="#f5f5f2">
   <link rel="canonical" href="https://cordin.tech/">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%236d5efc'/%3E%3Cpath d='M44 22a14 14 0 1 0 0 20' fill='none' stroke='white' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
-  <style>
-    :root {
-      --bg: #0b0d14; --panel: #131723; --line: #232a3b; --text: #e8ebf3;
-      --muted: #9aa3b8; --accent: #6d5efc; --accent-2: #22c3a6;
-    }
-    @media (prefers-color-scheme: light) {
-      :root { --bg: #f7f8fb; --panel: #ffffff; --line: #e3e6ee; --text: #141824; --muted: #5a6275; }
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; background: var(--bg); color: var(--text);
-      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    }
-    .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
-    header { display: flex; align-items: center; justify-content: space-between; padding: 24px 0; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
-    .mark {
-      width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center;
-      background: var(--accent); color: #fff; font-weight: 800;
-    }
-    nav a { color: var(--muted); text-decoration: none; margin-left: 20px; font-size: 15px; }
-    nav a:hover { color: var(--text); }
-    .hero { padding: 72px 0 56px; }
-    .badge {
-      display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
-      border: 1px solid var(--line); border-radius: 999px; font-size: 14px; color: var(--muted);
-    }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: #f5b83d; }
-    h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.1; margin: 20px 0 16px; letter-spacing: -0.02em; }
-    h1 span {
-      background: linear-gradient(90deg, var(--accent), var(--accent-2));
-      -webkit-background-clip: text; background-clip: text; color: transparent;
-    }
-    .lead { font-size: 19px; color: var(--muted); max-width: 680px; }
-    .cta { margin-top: 32px; display: flex; gap: 12px; flex-wrap: wrap; }
-    .btn {
-      display: inline-block; padding: 12px 20px; border-radius: 10px; text-decoration: none;
-      font-weight: 600; border: 1px solid var(--line); color: var(--text);
-    }
-    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 24px 0 56px; }
-    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
-    .card h3 { margin: 0 0 8px; font-size: 17px; }
-    .card p { margin: 0; color: var(--muted); font-size: 15px; }
-    h2 { font-size: 24px; margin: 0 0 16px; }
-    .status { padding: 0 0 56px; }
-    .status ul { margin: 0; padding-left: 20px; color: var(--muted); }
-    .status li { margin: 6px 0; }
-    .status strong { color: var(--text); }
-    footer { border-top: 1px solid var(--line); padding: 24px 0 40px; color: var(--muted); font-size: 14px; }
-    footer a { color: var(--muted); }
-  </style>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2317181b'/%3E%3Cpath d='M44 22a14 14 0 1 0 0 20' fill='none' stroke='white' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="font.css">
+  <link rel="stylesheet" href="menu.css">
+  <link rel="stylesheet" href="opening.css">
+  <link rel="stylesheet" href="body.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="menu.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand"><div class="mark">C</div>Cordin AI</div>
-      <nav>
-        <a href="https://github.com/CodeGovindz/cordin-ai">GitHub</a>
-        <a href="https://www.linkedin.com/in/govind--sharma/">Contact</a>
-      </nav>
-    </header>
+<main>
+  <section class="ts-track" aria-labelledby="title">
+    <nav class="menu" data-ts-menu aria-label="Main">
+      <a href="/" rel="home">Cordin AI</a>
+      <a href="#how">How it works</a>
+      <a href="#security">Security</a>
+      <a href="https://github.com/CodeGovindz/cordin-ai/tree/main/docs">Docs</a>
+      <a href="https://github.com/CodeGovindz/cordin-ai" data-ts-keep>GitHub</a>
+    </nav>
 
-    <section class="hero">
-      <span class="badge"><span class="dot"></span>Work in progress: v1 in development</span>
-      <h1>AI agents your team can <span>trust in production</span>.</h1>
-      <p class="lead">
-        Cordin AI is a platform for building, testing, approving, publishing and rolling back
-        AI agents. Every tool an agent calls is governed: shared tools allow exactly what each
-        version was approved for, and personal tools act as the person who runs the agent,
-        with their own account.
-      </p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/CodeGovindz/cordin-ai">View on GitHub</a>
-        <a class="btn" href="https://www.linkedin.com/in/govind--sharma/">Get in touch</a>
+    <h1 class="title" id="title">Build, approve and publish AI agents for your team</h1>
+    <p class="context">Each version calls only the tools it was published with. A bad release rolls back with one request.</p>
+
+    <div class="work">
+      <figure class="window release" aria-labelledby="release-caption">
+        <div class="bar">
+          <span class="agent">Support triage</span>
+          <span class="state" data-field="state">v1 live</span>
+        </div>
+        <pre class="exchange" data-field="exchange"><code><span class="verb">POST</span> /v1/agents/agt_7c1e04…/rollback
+
+<span class="status">200 OK</span>
+{
+  "live": "dep_0b77e3…",
+  "previous": "dep_41d9a6…",
+  "candidate": null
+}</code></pre>
+        <figcaption id="release-caption" data-field="caption">Version 1 answered again 11.6 s after the rollback, measured on a live deployment.</figcaption>
+      </figure>
+    </div>
+
+    <div class="action">
+      <a class="ts-button" href="https://github.com/CodeGovindz/cordin-ai">View the source</a>
+    </div>
+
+    <div class="other strip">
+      <button class="play" type="button" aria-pressed="false" data-play>Play the release</button>
+      <ol class="stops" role="list" aria-label="Release steps">
+        <li><button type="button" data-stop="0">Draft</button></li>
+        <li><button type="button" data-stop="1">Test</button></li>
+        <li><button type="button" data-stop="2">Publish</button></li>
+        <li><button type="button" data-stop="3">Approve</button></li>
+        <li><button type="button" data-stop="4">Invoke</button></li>
+        <li><button type="button" data-stop="5" aria-current="step">Roll back</button></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="ts-flow">
+    <section class="piece-2" id="how" aria-label="The agent spec">
+      <div class="work">
+        <figure class="window">
+          <div class="bar"><span class="agent">Support triage</span><span class="state">Draft, revision 4</span></div>
+<pre class="exchange"><code>{
+  "name": "Support triage",
+  "instructions": "Sort new tickets by urgency…",
+  "model": { "provider": "bedrock",
+             "model_id": "us.amazon.nova-2-lite-v1:0" },
+  "limits": { "max_iterations": 10,
+              "timeout_seconds": 300 },
+  <mark>"tools": [{ "connector_id": "con_5a21f8…",
+              "operations": ["getOrder", "listOrders"] }]</mark>
+}</code></pre>
+        </figure>
+      </div>
+      <p class="context">An agent is one spec: instructions, a model, limits and tools. The tools list travels into every version you publish, and the version may call nothing else.</p>
+    </section>
+
+    <section class="piece-3" aria-labelledby="use">
+      <h2 class="heading" id="use">What an agent can use</h2>
+      <dl class="records">
+        <div><dt>Models</dt><dd>Nova 2 Lite or Nova Micro</dd></div>
+        <div><dt>Limits</dt><dd>Up to 25 steps, 100,000 tokens and 15 minutes a run</dd></div>
+        <div><dt>Your APIs</dt><dd>An OpenAPI 3 document and one API key. Private network addresses are refused.</dd></div>
+        <div><dt>GitHub</dt><dd>Read-only, signed in as the member who runs the agent</dd></div>
+        <div><dt>Access</dt><dd>Owners, builders and viewers, plus API keys limited to the agents you list</dd></div>
+      </dl>
+    </section>
+
+    <section class="piece-4" aria-labelledby="policy">
+      <h2 class="heading" id="policy">Choose the calls version 2 may make</h2>
+      <div class="work">
+        <figure class="window policy" aria-labelledby="policy-caption">
+          <div class="bar"><span class="agent">Orders API</span><span class="sample">Example</span></div>
+          <fieldset class="ops">
+            <legend class="visually-hidden">Operations version 2 may call</legend>
+            <label><input type="checkbox" value="getOrder" checked> getOrder</label>
+            <label><input type="checkbox" value="listOrders" checked> listOrders</label>
+            <label><input type="checkbox" value="refundOrder"> refundOrder</label>
+          </fieldset>
+          <ul class="calls" role="list" aria-live="polite" data-calls></ul>
+          <figcaption id="policy-caption">The gateway checks each call against the version's own policy. Anything not listed is denied.</figcaption>
+        </figure>
+      </div>
+      <div class="action">
+        <a class="link" href="https://github.com/CodeGovindz/cordin-ai/blob/main/docs/adr/0004a-tool-gateway-iam-and-connectors.md">Read how tool policies work</a>
       </div>
     </section>
 
-    <section class="grid" aria-label="What Cordin does">
-      <div class="card">
-        <h3>Publish with confidence</h3>
-        <p>Immutable versions, optional approval by a second owner, and rollback by a pointer flip. A bad version was replaced in 11.6 seconds in testing.</p>
+    <section class="piece-5" aria-label="Approval">
+      <div class="work">
+        <figure class="window">
+          <div class="bar"><span class="agent">Builder</span><span class="state wait">awaiting_approval</span></div>
+<pre class="exchange"><code><span class="verb">POST</span> /v1/agents/agt_7c1e04…/deployments
+{ "version": 2 }
+
+<span class="status">202 Accepted</span>
+{ "id": "dep_41d9a6…", "state": "building" }</code></pre>
+        </figure>
       </div>
-      <div class="card">
-        <h3>Tools under policy</h3>
-        <p>Each agent version may call exactly the operations it was published with, enforced by the tool gateway with default-deny policies.</p>
+      <p class="context">A builder publishes version 2. It is built and can be tested, but nobody can invoke it yet.</p>
+      <div class="other">
+        <figure class="window">
+          <div class="bar"><span class="agent">Owner</span><span class="state live">promoting</span></div>
+<pre class="exchange"><code><span class="verb">POST</span> /v1/agents/agt_7c1e04…/deployments/
+     dep_41d9a6…/approve
+
+<span class="status">200 OK</span>
+{ "version": 2, "state": "promoting" }</code></pre>
+        </figure>
       </div>
-      <div class="card">
-        <h3>Your account, your consent</h3>
-        <p>Personal connectors such as GitHub act as the member who runs the agent. A consent link only works for the person it was created for.</p>
-      </div>
-      <div class="card">
-        <h3>Built for teams</h3>
-        <p>Workspaces with roles, scoped API keys, spend budgets, drift detection and a full audit log.</p>
-      </div>
+      <p class="second">With approval turned on, a second owner approves it. Every decision lands in the audit log.</p>
     </section>
 
-    <section class="status">
-      <h2>Where it stands</h2>
-      <ul>
-        <li><strong>Working today (API):</strong> agents, streaming test chat, sign-in, workspaces, versions, approval, publishing, rollback, API keys, budgets, connectors.</li>
-        <li><strong>In progress:</strong> response filtering and a tool kill switch.</li>
-        <li><strong>Next:</strong> a security audit, built-in tools, knowledge bases, memory, evaluations, and a web app.</li>
-      </ul>
+    <section class="piece-6" id="security" aria-labelledby="consent">
+      <h2 class="heading" id="consent">A consent link works only for the member it was made for</h2>
+      <p class="context">Personal tools act with the member's own GitHub account. If anyone else opens that member's consent link, the consent page refuses it.</p>
     </section>
 
-    <footer>
-      © 2026 Cordin AI · Open source under the
-      <a href="https://github.com/CodeGovindz/cordin-ai/blob/main/LICENSE">Apache License 2.0</a>
-    </footer>
+    <section class="piece-7" aria-label="Invoke">
+      <div class="work">
+        <figure class="window">
+          <div class="bar"><span class="agent">Support triage</span><span class="state live">v2 live</span></div>
+<pre class="exchange"><code><span class="verb">POST</span> /v1/agents/agt_7c1e04…/invoke
+Authorization: Bearer ck_9e2f…
+{ "message": "Order 4417 arrived broken." }
+
+<span class="status">200 OK</span>
+{ "version": 2, "status": "succeeded",
+  "input_tokens": 1208, "output_tokens": 164 }</code></pre>
+        </figure>
+      </div>
+      <p class="other lead">Your apps call the live version over one API.</p>
+      <p class="context">API keys are hashed at rest, limited to the agents you list, and expire. Spend budgets apply per workspace, member and key.</p>
+    </section>
+
+    <section class="piece-8" aria-label="Rollback">
+      <div class="work">
+        <figure class="window">
+          <div class="bar"><span class="agent">Support triage</span><span class="state live">v1 live</span></div>
+<pre class="exchange"><code>{ "live": "dep_0b77e3…",
+  "previous": "dep_41d9a6…" }</code></pre>
+        </figure>
+      </div>
+      <p class="context">If version 2 misbehaves, one request puts version 1 back. Versions never change after publishing, so the one you return to is the one you approved.</p>
+      <div class="action">
+        <a class="ts-button" href="https://github.com/CodeGovindz/cordin-ai">View the source</a>
+        <a class="link" href="https://www.linkedin.com/in/govind--sharma/">Contact us</a>
+      </div>
+    </section>
   </div>
+</main>
+
+<footer class="foot">
+  <span>© 2026 Cordin AI</span>
+  <a href="https://github.com/CodeGovindz/cordin-ai/blob/main/LICENSE">Apache License 2.0</a>
+  <a href="https://github.com/CodeGovindz/cordin-ai">GitHub</a>
+  <a href="https://www.linkedin.com/in/govind--sharma/">LinkedIn</a>
+</footer>
 </body>
 </html>

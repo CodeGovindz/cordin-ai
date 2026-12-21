@@ -38,3 +38,6 @@ docs/research/task-10/.state
 Thumbs.db
 docs/research/task-10b/.spike.lock
 docs/research/task-10b/.state
+
+# Design skill scratch output
+.taste-skill/
