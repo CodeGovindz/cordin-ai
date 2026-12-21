@@ -5,6 +5,7 @@
 **Build, test, approve, publish and roll back AI agents, with tools that act as the person who runs them.**
 
 [![CI](https://github.com/CodeGovindz/cordin-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/CodeGovindz/cordin-ai/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-API--first-009688?logo=fastapi&logoColor=white)
 ![AWS CDK](https://img.shields.io/badge/infra-AWS%20CDK-FF9900?logo=amazonwebservices&logoColor=white)
@@ -179,7 +180,8 @@ Please open an issue before sending a pull request.
 
 ## License
 
-No license has been chosen yet, so all rights are reserved for now.
+Cordin AI is licensed under the [Apache License, Version 2.0](LICENSE).
+Copyright 2026 Govind Sharma. See [NOTICE](NOTICE).
 
 ## Author
 
