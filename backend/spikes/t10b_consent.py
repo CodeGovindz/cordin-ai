@@ -130,7 +130,7 @@ class App:
         )
         self.api_keys = ApiKeyRepository(db, t, clock=clock)
 
-    def members(self) -> tuple[Session, Session]:
+    def members(self) -> tuple[Session, Session | None]:
         """A signed in first, B second (local dev table only; the product never scans)."""
         items = self.db.scan(
             TableName=self.cfg.dynamodb_table,
@@ -140,15 +140,15 @@ class App:
         firsts: dict[str, dict[str, Any]] = {}
         for item in sorted(items, key=lambda i: i["created_at"]["S"]):
             firsts.setdefault(item["user_sub"]["S"], item)
-        if len(firsts) != 2:
-            sys.exit(f"expected two signed-in members, found {len(firsts)}")
+        if len(firsts) not in (1, 2):
+            sys.exit(f"expected one or two signed-in members, found {len(firsts)}")
         found = []
         for item in firsts.values():
             session = self.sessions.get(item["PK"]["S"].removeprefix("SESSION#"))
             if session is None:
                 sys.exit("a session ended; sign in again")
             found.append(session)
-        return found[0], found[1]
+        return found[0], found[1] if len(found) > 1 else None
 
 
 def state() -> dict[str, Any]:
@@ -163,15 +163,15 @@ def cmd_setup(_: argparse.Namespace) -> None:
     app = App()
     a, b = app.members()
     ws = a.tenant_id
-    if b.email is None or not b.email_verified:
+    if b is not None and (b.email is None or not b.email_verified):
         sys.exit("member B needs a verified email to accept the invite")
-    if app.workspaces.membership(ws, b.user_sub) is None:
+    if b is not None and b.email and app.workspaces.membership(ws, b.user_sub) is None:
         invite = app.workspaces.create_invite(ws, b.email, Role.BUILDER, a.user_sub)
         app.workspaces.accept_invite(ws, invite.id, b.user_sub, b.email)
     entry = app.catalog.enable(ws, "github", actor=a.user_sub)
     record("github_enabled", available=entry.available, enabled=entry.enablement is not None)
     agent = app.agents.create(ws, AgentSpec.model_validate(SPEC))
-    save(workspace=ws, agent=agent.id, a=a.user_sub, b=b.user_sub)
+    save(workspace=ws, agent=agent.id, a=a.user_sub, b=b.user_sub if b else None)
     version = app.publishing.create_version(ws, agent.id, expected_revision=1, actor=a.user_sub)
     record(
         "version",
@@ -207,6 +207,8 @@ async def ask(app: App, session: Session, who: str) -> None:
     )
     text, error, calls, consent = "", None, [], []
     login: str | None = None  # from GitHub's reply itself, not the model's wording
+    fields: list[str] | None = None  # what the tool filter let through (Task 10c)
+    error_preview: str | None = None  # a failed call's message (Task 10c revocation check)
     async for event in app.runs.stream(prepared, "Who am I on GitHub?"):
         if isinstance(event, TextDelta):
             text += event.text
@@ -214,6 +216,13 @@ async def ask(app: App, session: Session, who: str) -> None:
             calls.append(event.name)
         elif isinstance(event, ToolResult):
             calls.append(f"result:{event.status}")
+            if event.status == "error":
+                error_preview = event.preview[:300]
+            try:
+                parsed = json.loads(event.preview)
+                fields = sorted(parsed) if isinstance(parsed, dict) else None
+            except ValueError:
+                pass
             found = _LOGIN_FIELD.search(event.preview)
             if found:
                 login = found.group(1)
@@ -229,8 +238,10 @@ async def ask(app: App, session: Session, who: str) -> None:
         tool_events=calls,
         consent_required=[c.connector for c in consent],
         github_returned_a_login=login is not None,
+        profile_fields=fields,
         model_named_it=login is not None and login in reply,
         model_said_connect=reply == "CONNECT",
+        error_preview=error_preview,
     )
     if login is not None:
         print(f"\nGitHub answered for {who} as: {login}\nThe agent replied: {reply[:200]}")
@@ -241,7 +252,10 @@ async def ask(app: App, session: Session, who: str) -> None:
 def cmd_ask(args: argparse.Namespace) -> None:
     app = App()
     a, b = app.members()
-    asyncio.run(ask(app, a if args.who == "A" else b, args.who))
+    who = a if args.who == "A" else b
+    if who is None:
+        sys.exit("member B has not signed in")
+    asyncio.run(ask(app, who, args.who))
 
 
 def cmd_apikey(_: argparse.Namespace) -> None:

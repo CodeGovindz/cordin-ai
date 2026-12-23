@@ -222,3 +222,54 @@ def test_query_parameters_may_use_any_safe_name() -> None:
     assert ApiKeyAuth(CredentialLocation.QUERY, "host").parameter_name == "host"
     with pytest.raises(ConnectorValidationError):
         ApiKeyAuth(CredentialLocation.QUERY, "api key")
+
+
+# Task 10c F52: the gateway fails a target whose responses use any other media type, so
+# such documents are refused at upload, before anything is created in AWS.
+def _with_response(response: dict[str, Any], **components: Any) -> dict[str, Any]:
+    doc = openapi_doc()
+    doc["paths"]["/op0"]["get"]["responses"] = {"200": response}
+    if components:
+        doc["components"] = components
+    return doc
+
+
+@pytest.mark.parametrize(
+    "media",
+    [
+        "application/json",
+        "application/json; charset=utf-8",
+        "Application/XML",
+        "multipart/form-data",
+        "application/x-www-form-urlencoded",
+    ],
+)
+def test_supported_response_media_types_are_accepted(media: str) -> None:
+    doc = _with_response({"description": "ok", "content": {media: {}}})
+    assert parse_openapi(doc, public_resolver).operations
+
+
+@pytest.mark.parametrize(
+    "media",
+    ["text/plain", "application/octet-stream", "text/html", "*/*", "application/problem+json"],
+)
+def test_unsupported_response_media_types_are_refused(media: str) -> None:
+    doc = _with_response({"description": "ok", "content": {"application/json": {}, media: {}}})
+    with pytest.raises(ConnectorValidationError) as err:
+        parse_openapi(doc, public_resolver)
+    message = str(err.value)
+    assert f"GET /op0 response 200 uses {media}" in message
+    assert "application/json" in message
+
+
+def test_media_types_of_referenced_responses_are_checked() -> None:
+    doc = _with_response(
+        {"$ref": "#/components/responses/Text"},
+        responses={"Text": {"description": "ok", "content": {"text/plain": {}}}},
+    )
+    with pytest.raises(ConnectorValidationError, match="uses text/plain"):
+        parse_openapi(doc, public_resolver)
+
+
+def test_responses_without_content_are_accepted() -> None:
+    assert parse_openapi(_with_response({"description": "no body"}), public_resolver).operations

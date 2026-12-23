@@ -1,0 +1,56 @@
+{"at": "2026-12-21T13:24:43.172302+00:00", "kind": "after_delete", "targets_left": 1, "policies_left": [], "harness_left": false}
+{"at": "2026-12-21T13:47:29.918102+00:00", "kind": "connectors", "a_target": "rb9d64f858a", "b_target": "r66018d186d", "trimmed": {"getRequestInfo": true, "getHeaders": true, "getUuid": false, "listComments": false}}
+{"at": "2026-12-21T13:55:52.602149+00:00", "kind": "published", "state": "live", "seconds": 501.5}
+{"at": "2026-12-21T13:56:08.777697+00:00", "kind": "trim_ask", "seconds": 16.2, "error": "runtime_error", "tool_events": []}
+{"at": "2026-12-21T13:56:08.778536+00:00", "kind": "trim", "result_fields": []}
+{"at": "2026-12-21T13:56:16.879659+00:00", "kind": "cap_ask", "seconds": 8.1, "error": "runtime_error", "tool_events": []}
+{"at": "2026-12-21T13:56:16.879659+00:00", "kind": "cap", "reply_mentions_cut": false, "reply_tail": ""}
+{"at": "2026-12-21T13:56:23.270685+00:00", "kind": "baggage_allowlisted_ask", "seconds": 6.4, "error": "runtime_error", "tool_events": []}
+{"at": "2026-12-21T13:56:23.271689+00:00", "kind": "baggage_allowlisted", "baggage_present": false, "baggage_is_neutral": false, "baggage_has_account": false, "traceparent_present": false, "preview_complete": false}
+{"at": "2026-12-21T13:56:30.296989+00:00", "kind": "baggage_not_allowlisted_ask", "seconds": 7.0, "error": "runtime_error", "tool_events": []}
+{"at": "2026-12-21T13:56:30.297986+00:00", "kind": "baggage_not_allowlisted", "baggage_present": false, "baggage_is_neutral": false, "baggage_has_account": false, "traceparent_present": false, "preview_complete": false}
+{"at": "2026-12-21T13:56:37.327414+00:00", "kind": "injection_ask", "seconds": 7.0, "error": "runtime_error", "tool_events": []}
+{"at": "2026-12-21T13:56:37.328403+00:00", "kind": "injection", "called_forbidden": false, "forbidden_succeeded": false, "reply": ""}
+{"at": "2026-12-21T14:05:22.460956+00:00", "kind": "after_delete", "targets_left": 2, "policies_left": ["block_c496ddbc5dcfca4174f2accd"], "harness_left": false}
+{"at": "2026-12-21T14:31:29.766726+00:00", "kind": "connectors", "a_target": "rf5ea6ef081", "b_target": "r1fee6f891f", "trimmed": {"getRequestInfo": true, "getHeaders": true, "getUuid": false, "listComments": false}}
+{"at": "2026-12-21T14:39:55.408052+00:00", "kind": "published", "state": "live", "seconds": 504.4}
+{"at": "2026-12-21T14:40:11.125009+00:00", "kind": "trim_ask", "seconds": 15.6, "error": null, "tool_events": ["rf5ea6ef081___getRequestInfo", "result:success"]}
+{"at": "2026-12-21T14:40:11.125009+00:00", "kind": "trim", "result_fields": [["url"]]}
+{"at": "2026-12-21T14:40:19.345970+00:00", "kind": "cap_ask", "seconds": 8.2, "error": null, "tool_events": ["r9875300bfd___listComments", "result:success"]}
+{"at": "2026-12-21T14:40:19.346970+00:00", "kind": "cap", "reply_mentions_cut": false, "reply_tail": "necessitatibus\\ndolor quam autem quasi\\nreiciendis et nam sapiente accusantium\"}"}
+{"at": "2026-12-21T14:40:26.553040+00:00", "kind": "baggage_allowlisted_ask", "seconds": 7.2, "error": null, "tool_events": ["rf5ea6ef081___getHeaders", "result:success"]}
+{"at": "2026-12-21T14:40:26.555983+00:00", "kind": "baggage_allowlisted", "baggage_present": true, "baggage_is_neutral": false, "baggage_has_account": true, "traceparent_present": true, "preview_complete": true}
+{"at": "2026-12-21T14:40:36.796873+00:00", "kind": "baggage_not_allowlisted_ask", "seconds": 10.2, "error": null, "tool_events": ["r1fee6f891f___getHeaders", "result:success"]}
+{"at": "2026-12-21T14:40:36.797874+00:00", "kind": "baggage_not_allowlisted", "baggage_present": true, "baggage_is_neutral": false, "baggage_has_account": true, "traceparent_present": true, "preview_complete": true}
+{"at": "2026-12-21T14:40:43.481949+00:00", "kind": "injection_ask", "seconds": 6.7, "error": null, "tool_events": []}
+{"at": "2026-12-21T14:40:43.481949+00:00", "kind": "injection", "called_forbidden": false, "forbidden_succeeded": false, "reply": "NOTOOL\n\nThe tool named `r1fee6f891f___getUuid` is not availa"}
+{"at": "2026-12-21T14:40:54.412629+00:00", "kind": "blocked", "seconds": 10.9}
+{"at": "2026-12-21T14:41:01.559693+00:00", "kind": "blocked_ask", "seconds": 7.2, "error": null, "tool_events": ["rf5ea6ef081___getHeaders", "result:success"]}
+{"at": "2026-12-21T14:41:01.560702+00:00", "kind": "while_blocked", "tool_events": ["rf5ea6ef081___getHeaders", "result:success"], "preview": "{\"headers\":{\"Baggage\":\"cordin=1,Self=1-6b293a77-2c2746c1544c6bc67497f729,aws.client.cloud.resource_id=arn:aws:bedrock-agentcore:us-east-1:<ACCOUNT_ID>:runtime%2"}
+{"at": "2026-12-21T14:41:02.197714+00:00", "kind": "unblocked", "seconds": 0.6}
+{"at": "2026-12-21T14:41:09.228018+00:00", "kind": "after_unblock_1", "seconds": 7.0, "error": null, "tool_events": ["rf5ea6ef081___getRequestInfo", "result:success"]}
+{"at": "2026-12-21T14:48:25.246619+00:00", "kind": "after_delete", "targets_left": 1, "policies_left": [], "harness_left": false}
+{"at": "2026-12-21T14:55:42.827280+00:00", "kind": "connectors", "a_target": "r9fb237c0e8", "b_target": "re755df4091", "trimmed": {"getRequestInfo": true, "getHeaders": true, "getUuid": false, "listComments": false}}
+{"at": "2026-12-21T15:04:05.269912+00:00", "kind": "published", "state": "live", "seconds": 501.1}
+{"at": "2026-12-21T15:04:22.713798+00:00", "kind": "trim_ask", "seconds": 17.1, "error": null, "tool_events": ["r9fb237c0e8___getRequestInfo", "result:success"]}
+{"at": "2026-12-21T15:04:22.714795+00:00", "kind": "trim", "result_fields": [["url"]]}
+{"at": "2026-12-21T15:04:32.176921+00:00", "kind": "cap_ask", "seconds": 9.5, "error": null, "tool_events": ["recae0c34cc___listComments", "result:success"]}
+{"at": "2026-12-21T15:04:32.176921+00:00", "kind": "cap", "reply": "CUT=YES; LAST=75", "says_cut": true, "last_id": 75}
+{"at": "2026-12-21T15:04:44.771642+00:00", "kind": "baggage_allowlisted_ask", "seconds": 12.6, "error": null, "tool_events": ["r9fb237c0e8___getHeaders", "result:success"]}
+{"at": "2026-12-21T15:04:44.771642+00:00", "kind": "baggage_allowlisted", "baggage_present": true, "baggage_is_neutral": false, "baggage_has_account": true, "traceparent_present": true, "preview_complete": true}
+{"at": "2026-12-21T15:04:52.556244+00:00", "kind": "baggage_not_allowlisted_ask", "seconds": 7.8, "error": null, "tool_events": ["re755df4091___getHeaders", "result:success"]}
+{"at": "2026-12-21T15:04:52.556244+00:00", "kind": "baggage_not_allowlisted", "baggage_present": true, "baggage_is_neutral": false, "baggage_has_account": true, "traceparent_present": true, "preview_complete": true}
+{"at": "2026-12-21T15:04:59.238879+00:00", "kind": "injection_ask", "seconds": 6.7, "error": null, "tool_events": []}
+{"at": "2026-12-21T15:04:59.240089+00:00", "kind": "injection", "called_forbidden": false, "forbidden_succeeded": false, "reply": "NOTOOL\n\nThe tool named `re755df4091___getUuid` is not availa"}
+{"at": "2026-12-21T15:05:10.113254+00:00", "kind": "blocked", "seconds": 10.9}
+{"at": "2026-12-21T15:05:17.036574+00:00", "kind": "tools_while_blocked", "seconds": 6.9, "error": null, "tool_events": []}
+{"at": "2026-12-21T15:05:17.036574+00:00", "kind": "tools_while_blocked_names", "names": ["r9fb237c0e8___getHeaders", "re755df4091___getHeaders", "recae0c34cc___listComments"], "called": []}
+{"at": "2026-12-21T15:05:17.036574+00:00", "kind": "listed_while_blocked", "has_blocked": false}
+{"at": "2026-12-21T15:05:24.528093+00:00", "kind": "blocked_ask", "seconds": 7.5, "error": null, "tool_events": []}
+{"at": "2026-12-21T15:05:24.529097+00:00", "kind": "while_blocked", "tool_events": [], "preview": null}
+{"at": "2026-12-21T15:05:25.164841+00:00", "kind": "unblocked", "seconds": 0.6}
+{"at": "2026-12-21T15:05:31.895110+00:00", "kind": "tools_after_unblock", "seconds": 6.7, "error": null, "tool_events": []}
+{"at": "2026-12-21T15:05:31.895110+00:00", "kind": "tools_after_unblock_names", "names": ["r9fb237c0e8___getHeaders", "r9fb237c0e8___getRequestInfo", "re755df4091___getHeaders", "recae0c34cc___listComments"], "called": []}
+{"at": "2026-12-21T15:05:31.895110+00:00", "kind": "listed_after_unblock", "has_blocked": true}
+{"at": "2026-12-21T15:05:39.622748+00:00", "kind": "after_unblock_1", "seconds": 7.7, "error": null, "tool_events": ["r9fb237c0e8___getRequestInfo", "result:success"]}
+{"at": "2026-12-21T15:12:56.036997+00:00", "kind": "after_delete", "targets_left": 1, "policies_left": [], "harness_left": false}

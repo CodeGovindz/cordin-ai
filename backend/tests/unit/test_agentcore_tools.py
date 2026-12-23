@@ -585,3 +585,40 @@ def test_a_candidate_awaiting_approval_is_not_checked_for_an_endpoint(
         update={"state": DeploymentState.AWAITING_APPROVAL}
     )
     assert b.drift(record, [(waiting, v)]) == []
+
+
+def test_a_block_is_created_replaced_and_removed_by_name(
+    control: ToolControl, secrets: FakeSecrets
+) -> None:
+    t = tools(control, secrets)
+    first = 'forbid(principal, action in [AgentCore::Action::"r0___a"], resource == x);'
+    second = first.replace("r0___a", "r0___b")
+    t.put_block("block_x", first, "kill switch")
+    t.put_block("block_x", first, "kill switch")  # same statement: nothing to do
+    t.put_block("block_x", second, "kill switch")
+    assert len(control.named("create_policy")) == 1
+    assert len(control.named("update_policy")) == 1
+    t.remove_block("block_x")
+    t.remove_block("block_x")
+    assert control.policies == {}
+
+
+def test_blocks_skip_semantic_checks_while_version_permits_keep_them(
+    control: ToolControl, secrets: FakeSecrets
+) -> None:
+    """A kill switch is "Overly Restrictive" by design (Task 10c F54)."""
+    t = tools(control, secrets)
+    first = 'forbid(principal, action in [AgentCore::Action::"r0___a"], resource == x);'
+    t.put_block("block_x", first, "kill switch")
+    t.put_block("block_x", first.replace("r0___a", "r0___b"), "kill switch")
+    t.put_policy("cordin_dev_x_v1", "permit(principal, action, resource);", "v1", "token-v1")
+    modes = {
+        (name, kw["name"] if "name" in kw else kw["policyId"]): kw["validationMode"]
+        for name, kw in control.calls
+        if name in ("create_policy", "update_policy")
+    }
+    assert [m for (_, who), m in modes.items() if who.startswith("block_x")] == [
+        "IGNORE_ALL_FINDINGS",
+        "IGNORE_ALL_FINDINGS",
+    ]
+    assert modes[("create_policy", "cordin_dev_x_v1")] == "FAIL_ON_ANY_FINDINGS"

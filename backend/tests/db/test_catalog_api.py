@@ -102,7 +102,7 @@ def test_owners_turn_it_on_and_it_is_audited(owner: SignedIn, app: FastAPI) -> N
     assert (body["enabled"], body["enabled_by"]) == (True, owner.sub)
     assert again["enabled_at"] == body["enabled_at"]
     backend: FakeUserTools = app.state.catalog._backend
-    assert backend.targets == {"githubv1": "U000000000"}
+    assert backend.targets == {"githubv2": "U000000000"}
     assert [e["action"] for e in audit(owner)].count("catalog.enabled") == 1
 
 
@@ -174,7 +174,7 @@ def test_a_version_pins_the_catalog_version(owner: SignedIn) -> None:
         "gateway": "user",
         "connector_id": "github",
         "revision": GITHUB.version,
-        "target_name": "githubv1",
+        "target_name": "githubv2",
         "target_id": "U000000000",
         "schema_sha256": GITHUB.schema_sha256,
         "operations": ["getAuthenticatedUser"],

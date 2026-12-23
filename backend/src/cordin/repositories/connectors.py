@@ -149,6 +149,8 @@ class ConnectorRepository:
             credential_provider_arn=_opt(item, "credential_provider_arn"),
             secret_arn=_opt(item, "secret_arn"),
             deleting=item.get("deleting", {}).get("BOOL", False),
+            blocked_all=item.get("blocked_all", {}).get("BOOL", False),
+            blocked_operations=tuple(sorted(item.get("blocked_operations", {}).get("SS", []))),
         )
 
     @staticmethod
@@ -168,6 +170,7 @@ class ConnectorRepository:
                             "method": _s(o.method),
                             "path": _s(o.path),
                             "summary": _s(o.summary),
+                            "has_response_schema": {"BOOL": o.has_response_schema},
                         }
                     }
                     for o in r.operations
@@ -194,6 +197,7 @@ class ConnectorRepository:
                     method=o["M"]["method"]["S"],
                     path=o["M"]["path"]["S"],
                     summary=o["M"]["summary"]["S"],
+                    has_response_schema=o["M"].get("has_response_schema", {}).get("BOOL", False),
                 )
                 for o in item["operations"]["L"]
             ),
@@ -541,6 +545,53 @@ class ConnectorRepository:
                 self._audit(tenant_id, AuditAction.CONNECTOR_KEY_CHANGED, actor, connector_id, {})
             )
         self._transact(items)
+
+    def set_blocked(
+        self,
+        tenant_id: str,
+        connector_id: str,
+        *,
+        blocked_all: bool,
+        operations: "builtins.list[str]",
+        actor: str,
+    ) -> None:
+        """Record the kill switch (the Cedar policy is written first), with its audit."""
+        blocked = blocked_all or bool(operations)
+        values: dict[str, AttributeValueTypeDef] = {
+            ":all": {"BOOL": blocked_all},
+            ":now": _s(self._clock().isoformat()),
+        }
+        update = "SET blocked_all = :all, updated_at = :now"
+        if operations:
+            update += ", blocked_operations = :ops"
+            values[":ops"] = {"SS": sorted(set(operations))}
+        else:
+            update += " REMOVE blocked_operations"
+        details: dict[str, DetailValue] = {
+            "all": blocked_all,
+            "operations": ",".join(sorted(operations)),
+        }
+        self._transact(
+            [
+                {
+                    "Update": {
+                        "TableName": self._table,
+                        "Key": self._key(tenant_id, connector_id),
+                        "UpdateExpression": update,
+                        "ConditionExpression": "attribute_exists(#pk)",
+                        "ExpressionAttributeNames": {"#pk": PK},
+                        "ExpressionAttributeValues": values,
+                    }
+                },
+                self._audit(
+                    tenant_id,
+                    AuditAction.CONNECTOR_BLOCKED if blocked else AuditAction.CONNECTOR_UNBLOCKED,
+                    actor,
+                    connector_id,
+                    details if blocked else {},
+                ),
+            ]
+        )
 
     def mark_deleting(self, connector: Connector, *, actor: str) -> None:
         """Deletion starts: no version can pin the connector from now on. The AWS

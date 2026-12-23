@@ -8,6 +8,8 @@ import pytest
 from cordin.domain.compiler import (
     MAX_POLICY_STATEMENT,
     assumed_role_arn,
+    block_policy_name,
+    block_policy_statement,
     create_request,
     role_policy,
     tool_policy_name,
@@ -153,3 +155,17 @@ def test_policy_names_fit_the_limit() -> None:
     name = tool_policy_name("cordin_dev_0123456789abcdef01234567", 999_999)
     assert name == "cordin_dev_0123456789abcdef01234567_v999999"
     assert len(name) <= 48
+
+
+def test_a_block_forbids_the_actions_to_every_caller() -> None:
+    statement = block_policy_statement(
+        gateway_arn=GATEWAY, actions=["r0123456789___getItem", "rabcdefabcd___getItem"]
+    )
+    assert statement.startswith("forbid(\n  principal,\n")
+    assert '"r0123456789___getItem"' in statement
+    assert f'resource == AgentCore::Gateway::"{GATEWAY}"' in statement
+    assert block_policy_name("con_" + "a" * 24) == "block_" + "a" * 24
+    with pytest.raises(ValueError, match="at least one"):
+        block_policy_statement(gateway_arn=GATEWAY, actions=[])
+    with pytest.raises(ValueError, match="unexpected"):
+        block_policy_statement(gateway_arn=GATEWAY, actions=['x"]; permit(principal'])

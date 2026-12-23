@@ -51,6 +51,14 @@ _FORBIDDEN_HEADERS: Final = frozenset(
     {"host", "content-length", "transfer-encoding", "connection", "cookie", "x-amz-date"}
 )
 _PARAMETER_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Response media types the gateway accepts in an OpenAPI target. Anything else makes it
+# fail the target after creation (Task 10c F52), so it is refused at upload instead.
+GATEWAY_RESPONSE_MEDIA_TYPES: Final = (
+    "application/json",
+    "application/xml",
+    "multipart/form-data",
+    "application/x-www-form-urlencoded",
+)
 
 Resolver = Callable[[str], Iterable[str]]  # host -> IP addresses
 
@@ -108,6 +116,26 @@ class Operation:
     method: str
     path: str
     summary: str
+    # A 2xx JSON response schema is declared, so the tool filter keeps only its fields
+    # (Task 10c). Without one, results are only capped at 20 KB.
+    has_response_schema: bool = False
+
+
+_RESPONSE_STATUSES: Final = ("200", "201", "2XX", "default")
+
+
+def declares_response_schema(operation: dict[str, Any]) -> bool:
+    """The same rule the tool-filter interceptor uses (infra/lambda/tool_filter)."""
+    responses = operation.get("responses") or {}
+    if not isinstance(responses, dict):
+        return False
+    for status in _RESPONSE_STATUSES:
+        content = (responses.get(status) or {}).get("content") or {}
+        for media, body in content.items():
+            json_media = str(media).split(";")[0].strip().endswith("json")
+            if json_media and isinstance(body, dict) and "schema" in body:
+                return True
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +152,17 @@ class Connector:
     credential_provider_arn: str | None = None
     secret_arn: str | None = None
     deleting: bool = False  # deletion started; repeating DELETE finishes it
+    # Kill switch (Task 10c): a Cedar `forbid` on these operations of every revision, for
+    # every agent version at once. `blocked_all` also covers operations of later revisions.
+    blocked_all: bool = False
+    blocked_operations: tuple[str, ...] = ()
+
+    @property
+    def blocked(self) -> bool:
+        return self.blocked_all or bool(self.blocked_operations)
+
+    def blocks(self, operation_id: str) -> bool:
+        return self.blocked_all or operation_id in self.blocked_operations
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +283,36 @@ def _local_refs_only(node: Any) -> None:
             _local_refs_only(value)
 
 
+def _check_response_media(document: dict[str, Any], op: dict[str, Any], where: str) -> None:
+    """Refuse response media types the gateway does not support, naming the first one."""
+    responses = op.get("responses")
+    if not isinstance(responses, dict):
+        return
+    for status, response in responses.items():
+        if isinstance(response, dict) and isinstance(response.get("$ref"), str):
+            response = _local_ref(document, response["$ref"])
+        content = response.get("content") if isinstance(response, dict) else None
+        if not isinstance(content, dict):
+            continue
+        for media in content:
+            base = str(media).split(";")[0].strip().lower()
+            if base not in GATEWAY_RESPONSE_MEDIA_TYPES:
+                raise ConnectorValidationError(
+                    f"{where} response {status} uses {media}; the tool gateway supports "
+                    f"only {', '.join(GATEWAY_RESPONSE_MEDIA_TYPES)}"
+                )
+
+
+def _local_ref(document: dict[str, Any], ref: str) -> Any:
+    """Follow a local `#/a/b` reference; an unresolvable one yields None."""
+    node: Any = document
+    for part in ref.removeprefix("#/").split("/"):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part.replace("~1", "/").replace("~0", "~"))
+    return node
+
+
 def parse_openapi(document: Any, resolve: Resolver = _system_resolver) -> ParsedSchema:
     """Validate an uploaded OpenAPI 3 document and list its operations."""
     if not isinstance(document, dict):
@@ -284,8 +353,17 @@ def parse_openapi(document: Any, resolve: Resolver = _system_resolver) -> Parsed
                     f"{method.upper()} {path} needs an operationId of letters and digits, "
                     f"single underscores between them, at most {MAX_OPERATION_ID} characters"
                 )
+            _check_response_media(document, op, f"{method.upper()} {path}")
             summary = op.get("summary") or op.get("description") or ""
-            operations.append(Operation(op_id, method.upper(), path, str(summary)[:200]))
+            operations.append(
+                Operation(
+                    op_id,
+                    method.upper(),
+                    path,
+                    str(summary)[:200],
+                    has_response_schema=declares_response_schema(op),
+                )
+            )
     if not operations:
         raise ConnectorValidationError("the schema has no operations")
     if len(operations) > MAX_OPERATIONS:

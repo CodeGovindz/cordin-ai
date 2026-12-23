@@ -386,5 +386,34 @@ def tool_policy_statement(
     return statement
 
 
+def block_policy_name(connector_id: str) -> str:
+    """`block_<24 hex>`: one kill-switch policy per connector (Task 10c)."""
+    name = f"block_{connector_id.removeprefix('con_')}"
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", name):
+        raise ValueError(f"policy name {name!r} is not valid")
+    return name
+
+
+def block_policy_statement(*, gateway_arn: str, actions: Sequence[str]) -> str:
+    """Forbid these tools to every caller of the gateway. `forbid` wins over every
+    `permit`, so this holds for every agent version at once (ADR-0005 decision 3)."""
+    if not actions:
+        raise ValueError("a block needs at least one operation")
+    for value in (gateway_arn, *actions):
+        if not _CEDAR_SAFE_RE.fullmatch(value):
+            raise ValueError(f"unexpected characters in {value!r}")
+    listed = ",\n    ".join(f'AgentCore::Action::"{a}"' for a in sorted(set(actions)))
+    statement = (
+        "forbid(\n"
+        "  principal,\n"
+        f"  action in [\n    {listed}\n  ],\n"
+        f'  resource == AgentCore::Gateway::"{gateway_arn}"\n'
+        ");"
+    )
+    if len(statement) > MAX_POLICY_STATEMENT:
+        raise ValueError("the block policy is longer than AgentCore allows")
+    return statement
+
+
 def statement_sha256(statement: str) -> str:
     return hashlib.sha256(statement.encode()).hexdigest()

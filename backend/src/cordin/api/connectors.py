@@ -6,6 +6,8 @@
     POST   /v1/workspaces/{ws}/connectors/{id}/revisions      owner     new schema
     PUT    /v1/workspaces/{ws}/connectors/{id}/key            owner     new API key
     DELETE /v1/workspaces/{ws}/connectors/{id}                owner     refused while in use
+    PUT    /v1/workspaces/{ws}/connectors/{id}/block          owner     kill switch (Task 10c)
+    DELETE /v1/workspaces/{ws}/connectors/{id}/block          owner     lift it
 
 The schema is an OpenAPI 3.0 or 3.1 JSON document, uploaded in the request (never
 fetched). The API key is write-only: no response ever contains it.
@@ -85,6 +87,16 @@ class ReviseRequest(BaseModel):
     openapi: Schema
 
 
+class BlockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operations: list[str] | None = Field(
+        default=None,
+        max_length=20,
+        description="Operations to stop; omit or null to stop every operation, including "
+        "those of later revisions",
+    )
+
+
 class KeyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     api_key: ApiKey
@@ -95,6 +107,10 @@ class OperationView(BaseModel):
     method: str
     path: str
     summary: str
+    trimmed: bool = Field(
+        description="Results keep only the fields its response schema declares; otherwise "
+        "they are only capped at 20 KB"
+    )
 
 
 class RevisionView(BaseModel):
@@ -104,6 +120,7 @@ class RevisionView(BaseModel):
     server_url: str
     schema_sha256: str
     operations: list[OperationView]
+    warnings: list[str]
     created_by: str
     created_at: datetime
 
@@ -117,9 +134,19 @@ class RevisionView(BaseModel):
             schema_sha256=r.schema_sha256,
             operations=[
                 OperationView(
-                    operation_id=o.operation_id, method=o.method, path=o.path, summary=o.summary
+                    operation_id=o.operation_id,
+                    method=o.method,
+                    path=o.path,
+                    summary=o.summary,
+                    trimmed=o.has_response_schema,
                 )
                 for o in r.operations
+            ],
+            warnings=[
+                f"{o.operation_id} declares no JSON response schema: its results are passed "
+                "to the model whole, up to 20 KB."
+                for o in r.operations
+                if not o.has_response_schema
             ],
             created_by=r.created_by,
             created_at=r.created_at,
@@ -134,6 +161,8 @@ class ConnectorView(BaseModel):
     has_key: bool
     current_revision: int = Field(description="The revision new versions pin; 0 if none is ready")
     deleting: bool
+    blocked_all: bool = Field(description="Every operation is stopped (kill switch)")
+    blocked_operations: list[str] = Field(description="Operations stopped (kill switch)")
     created_by: str
     created_at: datetime
     updated_at: datetime
@@ -155,6 +184,8 @@ class ConnectorView(BaseModel):
             has_key=c.credential_provider_arn is not None,
             current_revision=c.current_revision,
             deleting=c.deleting,
+            blocked_all=c.blocked_all,
+            blocked_operations=list(c.blocked_operations),
             created_by=c.created_by,
             created_at=c.created_at,
             updated_at=c.updated_at,
@@ -267,3 +298,29 @@ async def delete_connector(connector_id: ConnectorId, request: Request, access: 
             access.workspace_id, connector_id, actor=access.session.user_sub
         )
     )
+
+
+@router.put("/v1/workspaces/{workspace_id}/connectors/{connector_id}/block", responses=_errors)
+async def block_connector(
+    connector_id: ConnectorId, body: BlockRequest, request: Request, access: Manager
+) -> ConnectorView:
+    """Stop operations for every agent version at once, effective in about 10 s. A
+    blocked call fails as a denied tool call; the agent keeps running."""
+    connector = await anyio.to_thread.run_sync(
+        lambda: _service(request).block(
+            access.workspace_id, connector_id, body.operations, actor=access.session.user_sub
+        )
+    )
+    return ConnectorView.of(connector)
+
+
+@router.delete("/v1/workspaces/{workspace_id}/connectors/{connector_id}/block", responses=_errors)
+async def unblock_connector(
+    connector_id: ConnectorId, request: Request, access: Manager
+) -> ConnectorView:
+    connector = await anyio.to_thread.run_sync(
+        lambda: _service(request).unblock(
+            access.workspace_id, connector_id, actor=access.session.user_sub
+        )
+    )
+    return ConnectorView.of(connector)

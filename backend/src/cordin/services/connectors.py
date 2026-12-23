@@ -15,12 +15,14 @@ A connector that such a deployment uses cannot be deleted.
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Protocol
 
 from cordin.core.errors import AppError, ConflictError, ServiceBusyError
 from cordin.domain.agents import ToolRef
+from cordin.domain.compiler import block_policy_name, block_policy_statement
 from cordin.domain.connectors import (
     ApiKeyAuth,
     Connector,
@@ -32,6 +34,7 @@ from cordin.domain.connectors import (
     new_connector_id,
     new_target_name,
     parse_openapi,
+    tool_action,
 )
 from cordin.domain.lifecycle import PinnedTool
 from cordin.integrations.agentcore_tools import Credential, ToolBackendError
@@ -96,6 +99,13 @@ class ToolBackend(Protocol):
     ) -> str: ...
 
     def delete_target(self, target_name: str) -> None: ...
+
+    @property
+    def gateway_arn(self) -> str: ...
+
+    def put_block(self, name: str, statement: str, description: str) -> None: ...
+
+    def remove_block(self, name: str) -> None: ...
 
 
 class ConnectorService:
@@ -200,6 +210,8 @@ class ConnectorService:
         revision = self._new_revision(connector, latest + 1, parsed, actor, self._clock())
         self._repo.add_revision(connector, revision, parsed.canonical, actor=actor)
         self._build(backend, connector, revision, parsed.canonical, self._credential(connector))
+        if connector.blocked:  # the new revision's operations are blocked too
+            self._write_block(backend, connector, self._repo.revisions(tenant_id, connector_id))
         self.prune(tenant_id, connector_id)
         return self._repo.get(tenant_id, connector_id)
 
@@ -232,6 +244,7 @@ class ConnectorService:
         for pin in pins:
             self._lifecycle.archive_version(tenant_id, pin.agent_id, pin.version)
         revisions = self._repo.revisions(tenant_id, connector_id)
+        backend.remove_block(block_policy_name(connector_id))  # before its targets go
         for revision in revisions:
             backend.delete_target(revision.target_name)
         if connector.auth is not None:
@@ -249,9 +262,15 @@ class ConnectorService:
         connector = self._repo.get(tenant_id, connector_id)
         pins = self._repo.pins(tenant_id, connector_id)
         used = {p.revision for p in self._in_use(tenant_id, pins)}
-        for revision in self._repo.revisions(tenant_id, connector_id):
-            if revision.number >= connector.current_revision or revision.number in used:
-                continue
+        revisions = self._repo.revisions(tenant_id, connector_id)
+        doomed = [
+            r for r in revisions if r.number < connector.current_revision and r.number not in used
+        ]
+        if doomed and connector.blocked:
+            # The block must stop naming tools before their targets are deleted.
+            kept = [r for r in revisions if r not in doomed]
+            self._write_block(backend, connector, kept)
+        for revision in doomed:
             stale = [p for p in pins if p.revision == revision.number]
             for pin in stale:
                 self._lifecycle.archive_version(tenant_id, pin.agent_id, pin.version)
@@ -263,6 +282,82 @@ class ConnectorService:
                 "pruned connector revision",
                 extra={"connector_id": connector_id, "revision": revision.number},
             )
+
+    # ------------------------------------------------------------------ kill switch
+
+    def block(
+        self,
+        tenant_id: str,
+        connector_id: str,
+        operations: Sequence[str] | None,
+        *,
+        actor: str,
+    ) -> Connector:
+        """Stop the given operations (all, if None) for every agent version at once,
+        until `unblock`. A Cedar `forbid` on the tool gateway; about 10 s to apply."""
+        backend = self._need_backend()
+        connector = self._active(tenant_id, connector_id)
+        revisions = self._repo.revisions(tenant_id, connector_id)
+        known = {o.operation_id for r in revisions for o in r.operations}
+        chosen = sorted(set(operations or ()))
+        if operations is not None:
+            if not chosen:
+                raise InvalidConnectorError("name at least one operation, or block them all")
+            missing = [op for op in chosen if op not in known]
+            if missing:
+                raise InvalidConnectorError("the connector has no operation " + ", ".join(missing))
+        updated = replace(
+            connector, blocked_all=operations is None, blocked_operations=tuple(chosen)
+        )
+        self._write_block(backend, updated, revisions)
+        self._repo.set_blocked(
+            tenant_id,
+            connector_id,
+            blocked_all=updated.blocked_all,
+            operations=chosen,
+            actor=actor,
+        )
+        return self._repo.get(tenant_id, connector_id)
+
+    def unblock(self, tenant_id: str, connector_id: str, *, actor: str) -> Connector:
+        backend = self._need_backend()
+        connector = self._active(tenant_id, connector_id)
+        if not connector.blocked:
+            return connector
+        try:
+            backend.remove_block(block_policy_name(connector_id))
+        except ToolBackendError as exc:
+            raise ConnectorBuildError(str(exc)) from None
+        self._repo.set_blocked(
+            tenant_id, connector_id, blocked_all=False, operations=[], actor=actor
+        )
+        return self._repo.get(tenant_id, connector_id)
+
+    @staticmethod
+    def _write_block(
+        backend: ToolBackend, connector: Connector, revisions: Sequence[ConnectorRevision]
+    ) -> None:
+        """The kill-switch policy for the connector's ready revisions. Only ready ones:
+        the actions of a revision without a target do not exist in Cedar."""
+        name = block_policy_name(connector.id)
+        actions = [
+            tool_action(r.target_name, o.operation_id)
+            for r in revisions
+            if r.status is RevisionStatus.READY
+            for o in r.operations
+            if connector.blocks(o.operation_id)
+        ]
+        try:
+            if not actions:
+                backend.remove_block(name)
+                return
+            backend.put_block(
+                name,
+                block_policy_statement(gateway_arn=backend.gateway_arn, actions=actions),
+                f"Kill switch for Cordin connector {connector.id}",
+            )
+        except ToolBackendError as exc:
+            raise ConnectorBuildError(f"The gateway refused the block: {exc}") from None
 
     # ------------------------------------------------------------------ pinning
 

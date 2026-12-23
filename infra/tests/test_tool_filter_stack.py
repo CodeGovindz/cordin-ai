@@ -1,0 +1,61 @@
+"""ToolFilterStack and its wiring into both tool gateways (Task 10c)."""
+
+import json
+from typing import Any
+
+import aws_cdk as cdk
+import pytest
+from aws_cdk.assertions import Template
+
+from cordin_infra.auth_stack import AuthStack
+from cordin_infra.config import DEV, REGION
+from cordin_infra.tool_filter_stack import ToolFilterStack
+from cordin_infra.tools_stack import ToolsStack
+from cordin_infra.user_tools_stack import UserToolsStack
+
+
+@pytest.fixture(scope="module")
+def templates() -> dict[str, Template]:
+    app = cdk.App()
+    env = cdk.Environment(region=REGION)
+    auth = AuthStack(app, "t-auth", stage=DEV, env=env)
+    flt = ToolFilterStack(app, "t-filter", stage=DEV, env=env)
+    tools = ToolsStack(app, "t-tools", stage=DEV, tool_filter=flt.function, env=env)
+    user = UserToolsStack(app, "t-user", stage=DEV, auth=auth, tool_filter=flt.function, env=env)
+    return {
+        n: Template.from_stack(s) for n, s in (("filter", flt), ("tools", tools), ("user", user))
+    }
+
+
+def test_the_function_reads_only_tool_gateways_and_never_gets_headers(
+    templates: dict[str, Template],
+) -> None:
+    (fn,) = templates["filter"].find_resources("AWS::Lambda::Function").values()
+    env = fn["Properties"]["Environment"]["Variables"]
+    assert env["GATEWAY_NAMES"] == "cordin-dev-tools,cordin-dev-user-tools"
+    assert env["MAX_RESULT_BYTES"] == "20000"
+    (policy,) = templates["filter"].find_resources("AWS::IAM::Policy").values()
+    statements = {s["Sid"]: s for s in policy["Properties"]["PolicyDocument"]["Statement"]}
+    assert set(statements) == {"ListGateways", "ReadTargets", "OwnLogs"}
+    text = json.dumps(statements)
+    for forbidden in ("secretsmanager:", "GetResource", "Invoke", "dynamodb:", "s3:", '"*"'):
+        assert forbidden not in text
+
+
+@pytest.mark.parametrize("stack", ["tools", "user"])
+def test_both_gateways_run_it_on_requests_and_responses(
+    templates: dict[str, Template], stack: str
+) -> None:
+    (gateway,) = templates[stack].find_resources("AWS::BedrockAgentCore::Gateway").values()
+    [config] = gateway["Properties"]["InterceptorConfigurations"]
+    assert config["InterceptionPoints"] == ["REQUEST", "RESPONSE"]
+    assert config["InputConfiguration"] == {"PassRequestHeaders": False}  # never sees tokens
+    policies: list[dict[str, Any]] = [
+        s
+        for p in templates[stack].find_resources("AWS::IAM::Policy").values()
+        for s in p["Properties"]["PolicyDocument"]["Statement"]
+    ]
+    assert any(
+        s["Action"] == "lambda:InvokeFunction" or "lambda:InvokeFunction" in s["Action"]
+        for s in policies
+    )

@@ -65,24 +65,79 @@ _PER_PAGE: Final = {
     "description": "Results per page, at most 30",
     "schema": {"type": "integer", "minimum": 1, "maximum": 30, "default": 10},
 }
-_OK: Final = {"200": {"description": "OK", "content": {"application/json": {}}}}
+
+
+def _ok(schema: dict[str, Any]) -> dict[str, Any]:
+    return {"200": {"description": "OK", "content": {"application/json": {"schema": schema}}}}
+
+
+def _ref(name: str) -> dict[str, str]:
+    return {"$ref": f"#/components/schemas/{name}"}
+
+
+def _props(*names: str, **typed: Any) -> dict[str, Any]:
+    props: dict[str, Any] = {n: {"type": "string"} for n in names}
+    return {"type": "object", "properties": {**props, **typed}}
+
+
+# What the model sees of each GitHub response (Task 10c): the tool filter drops every
+# field not listed, such as a profile's plan, email and private repository counts.
+_SCHEMAS: Final[dict[str, Any]] = {
+    "User": _props(
+        "login",
+        "name",
+        "html_url",
+        "created_at",
+        public_repos={"type": "integer"},
+        followers={"type": "integer"},
+        following={"type": "integer"},
+    ),
+    "Repository": _props(
+        "name",
+        "full_name",
+        "description",
+        "html_url",
+        "language",
+        "updated_at",
+        private={"type": "boolean"},
+        stargazers_count={"type": "integer"},
+        open_issues_count={"type": "integer"},
+    ),
+    "Issue": _props(
+        "title",
+        "state",
+        "html_url",
+        "body",
+        "created_at",
+        "updated_at",
+        number={"type": "integer"},
+        comments={"type": "integer"},
+        user={"type": "object", "properties": {"login": {"type": "string"}}},
+        labels={
+            "type": "array",
+            "items": {"type": "object", "properties": {"name": {"type": "string"}}},
+        },
+    ),
+}
 
 _GITHUB_DOC: Final[dict[str, Any]] = {
     "openapi": "3.0.3",
     "info": {"title": "GitHub", "version": "1"},
     "servers": [{"url": "https://api.github.com"}],
+    "components": {"schemas": _SCHEMAS},
     "paths": {
         "/user": {
             "get": {
                 "operationId": "getAuthenticatedUser",
                 "summary": "The signed-in GitHub user's public profile",
-                "responses": _OK,
+                "responses": _ok(_ref("User")),
             }
         },
         "/user/repos": {
             "get": {
                 "operationId": "listMyRepositories",
                 "summary": "Repositories of the signed-in GitHub user",
+                "responses": _ok({"type": "array", "items": _ref("Repository")}),
                 "parameters": [
                     _PER_PAGE,
                     {
@@ -95,13 +150,13 @@ _GITHUB_DOC: Final[dict[str, Any]] = {
                         },
                     },
                 ],
-                "responses": _OK,
             }
         },
         "/repos/{owner}/{repo}/issues": {
             "get": {
                 "operationId": "listRepositoryIssues",
                 "summary": "Issues of a repository",
+                "responses": _ok({"type": "array", "items": _ref("Issue")}),
                 "parameters": [
                     *_repo_params(),
                     {
@@ -112,13 +167,13 @@ _GITHUB_DOC: Final[dict[str, Any]] = {
                     },
                     _PER_PAGE,
                 ],
-                "responses": _OK,
             }
         },
         "/repos/{owner}/{repo}/issues/{issue_number}": {
             "get": {
                 "operationId": "getIssue",
                 "summary": "One issue of a repository",
+                "responses": _ok(_ref("Issue")),
                 "parameters": [
                     *_repo_params(),
                     {
@@ -128,7 +183,6 @@ _GITHUB_DOC: Final[dict[str, Any]] = {
                         "schema": {"type": "integer"},
                     },
                 ],
-                "responses": _OK,
             }
         },
     },
@@ -138,16 +192,39 @@ GITHUB: Final = CatalogConnector(
     id="github",
     name="GitHub",
     description="Read your GitHub profile, repositories and issues (read-only).",
-    version=1,
+    # v2 (Task 10c): declared response fields, so results are trimmed. v1 had none.
+    version=2,
     scopes=("read:user",),
     document=MappingProxyType(_GITHUB_DOC),
     operations=(
-        Operation("getAuthenticatedUser", "GET", "/user", "The signed-in GitHub user's profile"),
-        Operation("listMyRepositories", "GET", "/user/repos", "Your repositories"),
         Operation(
-            "listRepositoryIssues", "GET", "/repos/{owner}/{repo}/issues", "Issues of a repo"
+            "getAuthenticatedUser",
+            "GET",
+            "/user",
+            "The signed-in GitHub user's profile",
+            has_response_schema=True,
         ),
-        Operation("getIssue", "GET", "/repos/{owner}/{repo}/issues/{issue_number}", "One issue"),
+        Operation(
+            "listMyRepositories",
+            "GET",
+            "/user/repos",
+            "Your repositories",
+            has_response_schema=True,
+        ),
+        Operation(
+            "listRepositoryIssues",
+            "GET",
+            "/repos/{owner}/{repo}/issues",
+            "Issues of a repo",
+            has_response_schema=True,
+        ),
+        Operation(
+            "getIssue",
+            "GET",
+            "/repos/{owner}/{repo}/issues/{issue_number}",
+            "One issue",
+            has_response_schema=True,
+        ),
     ),
 )
 

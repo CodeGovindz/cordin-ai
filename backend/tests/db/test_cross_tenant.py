@@ -305,6 +305,14 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}"),
         connector_in_own_workspace("DELETE"),
     ),
+    ("PUT", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/block"): both(
+        via_path("PUT", "/v1/workspaces/{ws}/connectors/{connector}/block", json={}),
+        connector_in_own_workspace("PUT", "/block", json={}),
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/block"): both(
+        via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}/block"),
+        connector_in_own_workspace("DELETE", "/block"),
+    ),
     ("GET", "/v1/workspaces/{workspace_id}/catalog"): via_path(
         "GET", "/v1/workspaces/{ws}/catalog"
     ),
@@ -402,6 +410,7 @@ def test_nothing_of_the_victim_changed(victim: Victim, outsider: TestClient) -> 
         f"/v1/workspaces/{victim.workspace_id}/connectors/{victim.connector_id}"
     ).json()
     assert (connector["current_revision"], connector["deleting"]) == (1, False)
+    assert (connector["blocked_all"], connector["blocked_operations"]) == (False, [])
     assert [r["number"] for r in connector["revisions"]] == [1]
     app: FastAPI = owner.app  # type: ignore[assignment]
     tools = app.state.connectors._backend  # the FakeTools behind this app

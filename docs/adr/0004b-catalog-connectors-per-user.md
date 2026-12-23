@@ -93,8 +93,8 @@ one who completes it are the same.
 
 ## Open uncertainties
 
-- A grant revoked on GitHub while a member is connected: expected to return a consent
-  link again. Task 10c.
+- A grant revoked on GitHub while a member is connected: it is **not** recovered; calls
+  fail and no consent link is returned (ADR-0004c, Task 10c F57). Task 10c2.
 - A Google-only member signing in to the portal (not covered by the live run).
 
 ## Acceptance test

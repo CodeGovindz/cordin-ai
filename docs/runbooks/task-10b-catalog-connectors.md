@@ -62,14 +62,16 @@ Agents with GitHub tools cannot run with API keys: `409 user_tools_need_a_member
 | Credential providers | `cordin-dev-exchange`, `cordin-dev-portal-idp`, `cordin-dev-github` |
 | Secrets | `cordin/dev/cognito/exchange`, `cordin/dev/cognito/portal`, `cordin/dev/github-oauth` |
 | Cognito clients | `cordin-exchange`, `cordin-consent-portal` |
-| Target per catalog version | `githubv1` |
+| Target per catalog version | `githubv2` (`githubv1` was deleted in Task 10c) |
 
 Idle cost: the three secrets, $1.20 a month.
 
 ## Revoking
 
 A member revokes Cordin's access on GitHub under Settings → Applications → Authorized
-OAuth Apps. The next tool call then asks for consent again.
+OAuth Apps. **Known limit (Task 10c F57):** their GitHub calls then fail with "An
+internal error occurred" and no new consent link is offered, and the portal still shows
+them as Connected. A reconnect path is Task 10c2.
 
 ## Live test
 

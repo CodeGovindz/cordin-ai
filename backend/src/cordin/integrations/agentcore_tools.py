@@ -23,6 +23,7 @@ from typing import Any, Final
 
 from botocore.exceptions import ClientError
 
+from cordin.domain.compiler import statement_sha256
 from cordin.domain.connectors import ApiKeyAuth, Connector, ConnectorRevision, CredentialLocation
 
 logger = logging.getLogger("cordin.integrations.agentcore_tools")
@@ -30,6 +31,8 @@ logger = logging.getLogger("cordin.integrations.agentcore_tools")
 SECRET_JSON_KEY: Final = "api_key"  # noqa: S105 (a JSON field name, not a secret)
 _READY: Final = "READY"
 _ACTIVE: Final = "ACTIVE"
+STRICT_VALIDATION: Final = "FAIL_ON_ANY_FINDINGS"
+SCHEMA_ONLY_VALIDATION: Final = "IGNORE_ALL_FINDINGS"  # kill switches only (F54)
 _NOT_FOUND: Final = "ResourceNotFoundException"
 
 
@@ -54,6 +57,10 @@ class ToolsConfig:
     provider_prefix: str  # cordin-<stage>-
     poll_seconds: float = 3.0
     timeout_seconds: float = 300.0
+    # Allowlist aggage on new targets, so the tool-filter interceptor's neutral value
+    # replaces the harness's Baggage, which holds the AWS account and session IDs
+    # (Task 10c, findings F40).
+    neutral_baggage: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +129,13 @@ class GatewayTargets:
             raise
 
     def ensure(
-        self, name: str, description: str, schema: str, credentials: list[dict[str, Any]]
+        self,
+        name: str,
+        description: str,
+        schema: str,
+        credentials: list[dict[str, Any]],
+        *,
+        allowed_request_headers: tuple[str, ...] = (),
     ) -> str:
         """Create an OpenAPI target, or find the one an earlier attempt created, and
         wait until it is ready. A failed one is replaced. Returns the target ID."""
@@ -139,6 +152,10 @@ class GatewayTargets:
             }
             if credentials:
                 request["credentialProviderConfigurations"] = credentials
+            if allowed_request_headers:
+                request["metadataConfiguration"] = {
+                    "allowedRequestHeaders": list(allowed_request_headers)
+                }
             try:
                 target_id = str(self._control.create_gateway_target(**request)["targetId"])
             except ClientError as exc:
@@ -311,6 +328,7 @@ class AgentCoreTools:
             f"{connector.name} (revision {revision.number})",
             schema,
             credentials,
+            allowed_request_headers=("baggage",) if self._c.neutral_baggage else (),
         )
 
     def delete_target(self, target_name: str) -> None:
@@ -344,7 +362,15 @@ class AgentCoreTools:
                 return None
             raise
 
-    def put_policy(self, name: str, statement: str, description: str, token: str) -> str:
+    def put_policy(
+        self,
+        name: str,
+        statement: str,
+        description: str,
+        token: str,
+        *,
+        validation_mode: str = STRICT_VALIDATION,
+    ) -> str:
         """Create the policy, or update the existing one of that name if its statement
         differs, and wait until it is active. Returns the policy ID."""
         found = next((p for p in self._policies() if p["name"] == name), None)
@@ -358,7 +384,7 @@ class AgentCoreTools:
                         name=name,
                         description=description,
                         definition=definition,
-                        validationMode="FAIL_ON_ANY_FINDINGS",
+                        validationMode=validation_mode,
                         clientToken=token,
                     )["policyId"]
                 )
@@ -371,7 +397,7 @@ class AgentCoreTools:
                         policyEngineId=engine,
                         policyId=policy_id,
                         definition=definition,
-                        validationMode="FAIL_ON_ANY_FINDINGS",
+                        validationMode=validation_mode,
                     )
         except ClientError as exc:
             if _code(exc) == "ValidationException":
@@ -395,6 +421,20 @@ class AgentCoreTools:
             if self._monotonic() > deadline:
                 raise ToolBackendError("timed out waiting for the tool policy")
             self._sleep(self._c.poll_seconds)
+
+    def put_block(self, name: str, statement: str, description: str) -> None:
+        """Create or replace a kill-switch policy and wait until it is active.
+
+        A kill switch denies every caller the listed tools, which the engine's semantic
+        checks reject as "Overly Restrictive" (Task 10c F54). Only schema checks run for
+        it, so it must still name real tools; per-version permits stay strict."""
+        token = f"{name.replace('_', '-')}-{statement_sha256(statement)[:24]}"
+        self.put_policy(name, statement, description, token, validation_mode=SCHEMA_ONLY_VALIDATION)
+
+    def remove_block(self, name: str) -> None:
+        for found in self.policies_named(name):
+            if found["name"] == name:
+                self.delete_policy(str(found["policyId"]))
 
     def delete_policy(self, policy_id: str) -> None:
         try:

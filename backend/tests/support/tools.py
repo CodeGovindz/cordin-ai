@@ -10,6 +10,9 @@ from cordin.domain.connectors import Connector, ConnectorRevision
 from cordin.integrations.agentcore_tools import Credential, ToolBackendError
 
 PUBLIC_IP = "93.184.215.14"
+TOOLS_GATEWAY_ARN = (
+    "arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/cordin-dev-tools-abcdefghij"
+)
 
 
 def public_resolver(host: str) -> Iterable[str]:
@@ -95,6 +98,7 @@ class FakeTools:
         self.keys: dict[tuple[str, str], str] = {}
         self.fail_with: str | None = None
         self.deleted_targets: list[str] = []
+        self.blocks: dict[str, str] = {}  # kill-switch policy name -> statement
         self._ids = 0
 
     def put_credential(self, tenant_id: str, connector_id: str, api_key: str) -> Credential:
@@ -135,5 +139,20 @@ class FakeTools:
         return target_id
 
     def delete_target(self, target_name: str) -> None:
+        if self.blocks and any(target_name in s for s in self.blocks.values()):
+            raise AssertionError("a block still names this target's tools")
         if self.targets.pop(target_name, None) is not None:
             self.deleted_targets.append(target_name)
+
+    @property
+    def gateway_arn(self) -> str:
+        return TOOLS_GATEWAY_ARN
+
+    def put_block(self, name: str, statement: str, description: str) -> None:
+        if self.fail_with is not None:
+            message, self.fail_with = self.fail_with, None
+            raise ToolBackendError(message)
+        self.blocks[name] = statement
+
+    def remove_block(self, name: str) -> None:
+        self.blocks.pop(name, None)

@@ -36,8 +36,8 @@ from tests.unit.test_compiler import CTX, spec
 GITHUB_PIN = PinnedTool(
     gateway="user",
     connector_id="github",
-    revision=1,
-    target_name="githubv1",
+    revision=2,
+    target_name="githubv2",
     target_id="U000000001",
     schema_sha256=GITHUB.schema_sha256,
     operations=["getAuthenticatedUser", "listMyRepositories"],
@@ -61,6 +61,8 @@ def test_the_github_schema_passes_the_connector_rules() -> None:
     assert [(o.operation_id, o.method, o.path) for o in parsed.operations] == [
         (o.operation_id, o.method, o.path) for o in GITHUB.operations
     ]
+    assert all(o.has_response_schema for o in parsed.operations)  # results are trimmed
+    assert all(o.has_response_schema for o in GITHUB.operations)
 
 
 def test_github_is_read_only_with_the_least_scope() -> None:
@@ -72,8 +74,8 @@ def test_catalog_selectors_fit_the_limit() -> None:
     for connector in CATALOG.values():
         for op in connector.operations:
             assert len(f"@user/{connector.target_name}___{op.operation_id}") <= 64
-    assert catalog_for_target("githubv1") is GITHUB
-    assert catalog_for_target("githubv2") is None
+    assert catalog_for_target("githubv2") is GITHUB
+    assert catalog_for_target("githubv1") is None  # retired: no declared response fields
 
 
 def test_the_schema_hash_is_stable() -> None:
@@ -110,8 +112,8 @@ def test_catalog_tools_use_token_exchange_on_the_user_gateway() -> None:
         }
     }
     assert request["allowedTools"] == [
-        "@user/githubv1___getAuthenticatedUser",
-        "@user/githubv1___listMyRepositories",
+        "@user/githubv2___getAuthenticatedUser",
+        "@user/githubv2___listMyRepositories",
     ]
 
 
@@ -192,7 +194,7 @@ def stream(result_text: str) -> list[dict[str, Any]]:
             "contentBlockStart": {
                 "contentBlockIndex": 0,
                 "start": {
-                    "toolUse": {"toolUseId": "t1", "name": "githubv1___getAuthenticatedUser"}
+                    "toolUse": {"toolUseId": "t1", "name": "githubv2___getAuthenticatedUser"}
                 },
             }
         },
@@ -265,7 +267,7 @@ def test_the_catalog_target_signs_with_the_members_own_token() -> None:
 
     assert first == again
     [created] = control.named("create_gateway_target")
-    assert created["name"] == "githubv1"
+    assert created["name"] == "githubv2"
     assert created["targetConfiguration"]["mcp"]["openApiSchema"]["inlinePayload"] == (
         GITHUB.canonical_schema
     )
@@ -353,4 +355,4 @@ def test_drift_checks_the_catalog_target_and_both_gateways() -> None:
     control.harness_versions[(record.harness_id, str(manifest.harness_version))]["tools"] = []
 
     resources = sorted(f.resource for f in b.drift(record, [(live, v)]))
-    assert resources == ["harness version 1 tools", "target githubv1 schema"]
+    assert resources == ["harness version 1 tools", "target githubv2 schema"]

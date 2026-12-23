@@ -25,6 +25,7 @@ from typing import Any
 import aws_cdk as cdk
 from aws_cdk import aws_bedrockagentcore as agentcore
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_secretsmanager as secretsmanager
 from constructs import Construct
 
@@ -35,6 +36,7 @@ from cordin_infra.auth_stack import (
     user_tools_gateway_name,
 )
 from cordin_infra.config import StageConfig
+from cordin_infra.tool_filter_stack import interceptors
 from cordin_infra.tools_stack import MCP_VERSIONS
 
 SECRET_JSON_KEY = "client_secret"  # noqa: S105 (a JSON field name)
@@ -75,7 +77,14 @@ def tool_call_policy(exchange_client_id: str) -> str:
 
 class UserToolsStack(cdk.Stack):
     def __init__(
-        self, scope: Construct, cid: str, *, stage: StageConfig, auth: AuthStack, **kwargs: Any
+        self,
+        scope: Construct,
+        cid: str,
+        *,
+        stage: StageConfig,
+        auth: AuthStack,
+        tool_filter: lambda_.IFunction | None = None,
+        **kwargs: Any,
     ) -> None:
         super().__init__(scope, cid, **kwargs)
         account, region = cdk.Aws.ACCOUNT_ID, cdk.Aws.REGION
@@ -274,11 +283,14 @@ class UserToolsStack(cdk.Stack):
                     ],
                 )
             ),
+            interceptor_configurations=interceptors(tool_filter) if tool_filter else None,
             policy_engine_configuration=agentcore.CfnGateway.GatewayPolicyEngineConfigurationProperty(
                 arn=engine.attr_policy_engine_arn, mode="ENFORCE"
             ),
         )
         self.gateway.node.add_dependency(self.gateway_role)
+        if tool_filter is not None:
+            tool_filter.grant_invoke(self.gateway_role)  # the interceptor (Task 10c)
 
         policy = agentcore.CfnPolicy(
             self,
@@ -372,6 +384,8 @@ class UserToolsStack(cdk.Stack):
         cdk.CfnOutput(self, "UserToolsGatewayArn", value=self.gateway.attr_gateway_arn)
         cdk.CfnOutput(self, "UserToolsGatewayId", value=self.gateway.attr_gateway_identifier)
         cdk.CfnOutput(self, "UserToolsGatewayUrl", value=self.gateway.attr_gateway_url)
+        # For the platform owner's catalog kill switch (scripts/block_catalog_operation.py).
+        cdk.CfnOutput(self, "UserToolsPolicyEngineId", value=engine.attr_policy_engine_id)
         cdk.CfnOutput(self, "ConsentPortalUrl", value=self.portal.attr_portal_url)
         cdk.CfnOutput(
             self,

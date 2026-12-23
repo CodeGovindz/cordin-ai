@@ -19,9 +19,11 @@ from typing import Any
 import aws_cdk as cdk
 from aws_cdk import aws_bedrockagentcore as agentcore
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_lambda as lambda_
 from constructs import Construct
 
 from cordin_infra.config import StageConfig
+from cordin_infra.tool_filter_stack import interceptors
 
 MCP_VERSIONS = ["2025-03-26", "2025-11-25"]
 
@@ -39,7 +41,15 @@ def credential_provider_prefix(stage: StageConfig) -> str:
 
 
 class ToolsStack(cdk.Stack):
-    def __init__(self, scope: Construct, cid: str, *, stage: StageConfig, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        scope: Construct,
+        cid: str,
+        *,
+        stage: StageConfig,
+        tool_filter: lambda_.IFunction | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(scope, cid, **kwargs)
         account, region = cdk.Aws.ACCOUNT_ID, cdk.Aws.REGION
         name = gateway_name(stage)
@@ -129,11 +139,14 @@ class ToolsStack(cdk.Stack):
                 )
             ),
             authorizer_type="AWS_IAM",
+            interceptor_configurations=interceptors(tool_filter) if tool_filter else None,
             policy_engine_configuration=agentcore.CfnGateway.GatewayPolicyEngineConfigurationProperty(
                 arn=self.engine.attr_policy_engine_arn, mode="ENFORCE"
             ),
         )
         self.gateway.node.add_dependency(self.role)
+        if tool_filter is not None:
+            tool_filter.grant_invoke(self.role)  # the gateway runs the interceptor (Task 10c)
 
         cdk.CfnOutput(self, "ToolsGatewayArn", value=self.gateway.attr_gateway_arn)
         cdk.CfnOutput(self, "ToolsGatewayId", value=self.gateway.attr_gateway_identifier)

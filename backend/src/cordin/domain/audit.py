@@ -37,6 +37,8 @@ class AuditAction(StrEnum):
     CONNECTOR_REVISED = "connector.revised"
     CONNECTOR_KEY_CHANGED = "connector.key_changed"
     CONNECTOR_DELETED = "connector.deleted"
+    CONNECTOR_BLOCKED = "connector.blocked"
+    CONNECTOR_UNBLOCKED = "connector.unblocked"
     CATALOG_ENABLED = "catalog.enabled"
     CATALOG_DISABLED = "catalog.disabled"
 
