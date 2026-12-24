@@ -74,7 +74,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 **Resume milestone (end of 10d):** ~301h base, ~376h with contingency (~50 weeks at 7.5h/week).
 
 ### After the milestone
-11 Built-in tools (8h) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h; session ownership records, moved from Tasks 5 and 8) ·
+11 Built-in tools (8h; **11a done**, ADR-0011, `docs/research/task-11/findings-11.md`: `todo_write`, `retrieve_context` and AWS's Code Interpreter behind a `before_tool_call` hook with content-addressed rules, Code Interpreter metered by estimate. **11b** next: `web_fetch` with host rules, F73) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h; session ownership records, moved from Tasks 5 and 8) ·
 14 Evaluation gate + correlation views (18h) · 15 Production hardening (18h).
 Total v1 ~377h base, ~470h with contingency. Phase 3 workflows ~125h with contingency.
 

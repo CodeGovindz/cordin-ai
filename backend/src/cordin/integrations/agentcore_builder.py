@@ -24,9 +24,11 @@ from typing import Any, Final
 
 from botocore.exceptions import ClientError
 
+from cordin.domain.builtins import BuiltinTool, ToolRules
 from cordin.domain.compiler import (
     HarnessContext,
     UserGateway,
+    allowed_tools,
     assumed_role_arn,
     client_token,
     create_request,
@@ -37,7 +39,6 @@ from cordin.domain.compiler import (
     statement_sha256,
     tool_policy_name,
     tool_policy_statement,
-    tool_selectors,
     trust_policy,
     update_request,
 )
@@ -53,6 +54,7 @@ from cordin.domain.lifecycle import (
 )
 from cordin.integrations.agentcore_tools import AgentCoreTools
 from cordin.integrations.agentcore_user_tools import AgentCoreUserTools
+from cordin.integrations.tool_rules import ToolRulesStore
 from cordin.services.publishing import DeployedVersion, Heartbeat, base_manifest
 
 logger = logging.getLogger("cordin.integrations.agentcore_builder")
@@ -103,6 +105,8 @@ class AgentCoreBuilder:
         bedrock: Any,
         tools: AgentCoreTools | None = None,
         user_tools: AgentCoreUserTools | None = None,
+        tool_hook_arn: str | None = None,
+        tool_rules: ToolRulesStore | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -113,6 +117,8 @@ class AgentCoreBuilder:
         self._bedrock = bedrock
         self._tools = tools  # the shared tool gateway, if deployed (Task 10)
         self._user_tools = user_tools  # the per-user tool gateway, if deployed (Task 10b)
+        self._hook_arn = tool_hook_arn  # the built-in tools hook, if deployed (Task 11)
+        self._rules = tool_rules
         self._sleep = sleep
         self._monotonic = monotonic
 
@@ -127,6 +133,7 @@ class AgentCoreBuilder:
         heartbeat: Heartbeat,
         *,
         retained_user_tools: bool = False,
+        retained_builtins: frozenset[BuiltinTool] = frozenset(),
     ) -> tuple[Manifest, HarnessRecord | None]:
         name = harness_name(self._c.harness_prefix, deployment.agent_id)
         role_name = f"cordin-{self._c.stage}-agent-{name.removeprefix(self._c.harness_prefix)}"
@@ -147,8 +154,26 @@ class AgentCoreBuilder:
             if self._user_tools is not None and (own or retained_user_tools)
             else None
         )
+        builtins = version.builtin_tools
+        if builtins and (self._hook_arn is None or self._rules is None):
+            raise BuildError("this version uses built-in tools, but no tool hook is configured")
+        # The hook and Code Interpreter grants stay while a retained version uses them.
+        kept = builtins | retained_builtins
         self._check_user_targets(own)
-        role_arn = self._ensure_role(role_name, name, models, deployment, gateway_arn, user_gateway)
+        role_arn = self._ensure_role(
+            role_name,
+            name,
+            models,
+            deployment,
+            gateway_arn,
+            user_gateway,
+            tool_hook_arn=self._hook_arn if kept else None,
+            code_interpreter=BuiltinTool.CODE_INTERPRETER in kept,
+        )
+        # Rules exist before the harness version whose hook names them.
+        rules = ToolRules.of(builtins) if builtins else None
+        if rules is not None and self._rules is not None:
+            self._rules.put(rules)
         # The policy exists before the harness version that relies on it (ADR-0004a).
         policy: tuple[str, str] | None = None
         if shared and self._tools is not None:
@@ -166,6 +191,7 @@ class AgentCoreBuilder:
             },
             gateway_arn=gateway_arn,
             user_gateway=self._user_tools.gateway if self._user_tools is not None else None,
+            tool_hook_arn=self._hook_arn,
         )
         found = (
             self._find_harness(name) if harness is None else self._get_harness(harness.harness_id)
@@ -207,6 +233,7 @@ class AgentCoreBuilder:
                 ),
                 "tool_policy_id": policy[0] if policy else None,
                 "tool_policy_sha256": policy[1] if policy else None,
+                "tool_rules_name": rules.name if rules is not None else None,
             }
         )
         return manifest, record
@@ -427,13 +454,14 @@ class AgentCoreBuilder:
                 arn_name(manifest.execution_role_arn),
                 arn_name(str(got.get("executionRoleArn"))),
             )
-        expected_tools = tool_selectors(version.tools)
+        expected_tools = allowed_tools(version.tools, version.spec.builtin_tools)
         actual_tools = sorted(str(t) for t in got.get("allowedTools") or [])
         if actual_tools != expected_tools:
             found(f"{resource} allowed tools", ",".join(expected_tools), ",".join(actual_tools))
         gateways = sorted(
             str(t.get("config", {}).get("agentCoreGateway", {}).get("gatewayArn"))
             for t in got.get("tools") or []
+            if t.get("type") == "agentcore_gateway"
         )
         expected_gateways = sorted(
             g for g in (manifest.gateway_arn, manifest.user_gateway_arn) if g is not None
@@ -444,6 +472,21 @@ class AgentCoreBuilder:
                 ",".join(map(arn_name, expected_gateways)),
                 ",".join(map(arn_name, gateways)),
             )
+        # Task 11: the version's hook, and the rules it names, unchanged.
+        expected_hooks = [manifest.tool_rules_name] if manifest.tool_rules_name else []
+        hooks = sorted(
+            str(entry.get("name")) for h in got.get("hooks") or [] for entry in h.values()
+        )
+        if hooks != expected_hooks:
+            found(
+                f"{resource} hooks", ",".join(expected_hooks) or "none", ",".join(hooks) or "none"
+            )
+        if manifest.tool_rules_name and self._rules is not None:
+            stored = self._rules.get(manifest.tool_rules_name)
+            if stored is None:
+                found(f"tool rules {manifest.tool_rules_name}", "present", "missing")
+            elif stored.name != manifest.tool_rules_name:
+                found(f"tool rules {manifest.tool_rules_name}", "unchanged", "changed")
 
     def _target_drift(self, tool: PinnedTool, found: Callable[[str, str, str], None]) -> None:
         backend = self._tools if tool.gateway == "tools" else self._user_tools
@@ -529,6 +572,9 @@ class AgentCoreBuilder:
         deployment: Deployment,
         gateway_arn: str | None,
         user_gateway: UserGateway | None,
+        *,
+        tool_hook_arn: str | None = None,
+        code_interpreter: bool = False,
     ) -> str:
         trust = json.dumps(trust_policy(region=self._c.region, account=self._c.account))
         try:
@@ -558,6 +604,8 @@ class AgentCoreBuilder:
             harness_name=name,
             gateway_arn=gateway_arn,
             user_gateway=user_gateway,
+            tool_hook_arn=tool_hook_arn,
+            code_interpreter=code_interpreter,
         )
         self._iam.put_role_policy(
             RoleName=role_name, PolicyName=_ROLE_POLICY_NAME, PolicyDocument=json.dumps(policy)

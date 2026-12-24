@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol
 
 from cordin.core.errors import ConflictError, ForbiddenError
+from cordin.domain.builtins import BuiltinTool
 from cordin.domain.drift import DriftFinding
 from cordin.domain.lifecycle import (
     AgentVersion,
@@ -107,6 +108,7 @@ class Builder(Protocol):
         heartbeat: Heartbeat,
         *,
         retained_user_tools: bool = False,
+        retained_builtins: frozenset[BuiltinTool] = frozenset(),
     ) -> tuple[Manifest, HarnessRecord | None]: ...
 
     def promote(
@@ -156,6 +158,7 @@ class LocalBuilder:
         heartbeat: Heartbeat,
         *,
         retained_user_tools: bool = False,
+        retained_builtins: frozenset[BuiltinTool] = frozenset(),
     ) -> tuple[Manifest, HarnessRecord | None]:
         return base_manifest(self.name, version), None
 
@@ -325,6 +328,7 @@ class PublishingService:
                 self._retained_models(t, a),
                 heartbeat,
                 retained_user_tools=self._retained_user_tools(t, a),
+                retained_builtins=self._retained_builtins(t, a),
             )
         except LeaseLostError:
             raise
@@ -399,6 +403,18 @@ class PublishingService:
             if self._lifecycle.version(tenant_id, agent_id, deployment.version).uses_user_tools:
                 return True
         return False
+
+    def _retained_builtins(self, tenant_id: str, agent_id: str) -> frozenset[BuiltinTool]:
+        """Built-in tools the live and previous versions use: the shared role keeps their
+        grants (the hook, Code Interpreter) while the new version is built (Task 11)."""
+        pointer = self._lifecycle.pointer(tenant_id, agent_id)
+        found: set[BuiltinTool] = set()
+        for deployment_id in (pointer.live, pointer.previous):
+            if deployment_id is None:
+                continue
+            deployment = self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
+            found |= self._lifecycle.version(tenant_id, agent_id, deployment.version).builtin_tools
+        return frozenset(found)
 
     def _retained_models(self, tenant_id: str, agent_id: str) -> frozenset[str]:
         """Models the live and previous versions use: the shared execution role must

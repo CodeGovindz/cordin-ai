@@ -1,6 +1,7 @@
 """ToolFilterStack and its wiring into both tool gateways (Task 10c)."""
 
 import json
+import uuid
 from typing import Any
 
 import aws_cdk as cdk
@@ -93,7 +94,8 @@ def test_bytecode_beside_the_handler_does_not_change_the_deployed_code() -> None
         return function_code(Template.from_stack(stack))
 
     cache = CODE / "__pycache__"
-    stray = cache / "cordin_probe.cpython-312.pyc"
+    # A name of its own: overlapping test runs share this folder (Task 11).
+    stray = cache / f"cordin_probe_{uuid.uuid4().hex}.cpython-312.pyc"
     before = synth()
     cache.mkdir(exist_ok=True)
     stray.write_bytes(b"not code")

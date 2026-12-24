@@ -10,7 +10,8 @@ boundary, so even a bug in the backend's role policy cannot grant more than:
 - invoking the shared tool gateway, where Cedar limits each agent to its own tools;
 - exchanging the running member's token for the per-user tool gateway (Task 10b);
 - X-Ray traces;
-- fetching the harness's own workload token.
+- fetching the harness's own workload token;
+- invoking the built-in tools hook and AWS's Code Interpreter (Task 11).
 
 Nothing here costs money. Harnesses, endpoints, roles and log groups are created by the
 backend when an agent is published, and deleted with the agent.
@@ -23,6 +24,7 @@ from aws_cdk import aws_iam as iam
 from constructs import Construct
 
 from cordin_infra.config import StageConfig
+from cordin_infra.tool_hook_stack import tool_hook_name
 from cordin_infra.tools_stack import gateway_name
 from cordin_infra.user_tools_stack import client_secret_name, exchange_provider_name
 
@@ -111,6 +113,29 @@ class AgentsStack(cdk.Stack):
                     resources=[
                         f"arn:aws:secretsmanager:{region}:{account}:secret:"
                         f"{client_secret_name(stage, 'exchange')}-*"
+                    ],
+                ),
+                # Built-in tools (ToolHookStack, Task 11): the hook that checks each call,
+                # and AWS's own Code Interpreter (no internet, no role: Task 11 F74).
+                iam.PolicyStatement(
+                    sid="ToolHook",
+                    actions=["lambda:InvokeFunction"],
+                    resources=[
+                        f"arn:aws:lambda:{region}:{account}:function:{tool_hook_name(stage)}"
+                    ],
+                ),
+                iam.PolicyStatement(
+                    sid="ManagedCodeInterpreter",
+                    actions=[
+                        "bedrock-agentcore:StartCodeInterpreterSession",
+                        "bedrock-agentcore:StopCodeInterpreterSession",
+                        "bedrock-agentcore:GetCodeInterpreterSession",
+                        "bedrock-agentcore:ListCodeInterpreterSessions",
+                        "bedrock-agentcore:InvokeCodeInterpreter",
+                    ],
+                    resources=[
+                        f"arn:aws:bedrock-agentcore:{region}:aws:code-interpreter/"
+                        "aws.codeinterpreter.v1"
                     ],
                 ),
                 iam.PolicyStatement(

@@ -20,6 +20,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.builtins import BuiltinTool
 
 DEPLOYMENT_ID_PATTERN: Final = r"^dep_[0-9a-f]{32}$"
 _DEPLOYMENT_ID_RE: Final = re.compile(DEPLOYMENT_ID_PATTERN)
@@ -128,6 +129,10 @@ class AgentVersion(_Frozen):
         """Its tools act as the member who runs it, so it needs a member's token."""
         return any(t.gateway == "user" for t in self.tools)
 
+    @property
+    def builtin_tools(self) -> frozenset[BuiltinTool]:
+        return frozenset(self.spec.builtin_tools)
+
 
 class Manifest(_Frozen):
     """What a deployment runs (ADR-0005 decision 4). Fields Task 9 fills from the AWS
@@ -153,6 +158,7 @@ class Manifest(_Frozen):
     tool_policy_id: str | None = None
     tool_policy_sha256: str | None = None
     user_gateway_arn: str | None = None  # per-user tools (Task 10b)
+    tool_rules_name: str | None = None  # the built-in tools hook (Task 11)
 
 
 class Deployment(_Frozen):

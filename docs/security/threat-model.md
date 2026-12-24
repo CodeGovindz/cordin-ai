@@ -1,6 +1,6 @@
 # Cordin AI threat model
 
-Version: Task 10d, 2026-12-24. Scope: the dev stage as built (backend run locally, AWS in
+Version: Task 11, 2026-12-24 (Task 10d audit, plus built-in tools). Scope: the dev stage as built (backend run locally, AWS in
 us-east-1). Production hosting and the backend's own role are Task 15. Method: STRIDE
 per trust boundary. Every control names the test or live finding that shows it; anything
 without one is listed as a remaining risk.
@@ -87,6 +87,10 @@ browser ────────────────────────
 | T | Hostile tool results inflate or leak data | Tool filter trims to declared fields, caps at 20 KB, withholds what it cannot check (fails closed) | `test_tool_filter.py`; Task 10c |
 | D | A schema that fans out ties up the shared Lambda | 5,000-node budget per operation | `test_a_schema_that_fans_out_is_cut_off_and_its_results_withheld` |
 | I | Account and runtime IDs in `Baggage` reach connector APIs | **Accepted (Task 10c F55):** cannot be removed | F66 |
+| E | A built-in tool gives the model a shell or file access in the runtime VM (role credentials, R2a F3) | Only `todo_write`, `retrieve_context` and AWS's Code Interpreter are offered; exact selectors; the version's hook denies anything its rules do not list, and denies when it fails | ADR-0011; `test_tool_hook.py`; Task 11 F72, F75 |
+| E | Code Interpreter reaches the internet or an AWS role | AWS-managed interpreter only (`aws.codeinterpreter.v1`), capped by the agent boundary | Task 11 F74 |
+| T | Rules swapped or edited after publishing | Rules named by their SHA-256 and checked by the hook; drift compares hook names and rules | `test_rules_that_do_not_match_their_name_raise_so_the_hook_denies`, `test_missing_or_changed_rules_are_drift` |
+| D | Code Interpreter spend outruns budgets | Charged an estimate per call; one call per model step reserved | `test_builtin_metering.py` |
 
 ### B5. Gateways to connector APIs
 

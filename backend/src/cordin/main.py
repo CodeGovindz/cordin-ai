@@ -52,6 +52,7 @@ from cordin.integrations.cognito import (
 from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.integrations.reconnect import ReconnectRequests, create_reconnect_requests
+from cordin.integrations.tool_rules import DynamoToolRules
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
@@ -335,6 +336,13 @@ def build_agentcore_builder(
         bedrock=session.client("bedrock"),
         tools=tools,
         user_tools=user_tools,
+        # Built-in tools (Task 11): their hook and its rules table, if deployed.
+        tool_hook_arn=settings.tool_hook_arn,
+        tool_rules=(
+            DynamoToolRules(session.client("dynamodb"), settings.tool_rules_table)
+            if settings.tool_rules_table
+            else None
+        ),
     )
 
 

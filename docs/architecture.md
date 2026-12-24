@@ -19,7 +19,7 @@ flowchart TB
     end
     COG["Cognito (federated IdPs)"] <-->|"auth code + PKCE, confidential client"| BFF
     BFF -->|"user's Cognito JWT, server-side only"| H["Harness per agent; endpoints live / previous / candidate"]
-    H --> HOOK["before_tool_call Lambda: ownership lookup -> pinned policy -> allow/deny"]
+    H --> HOOK["before_tool_call Lambda: rules named by the hook -> allow/deny (ADR-0011)"]
     HOOK --> OWN
     H -->|"user identity via Cognito token exchange (R2b)"| GW["Gateway (JWT inbound) + Cedar"]
     GW --> AID["AgentCore Identity token vault"]
@@ -61,7 +61,8 @@ flowchart TB
 | Workspaces as tenants; memberships keyed by Cognito sub; roles owner/builder/viewer checked per route; last-owner and member-limit rules in DynamoDB transactions | Validated offline (`tests/db/test_workspace_repository.py`, `test_workspaces_api.py`) | Task 5d |
 | Cross-tenant suite over every `/v1` route, coverage enforced from OpenAPI | Validated (`tests/db/test_cross_tenant.py`; fails when the membership check is removed) | Task 5d |
 | Invites accepted only with a Cognito-verified email; Google-only accounts cannot accept yet | Accepted design; open whether to map Google's `email_verified` | Task 5d runbook |
-| Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Gateway + Cedar **Validated** (Task 10, 10b, 10c); the hook is Accepted design, moved to Task 11 (no built-in tools yet) | Task 11 |
+| Gateway + Cedar for external tools; `before_tool_call` hook for built-in tools | Gateway + Cedar **Validated** (Task 10, 10b, 10c); the hook **Validated** (Task 11 F70–F75: versioned with each harness version, rules named by their SHA-256, deny on failure) | Task 11 |
+| Built-in tools: `todo_write`, `retrieve_context`, AWS's Code Interpreter (no internet, no role); never shell, files, subagent, Browser; `web_fetch` only with host rules (11b); Code Interpreter charged 13,064 micro-USD a call (ADR-0011) | **Validated** (offline; live product test: Code Interpreter under the narrow grant, hook allowed, drift clean) | Task 11 |
 | One shared Gateway and Consent Portal; workspace enablement compiled into exact `allowedTools` selectors; Cedar ENFORCE with member-sub policies for workspace-owned targets (ADR-0004) | **Validated** (R3 F22, F23: non-members denied and filtered from `tools/list`; removal applies in ~10–15 s) | R3 spike; Task 10 |
 | Runner sends no `InvokeHarness` overrides (`tools`, `allowedTools`, `model`, `systemPrompt`, `skills`) | Accepted design, required (R3 F24: an override widened tool access) | Task 8 |
 | Connector responses trimmed in our code; target response schemas do not trim | **Validated**: an interceptor Lambda on both gateways keeps only declared fields and caps results at 20 KB, failing closed (ADR-0004c; Task 10c live run 4) | Task 10c |

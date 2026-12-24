@@ -14,6 +14,9 @@ manifest can record a hash of exactly what was sent (ADR-0005 decision 4). Rules
   signed with the agent's own role, and one exact selector per pinned operation. The
   version's Cedar policy permits exactly the same operations for that role, so the
   selectors and the policy each deny what the other would miss.
+- Built-in tools (Task 11, ADR-0011): exact selectors, a Code Interpreter tool entry,
+  and one `before_tool_call` hook named after the version's rules. `hooks` is always
+  sent, `[]` without built-ins, so a new version never keeps an older version's hook.
 """
 
 import hashlib
@@ -24,6 +27,12 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.builtins import (
+    CODE_INTERPRETER_TOOL_NAME,
+    BuiltinTool,
+    ToolRules,
+    builtin_selectors,
+)
 from cordin.domain.catalog import USER_GATEWAY_TOOL_NAME
 from cordin.domain.connectors import GATEWAY_TOOL_NAME
 from cordin.domain.lifecycle import PinnedTool
@@ -62,6 +71,7 @@ class HarnessContext:
     tags: dict[str, str] = field(default_factory=dict)
     gateway_arn: str | None = None  # the shared tool gateway; needed only with tools
     user_gateway: "UserGateway | None" = None  # needed only with catalog connectors
+    tool_hook_arn: str | None = None  # the before_tool_call Lambda; needed with built-ins
 
 
 ACCESS_TOKEN_TYPE: Final = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105
@@ -86,7 +96,39 @@ def tool_selectors(tools: Sequence[PinnedTool]) -> list[str]:
     return sorted(f"@{t.gateway}/{a}" for t in tools for a in t.actions)
 
 
-def _tool_fields(tools: Sequence[PinnedTool], ctx: HarnessContext) -> dict[str, Any]:
+HOOK_TIMEOUT_SECONDS: Final = 10
+
+
+def tool_hooks(builtins: Sequence[BuiltinTool], ctx: HarnessContext) -> list[dict[str, Any]]:
+    """The version's `before_tool_call` hook, or none without built-in tools. A hook that
+    fails, times out or answers badly denies the call (`failureMode: deny`)."""
+    if not builtins:
+        return []
+    if ctx.tool_hook_arn is None:
+        raise ValueError("an agent with built-in tools needs the tool hook")
+    return [
+        {
+            "beforeToolCall": {
+                "name": ToolRules.of(builtins).name,
+                "target": {
+                    "lambda": {
+                        "arn": ctx.tool_hook_arn,
+                        "timeoutSeconds": HOOK_TIMEOUT_SECONDS,
+                        "failureMode": "deny",
+                    }
+                },
+            }
+        }
+    ]
+
+
+def allowed_tools(tools: Sequence[PinnedTool], builtins: Sequence[BuiltinTool]) -> list[str]:
+    return sorted(tool_selectors(tools) + builtin_selectors(builtins))
+
+
+def _tool_fields(
+    tools: Sequence[PinnedTool], ctx: HarnessContext, builtins: Sequence[BuiltinTool] = ()
+) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
     if any(t.gateway == GATEWAY_TOOL_NAME for t in tools):
         if ctx.gateway_arn is None:
@@ -129,7 +171,20 @@ def _tool_fields(tools: Sequence[PinnedTool], ctx: HarnessContext) -> dict[str, 
                 },
             }
         )
-    return {"tools": entries, "allowedTools": tool_selectors(tools)}
+    if BuiltinTool.CODE_INTERPRETER in builtins:
+        # The AWS-managed interpreter (no `codeInterpreterArn`): no internet, no role (F74).
+        entries.append(
+            {
+                "type": "agentcore_code_interpreter",
+                "name": CODE_INTERPRETER_TOOL_NAME,
+                "config": {"agentCoreCodeInterpreter": {}},
+            }
+        )
+    return {
+        "tools": entries,
+        "allowedTools": allowed_tools(tools, builtins),
+        "hooks": tool_hooks(builtins, ctx),
+    }
 
 
 def _common(spec: AgentSpec, ctx: HarnessContext, tools: Sequence[PinnedTool]) -> dict[str, Any]:
@@ -147,7 +202,7 @@ def _common(spec: AgentSpec, ctx: HarnessContext, tools: Sequence[PinnedTool]) -
         "executionRoleArn": ctx.role_arn,
         "model": {"bedrockModelConfig": model},
         "systemPrompt": [{"text": spec.instructions}],
-        **_tool_fields(tools, ctx),
+        **_tool_fields(tools, ctx, spec.builtin_tools),
         "maxIterations": spec.limits.max_iterations,
         "maxTokens": spec.limits.max_tokens_per_run,
         "timeoutSeconds": spec.limits.timeout_seconds,
@@ -221,14 +276,17 @@ def role_policy(
     harness_name: str,
     gateway_arn: str | None = None,
     user_gateway: UserGateway | None = None,
+    tool_hook_arn: str | None = None,
+    code_interpreter: bool = False,
 ) -> dict[str, Any]:
     """The agent's own execution role policy: the models of its retained versions (they
     share the role), its own logs and workload token, and calls to the shared tool
     gateway when one is configured. The gateway's Cedar policies decide which tools the
     role may see and call; without a policy for this role it gets none (ADR-0004a).
     `user_gateway` adds the token exchange, only for agents whose new or retained
-    versions use catalog connectors (Task 10b). The permissions boundary (AgentsStack)
-    caps everything in any case."""
+    versions use catalog connectors (Task 10b). `tool_hook_arn` and `code_interpreter`
+    are set when new or retained versions use built-in tools (Task 11). The permissions
+    boundary (AgentsStack) caps everything in any case."""
     if not model_ids:
         raise ValueError("an execution role needs at least one model")
     models = sorted(
@@ -272,10 +330,30 @@ def role_policy(
                 "Resource": user_gateway.exchange_secret_arn,
             },
         ]
+    builtins: list[dict[str, Any]] = []
+    if tool_hook_arn is not None:
+        builtins.append(
+            {
+                "Sid": "ToolHook",
+                "Effect": "Allow",
+                "Action": "lambda:InvokeFunction",
+                "Resource": tool_hook_arn,
+            }
+        )
+    if code_interpreter:
+        builtins.append(
+            {
+                "Sid": "ManagedCodeInterpreter",
+                "Effect": "Allow",
+                "Action": list(CODE_INTERPRETER_ACTIONS),
+                "Resource": managed_code_interpreter_arn(region),
+            }
+        )
     return {
         "Version": "2012-10-17",
         "Statement": [
             *gateway,
+            *builtins,
             {
                 "Sid": "AgentModels",
                 "Effect": "Allow",
@@ -319,6 +397,20 @@ def role_policy(
             },
         ],
     }
+
+
+CODE_INTERPRETER_ACTIONS: Final = (
+    "bedrock-agentcore:StartCodeInterpreterSession",
+    "bedrock-agentcore:StopCodeInterpreterSession",
+    "bedrock-agentcore:GetCodeInterpreterSession",
+    "bedrock-agentcore:ListCodeInterpreterSessions",
+    "bedrock-agentcore:InvokeCodeInterpreter",
+)
+
+
+def managed_code_interpreter_arn(region: str) -> str:
+    """AWS's own interpreter (`aws.codeinterpreter.v1`), owned by `aws`, not the account."""
+    return f"arn:aws:bedrock-agentcore:{region}:aws:code-interpreter/aws.codeinterpreter.v1"
 
 
 def trust_policy(*, region: str, account: str) -> dict[str, Any]:

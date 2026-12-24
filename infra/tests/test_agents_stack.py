@@ -55,6 +55,12 @@ def test_boundary_allows_only_the_agent_runtime_actions(template: Template) -> N
         "bedrock-agentcore:InvokeGateway",
         "bedrock-agentcore:GetResourceOauth2Token",
         "secretsmanager:GetSecretValue",
+        "lambda:InvokeFunction",
+        "bedrock-agentcore:StartCodeInterpreterSession",
+        "bedrock-agentcore:StopCodeInterpreterSession",
+        "bedrock-agentcore:GetCodeInterpreterSession",
+        "bedrock-agentcore:ListCodeInterpreterSessions",
+        "bedrock-agentcore:InvokeCodeInterpreter",
     }
     assert all(s["Effect"] == "Allow" for s in statements(template).values())
 
@@ -92,3 +98,16 @@ def test_outputs(template: Template) -> None:
     assert {"AgentBoundaryArn", "AgentRolePath", "HarnessNamePrefix"} <= set(outputs)
     assert outputs["AgentRolePath"]["Value"] == agent_role_path(DEV) == "/cordin/dev/agents/"
     assert outputs["HarnessNamePrefix"]["Value"] == "cordin_dev_"
+
+
+def test_built_in_tools_reach_only_the_hook_and_aws_code_interpreter(template: Template) -> None:
+    """Task 11: agents may invoke one Lambda, the hook, and only AWS's own interpreter,
+    never an account-owned (custom) one, which could have network access or a role."""
+    hook = json.dumps(statements(template)["ToolHook"]["Resource"])
+    assert "function:cordin-dev-tool-hook" in hook
+    assert "function:*" not in hook
+    ci = json.dumps(statements(template)["ManagedCodeInterpreter"]["Resource"])
+    assert ":aws:code-interpreter/aws.codeinterpreter.v1" in ci
+    assert "code-interpreter-custom" not in ci
+    others = [s for sid, s in statements(template).items() if sid != "ToolHook"]
+    assert "lambda:" not in json.dumps(others)

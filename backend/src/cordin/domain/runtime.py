@@ -37,3 +37,31 @@ def runtime_cost_micro_usd(seconds: float) -> int:
 
 def worst_case_runtime_micro_usd(timeout_seconds: int) -> int:
     return runtime_cost_micro_usd(timeout_seconds + OVERHEAD_SECONDS)
+
+
+# ---------------------------------------------------------------- Code Interpreter (Task 11)
+# The AWS-managed Code Interpreter bills its own sandbox per second: CPU actually used and
+# peak memory, from start until the session ends (AgentCore pricing page). Nothing reports
+# that usage to Cordin, so each call is charged a fixed, conservative estimate: its own
+# session (each spike call opened one, Task 11 F74), 2 vCPU busy for a minute, and 4 GB
+# held until the session's 900-second timeout in case the harness does not stop it.
+# AWS Price List API, AmazonBedrockAgentCore, us-east-1, read 2026-12-24:
+# USE1-CodeInterpreter:Consumption-based:vCPU and :Memory.
+CI_VCPU_USD_PER_HOUR: Final = Decimal("0.0895")
+CI_GB_USD_PER_HOUR: Final = Decimal("0.00945")
+CI_PRICE_CHECKED_ON: Final = date(2026, 12, 24)
+CI_VCPU: Final = 2
+CI_GB: Final = 4
+CI_ACTIVE_SECONDS: Final = 60
+CI_SESSION_TIMEOUT_SECONDS: Final = 900
+
+
+def code_interpreter_call_micro_usd() -> int:
+    """The estimate for one Code Interpreter call, rounded up."""
+    cpu = CI_VCPU * CI_ACTIVE_SECONDS * CI_VCPU_USD_PER_HOUR
+    memory = CI_GB * (CI_ACTIVE_SECONDS + CI_SESSION_TIMEOUT_SECONDS) * CI_GB_USD_PER_HOUR
+    return math.ceil((cpu + memory) / 3600 * 1_000_000)
+
+
+def code_interpreter_cost_micro_usd(calls: int) -> int:
+    return max(calls, 0) * code_interpreter_call_micro_usd()

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from cordin.domain.builtins import BuiltinTool
 from cordin.domain.drift import DriftFinding
 from cordin.domain.lifecycle import (
     AgentVersion,
@@ -45,6 +46,7 @@ class FakeBuilder:
         self.cleanups: list[str] = []
         self.releases: list[frozenset[int]] = []
         self.retained_user_tools: list[bool] = []
+        self.retained_builtins: list[frozenset[BuiltinTool]] = []
         self.findings: list[DriftFinding] = []
         self.fail_promotion = False
         self.hold_promotion: threading.Event | None = None
@@ -59,9 +61,11 @@ class FakeBuilder:
         heartbeat: Heartbeat,
         *,
         retained_user_tools: bool = False,
+        retained_builtins: frozenset[BuiltinTool] = frozenset(),
     ) -> tuple[Manifest, HarnessRecord | None]:
         self.builds.append(version.number)
         self.retained_user_tools.append(retained_user_tools)
+        self.retained_builtins.append(retained_builtins)
         record = harness or HarnessRecord(
             harness_name="cordin_dev_x",
             harness_id="cordin_dev_x-AbCdE12345",

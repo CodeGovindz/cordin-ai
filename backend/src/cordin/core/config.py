@@ -121,6 +121,13 @@ class Settings(BaseSettings):
     # Reconnect requests for catalog connectors (cordin-<stage>-tool-filter output,
     # Task 10c2). Without it, POST /v1/me/connections/{id}/reconnect returns 503.
     reconnect_table: str | None = Field(default=None, pattern=r"^cordin-[a-z0-9]+-reconnect$")
+    # The built-in tools hook and its rules (cordin-<stage>-tool-hook outputs, Task 11).
+    # Without them, publishing a version with built-in tools fails its build.
+    tool_hook_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:lambda:[a-z0-9-]+:\d{12}:function:cordin-[a-z0-9]+-tool-hook$",
+    )
+    tool_rules_table: str | None = Field(default=None, pattern=r"^cordin-[a-z0-9]+-tool-rules$")
 
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
@@ -168,6 +175,8 @@ class Settings(BaseSettings):
             ]
             if missing:
                 raise ValueError(f"publish_target=agentcore needs {', '.join(missing)}")
+        if (self.tool_hook_arn is None) != (self.tool_rules_table is None):
+            raise ValueError("tool_hook_arn and tool_rules_table go together")
         if (self.tools_gateway_arn is None) != (self.tools_policy_engine_id is None):
             raise ValueError("tools_gateway_arn and tools_policy_engine_id go together")
         if self.tools_gateway_arn is not None and self.publish_target != "agentcore":

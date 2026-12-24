@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from cordin.domain.builtins import BuiltinTool
 from cordin.domain.catalog import CATALOG_ID_PATTERN
 from cordin.domain.connectors import CONNECTOR_ID_PATTERN, OPERATION_ID_PATTERN
 from cordin.domain.models import ModelRef, ModelStatus, find_capability, supported_models
@@ -101,6 +102,24 @@ class AgentSpec(BaseModel):
     # Tools run only in published versions; test chat on a draft runs without them
     # (Task 10 decision 2).
     tools: list[ToolRef] = Field(default_factory=list, max_length=5)
+    # AgentCore's own tools (Task 11, ADR-0011), also only in published versions.
+    builtin_tools: list[BuiltinTool] = Field(default_factory=list, max_length=len(BuiltinTool))
+
+    @field_validator("builtin_tools")
+    @classmethod
+    def _unique_builtins(cls, value: list[BuiltinTool]) -> list[BuiltinTool]:
+        if len(set(value)) != len(value):
+            raise ValueError("list each built-in tool once")
+        return sorted(value)
+
+    @model_serializer(mode="wrap")
+    def _without_empty_builtins(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Leave `builtin_tools` out when empty, so specs from before Task 11 keep their
+        hashes (`spec_hash`) and their responses."""
+        data: dict[str, Any] = handler(self)
+        if not data.get("builtin_tools"):
+            data.pop("builtin_tools", None)
+        return data
 
     @field_validator("tools")
     @classmethod

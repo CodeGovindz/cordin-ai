@@ -55,6 +55,7 @@ def test_create_request_is_explicit_about_everything() -> None:
         "systemPrompt": [{"text": "Triage tickets."}],
         "tools": [],
         "allowedTools": [],  # F32: omitted would mean the default set, with shell
+        "hooks": [],  # Task 11: always sent, so an older version's hook never lingers
         "maxIterations": 6,
         "maxTokens": 9000,
         "timeoutSeconds": 120,

@@ -35,6 +35,7 @@ TOOLS_OUTPUTS = {
     "CredentialProviderPrefix": "CORDIN_CREDENTIAL_PROVIDER_PREFIX",
 }
 TOOL_FILTER_STACK = "cordin-dev-tool-filter"
+TOOL_HOOK_STACK = "cordin-dev-tool-hook"
 USER_TOOLS_STACK = "cordin-dev-user-tools"
 USER_TOOLS_OUTPUTS = {
     "UserToolsGatewayArn": "CORDIN_USER_TOOLS_GATEWAY_ARN",
@@ -50,6 +51,16 @@ def outputs(name: str) -> dict[str, str]:
         stack = cfn.describe_stacks(StackName=name)["Stacks"][0]
     except ClientError as exc:
         sys.exit(f"cannot read stack {name}: {exc.response['Error']['Code']}")
+    return {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+
+
+def optional_outputs(name: str) -> dict[str, str]:
+    """Outputs of a stack that may not be deployed yet: empty if it is not."""
+    cfn = boto3.session.Session(region_name="us-east-1").client("cloudformation")
+    try:
+        stack = cfn.describe_stacks(StackName=name)["Stacks"][0]
+    except ClientError:
+        return {}
     return {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
 
 
@@ -82,6 +93,11 @@ def main() -> None:
         tool_filter = outputs(TOOL_FILTER_STACK)
         if "ReconnectTableName" in tool_filter:
             print(f"$env:CORDIN_RECONNECT_TABLE = '{tool_filter['ReconnectTableName']}'")
+        # Built-in tools (Task 11): the hook and its rules table.
+        hook = optional_outputs(TOOL_HOOK_STACK)
+        if "ToolHookArn" in hook and "ToolRulesTableName" in hook:
+            print(f"$env:CORDIN_TOOL_HOOK_ARN = '{hook['ToolHookArn']}'")
+            print(f"$env:CORDIN_TOOL_RULES_TABLE = '{hook['ToolRulesTableName']}'")
 
 
 if __name__ == "__main__":

@@ -24,17 +24,23 @@ import anyio
 
 from cordin.core.errors import ConflictError, ServiceBusyError
 from cordin.domain.agents import AgentSpec
+from cordin.domain.builtins import CODE_INTERPRETER_TOOL_NAME, BuiltinTool
 from cordin.domain.lifecycle import AgentVersion, Deployment, DeploymentState
 from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
-from cordin.domain.runtime import runtime_cost_micro_usd, worst_case_runtime_micro_usd
+from cordin.domain.runtime import (
+    code_interpreter_call_micro_usd,
+    code_interpreter_cost_micro_usd,
+    runtime_cost_micro_usd,
+    worst_case_runtime_micro_usd,
+)
 from cordin.domain.usage import LEASE_GRACE, Reservation, UsageLimits, month_of
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.runners.base import Runner, UsageMeter
-from cordin.runners.events import Done, RunError, RunEvent, RunStarted, Usage
+from cordin.runners.events import Done, RunError, RunEvent, RunStarted, ToolCall, Usage
 from cordin.runners.harness import HarnessTarget
 
 logger = logging.getLogger("cordin.services.runs")
@@ -51,6 +57,14 @@ def _utc_now() -> datetime:
 
 TokenProvider = Callable[[], str]  # blocking; raises an AppError if no token is available
 HarnessRunnerFactory = Callable[[HarnessTarget, str], Runner]
+
+
+def _worst_case_builtins_micro_usd(spec: AgentSpec, bills_runtime: bool) -> int:
+    """Reserved for built-in tools that bill on their own: one Code Interpreter call per
+    model step at most is assumed; a run that makes more is charged what it made."""
+    if not bills_runtime or BuiltinTool.CODE_INTERPRETER not in spec.builtin_tools:
+        return 0
+    return spec.limits.max_iterations * code_interpreter_call_micro_usd()
 
 
 class AgentNotPublishedError(ConflictError):
@@ -268,7 +282,8 @@ class RunService:
                 worst_case_runtime_micro_usd(spec.limits.timeout_seconds)
                 if runner.bills_runtime
                 else 0
-            ),
+            )
+            + _worst_case_builtins_micro_usd(spec, runner.bills_runtime),
             expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
         )
         await anyio.to_thread.run_sync(self._usage.acquire, reservation, self._limits, started)
@@ -301,6 +316,7 @@ class RunService:
         stop_reason: str | None = None
         error_code: str | None = None
         terminal_seen = False
+        code_interpreter_calls = 0  # each is charged an estimate (Task 11)
         try:
             yield RunStarted(
                 run_id=run.id,
@@ -312,6 +328,8 @@ class RunService:
             # closed right away, not whenever the garbage collector gets to it.
             async with aclosing(prepared.runner.run(prepared.spec, message, meter)) as events:
                 async for event in events:
+                    if isinstance(event, ToolCall) and event.name == CODE_INTERPRETER_TOOL_NAME:
+                        code_interpreter_calls += 1
                     if isinstance(event, Usage):
                         reported = event
                     elif isinstance(event, Done):
@@ -335,6 +353,7 @@ class RunService:
             # Runtime is an estimate from session time in every case (domain/runtime.py).
             bills = prepared.runner.bills_runtime
             runtime = runtime_cost_micro_usd(meter.runtime_seconds) if bills else 0
+            runtime += code_interpreter_cost_micro_usd(code_interpreter_calls) if bills else 0
             if terminal_seen and reported is not None:
                 tokens, estimated = (reported.input_tokens, reported.output_tokens), False
                 cost = prepared.model.cost_micro_usd(*tokens) + runtime
