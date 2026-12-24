@@ -70,7 +70,8 @@ tool, which is exactly what a kill switch does. Kill switches are now created wi
 `IGNORE_ALL_FINDINGS`: schema checks still run, so they must name real tools. Per-version
 permits keep `FAIL_ON_ANY_FINDINGS`.
 
-**F55. The interceptor cannot remove the harness's Baggage.** With `baggage` allowlisted
+**F55. The interceptor cannot remove the harness's Baggage.** (The setting and header
+were removed in Task 10d; both gateways work without them, Task 10d F66.) With `baggage` allowlisted
 on a target, the header our REQUEST interceptor sets is merged in front of the
 harness's: `cordin=1,Self=…,aws.client.cloud.resource_id=arn:aws:bedrock-agentcore:us-east-1:<account>:runtime/…`.
 Without the allowlist the harness's Baggage arrives unchanged. Either way the AWS

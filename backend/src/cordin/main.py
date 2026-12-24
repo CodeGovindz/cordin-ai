@@ -29,6 +29,7 @@ from cordin.api import catalog as catalog_api
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
+from cordin.core.http_guard import HttpGuardMiddleware
 from cordin.core.logging import configure_logging
 from cordin.core.request_context import RequestContextMiddleware
 from cordin.domain.compiler import UserGateway
@@ -204,6 +205,8 @@ def create_app(
     )
 
     register_error_handlers(app)
+    # Inside the request context, so a refused body still gets a request ID and a log line.
+    app.add_middleware(HttpGuardMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(health.router)
     if settings.deep_health_enabled:

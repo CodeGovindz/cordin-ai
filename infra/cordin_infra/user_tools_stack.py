@@ -61,7 +61,12 @@ def client_secret_name(stage: StageConfig, client: str) -> str:
 def tool_call_policy(exchange_client_id: str) -> str:
     """Only exchanged tokens may call tools; the portal's own sign-in token may not. The
     engine serves this gateway alone, so the resource is a type test (an unconstrained
-    action needs one)."""
+    action needs one).
+
+    The exchange client also allows client credentials (Cognito needs an OAuth flow next
+    to custom scopes, R2b F10), and agent roles can read its secret. A token minted that
+    way names no member, so it must carry `username`, which only member tokens have
+    (Task 10d: measured on both kinds of token)."""
     return (
         "permit(\n"
         "  principal is AgentCore::OAuthUser,\n"
@@ -70,7 +75,8 @@ def tool_call_policy(exchange_client_id: str) -> str:
         ")\n"
         "when {\n"
         '  principal.hasTag("client_id") &&\n'
-        f'  principal.getTag("client_id") == "{exchange_client_id}"\n'
+        f'  principal.getTag("client_id") == "{exchange_client_id}" &&\n'
+        '  principal.hasTag("username")\n'
         "};"
     )
 

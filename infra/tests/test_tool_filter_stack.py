@@ -9,7 +9,7 @@ from aws_cdk.assertions import Template
 
 from cordin_infra.auth_stack import AuthStack
 from cordin_infra.config import DEV, REGION
-from cordin_infra.tool_filter_stack import ToolFilterStack
+from cordin_infra.tool_filter_stack import CODE, ToolFilterStack
 from cordin_infra.tools_stack import ToolsStack
 from cordin_infra.user_tools_stack import UserToolsStack
 
@@ -76,3 +76,33 @@ def test_both_gateways_run_it_on_requests_and_responses(
         s["Action"] == "lambda:InvokeFunction" or "lambda:InvokeFunction" in s["Action"]
         for s in policies
     )
+
+
+def function_code(template: Template) -> dict[str, Any]:
+    (fn,) = template.find_resources("AWS::Lambda::Function").values()
+    code: dict[str, Any] = fn["Properties"]["Code"]
+    return code
+
+
+def test_bytecode_beside_the_handler_does_not_change_the_deployed_code() -> None:
+    """Tests import the handler, which leaves `__pycache__` in the asset folder (Task 10d)."""
+
+    def synth() -> dict[str, Any]:
+        app = cdk.App()
+        stack = ToolFilterStack(app, "t-asset", stage=DEV, env=cdk.Environment(region=REGION))
+        return function_code(Template.from_stack(stack))
+
+    cache = CODE / "__pycache__"
+    stray = cache / "cordin_probe.cpython-312.pyc"
+    before = synth()
+    cache.mkdir(exist_ok=True)
+    stray.write_bytes(b"not code")
+    try:
+        assert synth() == before
+    finally:
+        stray.unlink()
+
+
+def test_the_function_sets_no_baggage(templates: dict[str, Template]) -> None:
+    (fn,) = templates["filter"].find_resources("AWS::Lambda::Function").values()
+    assert "NEUTRAL_BAGGAGE" not in fn["Properties"]["Environment"]["Variables"]

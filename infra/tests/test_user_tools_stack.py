@@ -106,6 +106,8 @@ def test_cedar_permits_tool_calls_only_with_exchanged_tokens(
     assert "principal is AgentCore::OAuthUser" in statement
     assert 'principal.getTag(\\"client_id\\") ==' in statement
     assert "ExchangeClient" in statement
+    # A client-credentials token from the exchange client names no member (Task 10d).
+    assert 'principal.hasTag(\\"username\\")' in statement
     assert "forbid" not in statement
 
 

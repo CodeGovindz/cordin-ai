@@ -36,8 +36,10 @@ federate OAuth-only providers.
 
 **3. Harness inbound auth: CUSTOM_JWT with `allowedClients` = the BFF client.** Session
 pinning is AWS-enforced (R2a F1). Our `SessionOwnership` record is the second check. The
-backend's IAM policy explicitly denies `InvokeAgentRuntimeCommand`, `...CommandShell` and
-harness or endpoint updates. Each agent gets its own least-privilege execution role.
+backend's IAM policy explicitly denies `InvokeAgentRuntimeCommand` and `...CommandShell`
+(done in Task 10d, ADR-0010). **Amended:** it cannot deny harness or endpoint updates,
+because the builder makes them (ADR-0009). Each agent gets its own least-privilege
+execution role.
 
 **4. Harness to Gateway: Cognito token exchange (RFC 8693).** The harness tool uses
 outbound auth with `grantType: TOKEN_EXCHANGE`:

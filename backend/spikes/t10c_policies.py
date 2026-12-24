@@ -2,7 +2,7 @@
 given, and the kill switch, through the shared (IAM) tool gateway.
 
   run       three connectors and one agent, published once:
-            - A, httpbin (targets allowlist `baggage`): getRequestInfo (GET /get, declares
+            - A, httpbin (allowlisted `baggage` until Task 10d): getRequestInfo (GET /get, declares
               only `url`), getHeaders (GET /headers, trace headers only);
             - B, httpbin (no allowlist): getHeaders, getUuid;
             - C, jsonplaceholder: listComments (GET /comments, about 160 KB of JSON, no
@@ -28,7 +28,6 @@ import re
 import sys
 import time
 import uuid
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -212,12 +211,9 @@ def run(cfg: Settings) -> None:
     life = LifecycleRepository(db, cfg.dynamodb_table, clock=clock)
     workspaces = WorkspaceRepository(db, cfg.dynamodb_table)
     plain = build_agentcore_tools(cfg)
-    allowlisting = AgentCoreTools(
-        replace(plain._c, neutral_baggage=True),
-        control=plain._control,
-        secrets=plain._secrets,
-    )
-    with_allowlist = connector_service(cfg, life, allowlisting)
+    # Until Task 10d, A's target allowlisted `baggage` (ToolsConfig.neutral_baggage). That
+    # setting was removed after F55, so A and B are now built the same way.
+    with_allowlist = connector_service(cfg, life, plain)
     without = connector_service(cfg, life, plain)
     catalog = CatalogService(CatalogRepository(db, cfg.dynamodb_table, clock=clock), life, None)
     service = PublishingService(

@@ -37,7 +37,8 @@ one who completes it are the same.
      backend's member tokens get 403 (F49).
    - MCP `2025-11-25`.
    - A separate Cedar engine with one static policy: tool calls need a token issued to
-     the exchange client.
+     the exchange client. **Amended by ADR-0010:** the token must also carry `username`,
+     so the exchange client's own client-credentials tokens are refused (Task 10d F67).
    - Which tools an agent may use is decided by its exact `@user/...` selectors (ADR-0004
      consequences). The exchanged token names the member, not the agent.
 4. **Harness entry:** a version with catalog tools gets a second gateway entry named

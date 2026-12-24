@@ -216,6 +216,28 @@ def _system_resolver(host: str) -> list[str]:
     return sorted({str(info[4][0]) for info in infos})
 
 
+_HOST_LABEL: Final = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+# RFC 3986 path characters (unreserved, sub-delims, ":", "@", "/" and percent escapes).
+_PATH: Final = re.compile(r"^[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
+# IPv6 ranges that carry an IPv4 address a translator may reach; `is_global` is true for
+# NAT64's well-known prefix even when the embedded address is 169.254.169.254.
+_TRANSLATED: Final = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("2001::/32"),  # Teredo
+)
+
+
+def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if any(ip in net for net in _TRANSLATED):
+            return False
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if embedded is not None:
+            return _public(embedded)
+    return ip.is_global and not ip.is_multicast
+
+
 def check_server_url(url: str, resolve: Resolver = _system_resolver) -> str:
     """The API's address, if the gateway may call it: HTTPS on port 443, a host name (not
     an IP), not a local, internal or AWS name, and resolving only to public addresses.
@@ -246,6 +268,15 @@ def check_server_url(url: str, resolve: Resolver = _system_resolver) -> str:
         pass
     else:
         raise ConnectorValidationError("use a host name, not an IP address")
+    labels = host.split(".")
+    # A top-level label always starts with a letter, so `127.1`, `0177.0.0.1` and
+    # `0x7f.1`, which some resolvers read as addresses, are refused here (Task 10d).
+    if not all(_HOST_LABEL.fullmatch(label) for label in labels):
+        raise ConnectorValidationError("the server host is not a valid host name")
+    if not labels[-1][0].isalpha():
+        raise ConnectorValidationError("use a host name, not an IP address")
+    if not _PATH.fullmatch(parts.path):
+        raise ConnectorValidationError("the server URL path has characters a URL may not use")
     if (
         host in _BLOCKED_HOSTS
         or host.endswith(_BLOCKED_SUFFIXES)
@@ -256,8 +287,7 @@ def check_server_url(url: str, resolve: Resolver = _system_resolver) -> str:
     if not addresses:
         raise ConnectorValidationError(f"the server host {host} does not resolve")
     for address in addresses:
-        ip = ipaddress.ip_address(address)
-        if not ip.is_global or ip.is_multicast:
+        if not _public(ipaddress.ip_address(address)):
             raise ConnectorValidationError(f"{host} resolves to a non-public address")
     path = parts.path.rstrip("/")
     return f"https://{host}{path}"

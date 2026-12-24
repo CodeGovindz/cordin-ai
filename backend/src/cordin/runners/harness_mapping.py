@@ -142,16 +142,18 @@ def map_harness_stream(
                 )
             elif block is not None and block.kind == "tool_result":
                 text = " ".join(block.parts)
-                if consent_url(text) is not None:
-                    # The tool result shown in test chat never repeats the authorize
-                    # link (R2b F15); the client gets the portal as a structured event.
-                    if portal_url is not None:
+                if text.startswith(_ELICITATION_PREFIX):
+                    # The tool result shown in test chat never repeats an elicitation's
+                    # link, even one that is not AgentCore's (R2b F15, Task 10d); the
+                    # client gets the portal as a structured event, for AgentCore's only.
+                    genuine = consent_url(text) is not None
+                    if genuine and portal_url is not None:
                         yield ConsentRequired(
                             tool_use_id=block.tool_use_id,
                             connector=connector_of(tool_names.get(block.tool_use_id, "")),
                             url=portal_url,
                         )
-                    else:
+                    elif genuine:
                         logger.warning("consent request but no Consent Portal is configured")
                     text = "The member must connect this account first."
                 yield ToolResult(

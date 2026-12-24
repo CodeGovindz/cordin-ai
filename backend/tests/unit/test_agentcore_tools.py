@@ -540,6 +540,29 @@ def test_drift_finds_out_of_band_changes(
     assert all(f.blocking for f in findings)
 
 
+def test_role_and_gateway_drift_name_resources_without_arns(
+    control: ToolControl, secrets: FakeSecrets, pinned: list[PinnedTool]
+) -> None:
+    """Findings reach every viewer; ARNs would show Cordin's AWS account (Task 10d)."""
+    b, (record, live), v = built(control, secrets, pinned)
+    hv = (record.harness_id, live.manifest.harness_version)
+    version = control.harness_versions[hv]
+    version["executionRoleArn"] = "arn:aws:iam::000000000000:role/cordin/dev/agents/other"
+    version["tools"][0]["config"]["agentCoreGateway"]["gatewayArn"] = (
+        "arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/elsewhere"
+    )
+
+    findings = {f.resource: f for f in b.drift(record, [(live, v)])}
+
+    role = findings["harness version 1 role"]
+    tools = findings["harness version 1 tools"]
+    assert role.actual == "other"
+    assert tools.actual == "elsewhere"
+    for f in (role, tools):
+        assert "arn:" not in f.expected + f.actual
+        assert "000000000000" not in f.expected + f.actual
+
+
 def test_drift_finds_deleted_resources(
     control: ToolControl, secrets: FakeSecrets, pinned: list[PinnedTool]
 ) -> None:

@@ -1,0 +1,55 @@
+"""BackendStack: what the backend's own AWS identity may never do (Task 10d, gate 2).
+
+Anyone holding a harness-accepted bearer token can run root shell commands in their
+session (R2a F3). Members and API keys never hold one: the backend keeps every token
+server-side. This policy also denies the two command APIs to the backend's own identity,
+so neither a backend bug nor a harness switched to IAM sign-in opens that path.
+
+Until Task 15 gives the backend its own least-privilege role, it runs locally as the
+stage's IAM user (`StageConfig.backend_user`), and the policy is attached to that user.
+An explicit deny wins over any allow, including AdministratorAccess. It does not protect
+against someone who can edit IAM; it stops code paths, not administrators.
+
+Costs nothing.
+"""
+
+from typing import Any, Final
+
+import aws_cdk as cdk
+from aws_cdk import aws_iam as iam
+from constructs import Construct
+
+from cordin_infra.config import StageConfig
+
+# The AgentCore Runtime command APIs (InvokeAgentRuntimeCommand runs a command;
+# ...CommandShell opens an interactive shell). R2a experiment 13 simulated this deny.
+COMMAND_ACTIONS: Final = (
+    "bedrock-agentcore:InvokeAgentRuntimeCommand",
+    "bedrock-agentcore:InvokeAgentRuntimeCommandShell",
+)
+
+
+class BackendStack(cdk.Stack):
+    def __init__(self, scope: Construct, cid: str, *, stage: StageConfig, **kwargs: Any) -> None:
+        super().__init__(scope, cid, **kwargs)
+        users = (
+            [iam.User.from_user_name(self, "BackendUser", stage.backend_user)]
+            if stage.backend_user
+            else []
+        )
+        self.denies = iam.ManagedPolicy(
+            self,
+            "BackendDenies",
+            managed_policy_name=f"cordin-{stage.name}-backend-denies",
+            description="Cordin backend: never the AgentCore Runtime command APIs",
+            statements=[
+                iam.PolicyStatement(
+                    sid="NeverRuntimeCommands",
+                    effect=iam.Effect.DENY,
+                    actions=list(COMMAND_ACTIONS),
+                    resources=["*"],
+                )
+            ],
+            users=users,
+        )
+        cdk.CfnOutput(self, "BackendDeniesArn", value=self.denies.managed_policy_arn)

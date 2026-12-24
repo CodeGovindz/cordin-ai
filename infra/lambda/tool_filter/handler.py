@@ -6,10 +6,9 @@ An operation without a declared schema is only capped. The schema comes from the
 target itself (`GetGatewayTarget`); targets are never changed, so it is cached for the
 life of the function.
 
-REQUEST: passes the request on unchanged, except for one header: `baggage` is set to a
-fixed value. The gateway forwards it only to targets that allowlist `baggage`, where it
-replaces the harness's Baggage, which holds the AWS account and session IDs (findings
-F40). Never returns a response from REQUEST: that would skip the policy engine.
+REQUEST: passes the request body on and sets no headers. (A neutral `baggage` was
+dropped in Task 10d: the gateway merges it with the harness's, so it hid nothing, F55.)
+Never returns a response from REQUEST: that would skip the policy engine.
 
 Reconnect (Task 10c2): the per-user gateway passes request headers. If the calling
 member asked Cordin to reconnect a catalog connector (a one-use flag in RECONNECT_TABLE),
@@ -36,11 +35,15 @@ logger.setLevel(logging.INFO)
 Shape = Any  # True (keep), dict[str, Shape] (keep these keys), list[Shape] (each item)
 KEEP: Final = True
 MAX_DEPTH: Final = 12
+# `$ref`s can fan out at every level, so depth alone does not bound the work; one
+# owner's schema must not tie up the shared function (Task 10d).
+MAX_SHAPE_NODES: Final = 5000
+TOO_LARGE: Final = "too-large"  # an operation whose shape exceeded the budget: withheld
+NON_TEXT: Final = "[Cordin: a non-text block was withheld]"
 MAX_RESULT_BYTES: Final = int(os.environ.get("MAX_RESULT_BYTES", "20000"))
 GATEWAY_NAMES: Final = frozenset(
     n.strip() for n in os.environ.get("GATEWAY_NAMES", "").split(",") if n.strip()
 )
-NEUTRAL_BAGGAGE: Final = os.environ.get("NEUTRAL_BAGGAGE", "cordin=1")
 WITHHELD: Final = "Cordin could not check this tool's response, so it was withheld."
 # Task 10c2: a member's reconnect request, set by the backend and consumed here.
 RECONNECT_TABLE: Final = os.environ.get("RECONNECT_TABLE", "")
@@ -71,25 +74,45 @@ def _merge(a: Shape, b: Shape) -> Shape:
     return KEEP
 
 
-def shape_of(schema: Any, document: dict[str, Any], depth: int = 0) -> Shape:
+class ShapeTooLargeError(Exception):
+    pass
+
+
+class _Budget:
+    def __init__(self, nodes: int) -> None:
+        self.left = nodes
+
+    def spend(self) -> None:
+        self.left -= 1
+        if self.left < 0:
+            raise ShapeTooLargeError
+
+
+def shape_of(
+    schema: Any, document: dict[str, Any], depth: int = 0, budget: _Budget | None = None
+) -> Shape:
     """What a response schema declares. Undeclared object properties are dropped; an
-    object without `properties` is kept whole (it declares no field list)."""
+    object without `properties` is kept whole (it declares no field list). Raises
+    ShapeTooLargeError after MAX_SHAPE_NODES schema nodes."""
+    budget = budget or _Budget(MAX_SHAPE_NODES)
+    budget.spend()
     if depth > MAX_DEPTH or not isinstance(schema, dict):
         return KEEP
     if "$ref" in schema:
-        return shape_of(_resolve(str(schema["$ref"]), document), document, depth + 1)
+        return shape_of(_resolve(str(schema["$ref"]), document), document, depth + 1, budget)
     shape: Shape | None = None
     for combinator in ("allOf", "anyOf", "oneOf"):
         for part in schema.get(combinator) or []:
-            found = shape_of(part, document, depth + 1)
+            found = shape_of(part, document, depth + 1, budget)
             shape = found if shape is None else _merge(shape, found)
     own: Shape | None = None
     if "properties" in schema and isinstance(schema["properties"], dict):
         own = {
-            name: shape_of(sub, document, depth + 1) for name, sub in schema["properties"].items()
+            name: shape_of(sub, document, depth + 1, budget)
+            for name, sub in schema["properties"].items()
         }
     elif schema.get("type") == "array" or "items" in schema:
-        own = [shape_of(schema.get("items"), document, depth + 1)]
+        own = [shape_of(schema.get("items"), document, depth + 1, budget)]
     if own is not None:
         shape = own if shape is None else _merge(shape, own)
     return KEEP if shape is None else shape
@@ -99,9 +122,11 @@ def trim(value: Any, shape: Shape) -> Any:
     if shape is KEEP:
         return value
     if isinstance(shape, dict):
-        if not isinstance(value, dict):
-            return value
-        return {k: trim(v, shape[k]) for k, v in value.items() if k in shape}
+        if isinstance(value, dict):
+            return {k: trim(v, shape[k]) for k, v in value.items() if k in shape}
+        if isinstance(value, list):  # an array where an object was declared: each item
+            return [trim(v, shape) for v in value]
+        return None  # a scalar where an object was declared is not passed on (Task 10d)
     if isinstance(shape, list):
         if isinstance(value, list):
             return [trim(v, shape[0]) for v in value]
@@ -130,7 +155,11 @@ def operation_shapes(document: dict[str, Any]) -> dict[str, Shape | None]:
             op = item.get(method)
             if isinstance(op, dict) and isinstance(op.get("operationId"), str):
                 schema = response_schema(op)
-                shapes[op["operationId"]] = None if schema is None else shape_of(schema, document)
+                try:
+                    shape = None if schema is None else shape_of(schema, document)
+                except ShapeTooLargeError:
+                    shape = TOO_LARGE
+                shapes[op["operationId"]] = shape
     return shapes
 
 
@@ -215,7 +244,8 @@ def filter_result(result: dict[str, Any], shape: Shape | None) -> dict[str, Any]
                     text = json.dumps(trim(parsed, shape), separators=(",", ":"))
             blocks.append({**block, "text": cap(text)})
         else:
-            blocks.append(block)
+            # OpenAPI targets return text only; anything else is unchecked (Task 10d).
+            blocks.append({"type": "text", "text": NON_TEXT})
     out["content"] = blocks
     if "structuredContent" in out:
         structured = out["structuredContent"]
@@ -336,10 +366,7 @@ def on_request(mcp: dict[str, Any], flags: ReconnectFlags | None = None) -> dict
     body = gateway_request["body"]
     if isinstance(body, dict):
         body = _forced(body, flags, gateway_request.get("headers"))
-    request = {"body": body}
-    if NEUTRAL_BAGGAGE:
-        request["headers"] = {"baggage": NEUTRAL_BAGGAGE}
-    return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": request}}
+    return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": body}}}
 
 
 def on_response(mcp: dict[str, Any], shapes: TargetShapes) -> dict[str, Any]:
@@ -360,10 +387,21 @@ def on_response(mcp: dict[str, Any], shapes: TargetShapes) -> dict[str, Any]:
             by_operation = shapes.for_target(target)
             if by_operation is None:
                 raise LookupError("unknown target")
-            body = {**body, "result": filter_result(result, by_operation.get(operation))}
+            shape = by_operation.get(operation)
+            if shape == TOO_LARGE:
+                raise LookupError("response schema too large to check")
+            body = {**body, "result": filter_result(result, shape)}
         except Exception as exc:  # noqa: BLE001 (fail closed on anything, without logging the result)
             logger.error("tool result withheld", extra={"tool": tool, "error": type(exc).__name__})
             body = {**body, "result": withheld(result)}
+    elif is_call and isinstance(body, dict) and isinstance(body.get("error"), dict):
+        # Gateway errors keep their code and data (a consent request is -32042); only an
+        # oversized message is cut (Task 10d).
+        message = body["error"].get("message")
+        if isinstance(message, str):
+            body = {**body, "error": {**body["error"], "message": cap(message)}}
+    elif is_call and isinstance(body, str):
+        body = cap(body)
     out["body"] = body
     return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": out}}
 

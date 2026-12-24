@@ -24,6 +24,8 @@ from tests.support.dynamodb import LocalDynamo
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
 
+HARNESS_ARN = "arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/x"  # FakeBuilder's
+
 
 class FakeHarnessRunner:
     name = "agentcore_harness"
@@ -97,7 +99,7 @@ def test_member_invoke_runs_on_the_live_slot_with_their_token(
 
     [(target, token)] = seen
     assert target.endpoint == "slot_a"
-    assert target.harness_arn == deployment["manifest"]["harness_arn"]
+    assert target.harness_arn == HARNESS_ARN
     assert token.count(".") == 2  # the member's own Cognito access token (a JWT)
     assert body["text"] == "from the harness"
     # 605 for the tokens plus 5 s of runtime at 128 micro-USD a second.
@@ -171,10 +173,7 @@ def test_a_candidate_awaiting_approval_is_tested_on_default(
     assert resp.status_code == 200, resp.text
     assert events(resp)[-1] == "done"
     [(target, token)] = seen
-    assert (target.endpoint, target.harness_arn) == (
-        "DEFAULT",
-        candidate["manifest"]["harness_arn"],
-    )
+    assert (target.endpoint, target.harness_arn) == ("DEFAULT", HARNESS_ARN)
     assert token.count(".") == 2
     runs = [line for line in resp.text.splitlines() if '"run_started"' in line]
     assert '"version":2' in runs[0]
@@ -268,3 +267,15 @@ def test_releases_follow_builds_and_promotions(owner: SignedIn, app: FastAPI) ->
         frozenset({1, 2, 3}),
         frozenset({2, 3}),
     ]
+
+
+def test_deployments_never_show_aws_arns_or_the_account(owner: SignedIn) -> None:
+    """Task 10d: harness, role and gateway ARNs name Cordin's AWS account."""
+    agent_id, [deployment] = published(owner)
+    one = owner.client.get(f"/v1/agents/{agent_id}/deployments/{deployment['id']}")
+    listed = owner.client.get(f"/v1/agents/{agent_id}/deployments")
+    for resp in (one, listed):
+        assert resp.status_code == 200, resp.text
+        assert "arn:aws" not in resp.text
+        assert "000000000000" not in resp.text
+    assert one.json()["manifest"]["harness_id"] == "cordin_dev_x-AbCdE12345"

@@ -18,7 +18,7 @@ show `building` and the client polls the deployment.
 
 from datetime import datetime
 from http import HTTPStatus
-from typing import Annotated, Any
+from typing import Annotated, Any, Final
 
 import anyio
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
@@ -78,6 +78,29 @@ class VersionList(BaseModel):
     next_before: int | None = Field(description="Pass as `before` for the next page.")
 
 
+# ARNs name Cordin's AWS account and resources; workspaces never see them (Task 10d).
+_ARN_FIELDS: Final = frozenset(n for n in Manifest.model_fields if n.endswith("_arn"))
+
+
+class ManifestView(BaseModel):
+    """A deployment's manifest as members see it: everything but the AWS ARNs."""
+
+    builder: str
+    version: int
+    draft_revision: int
+    spec_hash: str
+    model_provider: str
+    model_id: str
+    model_price_checked_on: str
+    harness_id: str | None
+    harness_version: str | None
+    endpoint: str | None
+    request_sha256: str | None
+    model_lifecycle: str | None
+    tool_policy_id: str | None
+    tool_policy_sha256: str | None
+
+
 class DeploymentResponse(BaseModel):
     id: str
     version: int
@@ -85,7 +108,7 @@ class DeploymentResponse(BaseModel):
     publisher: str
     created_at: datetime
     built_at: datetime | None
-    manifest: Manifest | None
+    manifest: ManifestView | None
     approver: str | None
     self_approved: bool
     decided_at: datetime | None
@@ -93,7 +116,9 @@ class DeploymentResponse(BaseModel):
 
     @classmethod
     def of(cls, d: Deployment) -> "DeploymentResponse":
-        return cls.model_validate(d.model_dump(exclude={"tenant_id", "agent_id"}))
+        body = d.model_dump(exclude={"tenant_id", "agent_id", "manifest"})
+        manifest = d.manifest.model_dump(exclude=set(_ARN_FIELDS)) if d.manifest else None
+        return cls.model_validate({**body, "manifest": manifest})
 
 
 class DeploymentList(BaseModel):

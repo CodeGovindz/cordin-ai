@@ -35,6 +35,12 @@ jobs:
       - name: Install dependencies (exactly as locked)
         run: uv sync --locked
 
+      # Known vulnerabilities in the locked dependencies (PyPI advisories via pip-audit).
+      - name: Dependency audit
+        run: |
+          uv export --locked --format requirements-txt --no-emit-project -q -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip --progress-spinner off
+
       # DynamoDB Local (AWS's emulator) is a Java app; tests start it in memory.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -79,6 +85,10 @@ jobs:
           cache-dependency-glob: infra/uv.lock
       - name: Install dependencies (exactly as locked)
         run: uv sync --locked
+      - name: Dependency audit
+        run: |
+          uv export --locked --format requirements-txt --no-emit-project -q -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip --progress-spinner off
       - name: Format check
         run: uv run ruff format --check .
       - name: Lint
@@ -91,5 +101,7 @@ jobs:
       # The CDK CLI at the exact version in package-lock.json (Node is on the runner image).
       - name: Install CDK CLI (exactly as locked)
         run: npm ci --no-fund --no-audit
+      - name: npm dependency audit
+        run: npm audit --audit-level=low
       - name: Synthesize
         run: npx cdk synth --quiet

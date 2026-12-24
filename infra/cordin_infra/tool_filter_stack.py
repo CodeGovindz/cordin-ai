@@ -1,7 +1,7 @@
 """ToolFilterStack: the interceptor Lambda both tool gateways run (Task 10c, ADR-0004c).
 
-It trims each tool result to the fields its operation declares and caps it at 20 KB,
-and replaces the Baggage header toward targets that allowlist it. Its role can read
+It trims each tool result to the fields its operation declares and caps it at 20 KB.
+Its role can read
 Cordin's tool gateways and their targets, consume reconnect flags, and write its own logs.
 
 Request headers (and with them the member's exchanged token) reach it only from the
@@ -123,7 +123,8 @@ class ToolFilterStack(cdk.Stack):
             runtime=lambda_.Runtime.PYTHON_3_12,
             architecture=lambda_.Architecture.ARM_64,
             handler="handler.lambda_handler",
-            code=lambda_.Code.from_asset(str(CODE)),
+            # Tests import the handler and leave bytecode beside it; keep it out of the zip.
+            code=lambda_.Code.from_asset(str(CODE), exclude=["__pycache__", "*.pyc"]),
             memory_size=256,
             timeout=cdk.Duration.seconds(10),
             role=role,
@@ -131,7 +132,6 @@ class ToolFilterStack(cdk.Stack):
             environment={
                 "GATEWAY_NAMES": ",".join(gateways),
                 "MAX_RESULT_BYTES": str(MAX_RESULT_BYTES),
-                "NEUTRAL_BAGGAGE": "cordin=1",
                 "RECONNECT_TABLE": self.reconnect_table.table_name,
             },
         )

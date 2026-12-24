@@ -29,6 +29,9 @@ class StageConfig:
     # as its callback. It cannot be a reference: the gateway already depends on the
     # client. scripts/sync_client_secrets.py checks it against the live portal.
     user_tools_gateway_id: str | None = None
+    # The IAM user the backend runs as until Task 15 gives it a role. BackendStack
+    # attaches its denies to it (Task 10d). None: nothing is attached.
+    backend_user: str | None = None
 
 
 DEV = StageConfig(
@@ -40,6 +43,7 @@ DEV = StageConfig(
     google_secret_name="cordin/dev/google-oauth",  # noqa: S106 (a secret's name)
     github_secret_name="cordin/dev/github-oauth",  # noqa: S106 (a secret's name)
     user_tools_gateway_id="cordin-dev-user-tools-8pfltlpgmk",
+    backend_user="cordin-dev",
 )
 
 STAGES = {s.name: s for s in (DEV,)}

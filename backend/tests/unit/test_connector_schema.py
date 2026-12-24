@@ -35,6 +35,7 @@ def resolves_to(*addresses: str) -> Any:
         "https://api.example.com/",
         "https://api.example.com/v1/",
         "https://API.Example.com.:443/v1",
+        "https://api.example.com/v1/items~list/@me:read%20all",
     ],
 )
 def test_public_https_hosts_are_accepted(url: str) -> None:
@@ -68,6 +69,17 @@ def test_the_checked_address_is_normalised() -> None:
         ("https://amazonaws.com", "not a public"),
         ("https://1.0.0.127.in-addr.arpa", "not a public"),
         ("https://api.example.com:abc", "invalid port"),
+        # Numeric forms some resolvers read as addresses (Task 10d).
+        ("https://127.1", "host name"),
+        ("https://0177.0.0.1", "host name"),
+        ("https://0x7f.1", "host name"),
+        ("https://api.example.123", "host name"),
+        ("https://my_api.example.com", "valid host name"),
+        ("https://api..example.com", "valid host name"),
+        ("https://-api.example.com", "valid host name"),
+        ("https://api.example.com/a b", "path"),
+        ("https://api.example.com/a\\b", "path"),
+        ('https://api.example.com/a"b', "path"),
     ],
 )
 def test_unsafe_server_urls_are_refused(url: str, reason: str) -> None:
@@ -90,6 +102,11 @@ def test_unsafe_server_urls_are_refused(url: str, reason: str) -> None:
         "fe80::1",
         "::ffff:127.0.0.1",
         "224.0.0.1",
+        # IPv6 forms that carry an IPv4 address (Task 10d).
+        "64:ff9b::a9fe:a9fe",  # NAT64 of 169.254.169.254, which `is_global` accepts
+        "64:ff9b:1::a00:1",
+        "2002:a9fe:a9fe::1",  # 6to4 of 169.254.169.254
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
     ],
 )
 def test_names_that_resolve_to_private_addresses_are_refused(address: str) -> None:

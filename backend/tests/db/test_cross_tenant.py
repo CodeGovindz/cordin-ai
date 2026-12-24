@@ -9,13 +9,14 @@ back, and nothing of A's may change.
 the suite has to grow with the API.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
@@ -354,13 +355,38 @@ def test_every_v1_route_is_covered(auth_app: FastAPI) -> None:
     assert not stale, f"remove cases for routes that no longer exist: {sorted(stale)}"
 
 
-def test_no_hidden_v1_routes() -> None:
-    """A route hidden from OpenAPI would escape the coverage check above."""
-    src = Path(__file__).resolve().parents[2] / "src" / "cordin"
-    for path in src.rglob("*.py"):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if "include_in_schema=False" in line:
-                assert '"/v1' not in line, f"{path.name}: hidden /v1 route"
+def _all_routes(
+    routes: Any, prefix: str = "", shown: bool = True
+) -> Iterator[tuple[str, str, bool]]:
+    """(method, path, in OpenAPI) for every route, through FastAPI 0.165's included
+    routers (`original_router` and `include_context` are its internals; the test below
+    fails if this walk stops finding the routes OpenAPI lists)."""
+    for route in routes:
+        inner = getattr(route, "original_router", None)
+        if inner is not None:
+            ctx = route.include_context
+            yield from _all_routes(
+                inner.routes, prefix + ctx.prefix, shown and ctx.include_in_schema
+            )
+        elif isinstance(route, APIRoute):
+            for method in route.methods or ():
+                yield method, prefix + route.path, shown and route.include_in_schema
+
+
+def test_no_hidden_v1_routes(auth_app: FastAPI) -> None:
+    """A route hidden from OpenAPI would escape the coverage check above (Task 10d: walks
+    the routes instead of searching source lines, which missed split decorators)."""
+    found = list(_all_routes(auth_app.router.routes))
+    hidden = sorted((m, p) for m, p, shown in found if p.startswith("/v1") and not shown)
+    assert not hidden, f"hidden /v1 routes: {hidden}"
+    walked = {(m, p) for m, p, _ in found if p.startswith("/v1")}
+    listed = {
+        (method.upper(), path)
+        for path, operations in auth_app.openapi()["paths"].items()
+        if path.startswith("/v1")
+        for method in operations
+    }
+    assert walked == listed
 
 
 @pytest.mark.parametrize("route", sorted(ATTACKS), ids=lambda r: f"{r[0]} {r[1]}")

@@ -30,6 +30,11 @@ was also expected to be removable there (R3 F27, Task 10 F40).
      warning (owner's choice 2 a).
    - **Fails closed:** if the schema lookup fails, the result is replaced by an error
      result; nothing is logged from it. Errors and other MCP methods pass unchanged.
+     **Amended by ADR-0010 (Task 10d):**
+     - a schema over 5,000 nodes has its results withheld;
+     - a value of another type than declared is not passed whole;
+     - non-text blocks are withheld;
+     - error messages are capped.
    - **Routing:** on the value of `gatewayResponse`, which is `null` on requests (F53).
    - The Lambda reads the gateways' targets to find each operation's schema; it can
      change nothing.
@@ -55,7 +60,8 @@ was also expected to be removable there (R3 F27, Task 10 F40).
    results are trimmed. `githubv1` was deleted after the live check.
 6. **Baggage stays** (owner's choice 3 a, F55). The gateway merges the interceptor's
    header with the harness's, so the account ID and runtime ARN reach shared connector
-   APIs. Documented for connector owners.
+   APIs. Documented for connector owners. The interceptor's own `baggage` header and the
+   `neutral_baggage` setting were removed in Task 10d (F66).
 7. **The `before_tool_call` Lambda for built-in tools moves to Task 11** (owner's choice
    1 a); there are no built-in tools yet.
 

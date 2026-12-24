@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from cordin.core.http_guard import SECURITY_HEADERS
 from cordin.core.request_context import REQUEST_ID_HEADER
 
 logger = logging.getLogger("cordin.errors")
@@ -136,6 +137,9 @@ def _respond(
         error=ErrorBody(code=code, message=message, request_id=request_id, details=details or [])
     )
     response_headers = dict(headers or {})
+    # The server-error handler runs outside HttpGuardMiddleware, so it adds these itself.
+    for name, value in SECURITY_HEADERS.items():
+        response_headers.setdefault(name, value)
     if request_id is not None:
         # The server-error handler runs outside the request-context middleware,
         # so it must attach the header itself.

@@ -115,6 +115,7 @@ class App:
         connectors = ConnectorService(
             ConnectorRepository(db, t, clock=clock), self.life, tools, clock=clock
         )
+        self.connectors = connectors  # Task 10d's probe adds a shared connector
         self.catalog = CatalogService(CatalogRepository(db, t, clock=clock), self.life, user_tools)
         self.publishing = PublishingService(
             self.agents,

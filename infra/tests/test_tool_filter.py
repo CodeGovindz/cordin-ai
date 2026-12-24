@@ -210,12 +210,97 @@ def test_errors_and_other_methods_pass_unchanged() -> None:
     assert out["mcp"]["transformedGatewayResponse"]["body"]["result"] == {"tools": [1]}
 
 
-def test_requests_pass_with_only_a_neutral_baggage_and_never_short_circuit() -> None:
+# ---------------------------------------------------------------------- Task 10d
+
+
+def fan_out(levels: int, width: int) -> dict[str, Any]:
+    """Each level's schema has `width` properties that all point to the next level, so
+    expansion visits width**levels nodes while the document stays small."""
+    schemas: dict[str, Any] = {
+        f"L{i}": {
+            "type": "object",
+            "properties": {
+                f"p{j}": {"$ref": f"#/components/schemas/L{i + 1}"} for j in range(width)
+            },
+        }
+        for i in range(levels)
+    }
+    schemas[f"L{levels}"] = {"type": "object", "properties": {"x": {"type": "string"}}}
+    return {
+        "components": {"schemas": schemas},
+        "paths": {
+            "/a": {
+                "get": {
+                    "operationId": "getBomb",
+                    "responses": {
+                        "200": {
+                            "content": {
+                                "application/json": {"schema": {"$ref": "#/components/schemas/L0"}}
+                            }
+                        }
+                    },
+                }
+            },
+            "/b": {"get": {"operationId": "getRaw", "responses": {"200": {"description": "ok"}}}},
+        },
+    }
+
+
+def test_a_schema_that_fans_out_is_cut_off_and_its_results_withheld() -> None:
+    shapes = handler.operation_shapes(fan_out(levels=10, width=4))  # 4**10 nodes uncapped
+    assert shapes["getBomb"] == handler.TOO_LARGE
+    assert shapes["getRaw"] is None  # other operations of the target are unaffected
+
+    event = response_event("r0123456789___getBomb", json.dumps({"p0": {"secret": 1}}))
+    out = handler.on_response(event["mcp"], FakeShapes(shapes))
+    result = out["mcp"]["transformedGatewayResponse"]["body"]["result"]
+    assert result["isError"] is True
+    assert "secret" not in json.dumps(result)
+
+
+def test_a_modest_schema_stays_within_the_budget() -> None:
+    assert handler.operation_shapes(fan_out(levels=3, width=4))["getBomb"] != handler.TOO_LARGE
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ([{"login": "a", "email": "x"}, {"login": "b"}], [{"login": "a"}, {"login": "b"}]),
+        ("a string where an object was declared", None),
+        (42, None),
+        (None, None),
+    ],
+)
+def test_a_value_of_another_type_than_declared_is_not_passed_whole(
+    value: Any, expected: Any
+) -> None:
+    assert handler.trim(value, SHAPES["getUser"]) == expected
+
+
+def test_non_text_blocks_are_withheld() -> None:
+    event = response_event("r0123456789___getUser", "{}")
+    content = event["mcp"]["gatewayResponse"]["body"]["result"]["content"]
+    content.append({"type": "resource", "resource": {"text": "x" * 50_000}})
+    out = handler.on_response(event["mcp"], FakeShapes(SHAPES))
+    blocks = out["mcp"]["transformedGatewayResponse"]["body"]["result"]["content"]
+    assert blocks[1] == {"type": "text", "text": handler.NON_TEXT}
+
+
+def test_a_long_gateway_error_message_is_cut_but_its_code_and_data_kept() -> None:
+    error = {"code": -32042, "message": "m" * 50_000, "data": [{"url": "https://x"}]}
+    event = response_event("r0123456789___getUser", "{}")
+    event["mcp"]["gatewayResponse"]["body"] = {"jsonrpc": "2.0", "id": 3, "error": error}
+    out = handler.on_response(event["mcp"], FakeShapes(SHAPES))
+    sent = out["mcp"]["transformedGatewayResponse"]["body"]["error"]
+    assert (sent["code"], sent["data"]) == (-32042, error["data"])
+    assert len(sent["message"].encode()) < handler.MAX_RESULT_BYTES + 100
+
+
+def test_requests_pass_the_body_only_and_never_short_circuit() -> None:
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "t"}}
     out = handler.on_request({"gatewayRequest": {"body": body}})
-    assert out["mcp"] == {
-        "transformedGatewayRequest": {"body": body, "headers": {"baggage": "cordin=1"}}
-    }
+    # No headers: the harness's Baggage cannot be replaced anyway (Task 10c F55).
+    assert out["mcp"] == {"transformedGatewayRequest": {"body": body}}
     assert "transformedGatewayResponse" not in out["mcp"]
 
 

@@ -65,6 +65,12 @@ _ROLE_NOT_READY: Final = "Role validation failed"
 _READY: Final = "READY"
 
 
+def arn_name(arn: str) -> str:
+    """`arn:aws:iam::<account>:role/cordin/dev/agents/r1` -> `r1`. Drift findings reach
+    every viewer of the agent, and ARNs name Cordin's AWS account (Task 10d)."""
+    return arn.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+
+
 class BuildError(Exception):
     """AgentCore reported a failed build. The message is AWS's reason."""
 
@@ -416,7 +422,11 @@ class AgentCoreBuilder:
             manifest.execution_role_arn
             and got.get("executionRoleArn") != manifest.execution_role_arn
         ):
-            found(f"{resource} role", manifest.execution_role_arn, str(got.get("executionRoleArn")))
+            found(
+                f"{resource} role",
+                arn_name(manifest.execution_role_arn),
+                arn_name(str(got.get("executionRoleArn"))),
+            )
         expected_tools = tool_selectors(version.tools)
         actual_tools = sorted(str(t) for t in got.get("allowedTools") or [])
         if actual_tools != expected_tools:
@@ -429,7 +439,11 @@ class AgentCoreBuilder:
             g for g in (manifest.gateway_arn, manifest.user_gateway_arn) if g is not None
         )
         if gateways != expected_gateways:
-            found(f"{resource} tools", ",".join(expected_gateways), ",".join(gateways))
+            found(
+                f"{resource} tools",
+                ",".join(map(arn_name, expected_gateways)),
+                ",".join(map(arn_name, gateways)),
+            )
 
     def _target_drift(self, tool: PinnedTool, found: Callable[[str, str, str], None]) -> None:
         backend = self._tools if tool.gateway == "tools" else self._user_tools

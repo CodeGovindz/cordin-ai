@@ -57,10 +57,6 @@ class ToolsConfig:
     provider_prefix: str  # cordin-<stage>-
     poll_seconds: float = 3.0
     timeout_seconds: float = 300.0
-    # Allowlist aggage on new targets, so the tool-filter interceptor's neutral value
-    # replaces the harness's Baggage, which holds the AWS account and session IDs
-    # (Task 10c, findings F40).
-    neutral_baggage: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,8 +130,6 @@ class GatewayTargets:
         description: str,
         schema: str,
         credentials: list[dict[str, Any]],
-        *,
-        allowed_request_headers: tuple[str, ...] = (),
     ) -> str:
         """Create an OpenAPI target, or find the one an earlier attempt created, and
         wait until it is ready. A failed one is replaced. Returns the target ID."""
@@ -152,10 +146,6 @@ class GatewayTargets:
             }
             if credentials:
                 request["credentialProviderConfigurations"] = credentials
-            if allowed_request_headers:
-                request["metadataConfiguration"] = {
-                    "allowedRequestHeaders": list(allowed_request_headers)
-                }
             try:
                 target_id = str(self._control.create_gateway_target(**request)["targetId"])
             except ClientError as exc:
@@ -328,7 +318,6 @@ class AgentCoreTools:
             f"{connector.name} (revision {revision.number})",
             schema,
             credentials,
-            allowed_request_headers=("baggage",) if self._c.neutral_baggage else (),
         )
 
     def delete_target(self, target_name: str) -> None:

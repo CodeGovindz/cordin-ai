@@ -247,10 +247,20 @@ def test_an_ordinary_result_has_no_consent_event() -> None:
     assert not any(isinstance(e, ConsentRequired) for e in events)
 
 
-def test_a_lookalike_link_raises_no_consent_event() -> None:
-    fake = elicitation("https://evil.example.com/identities/oauth2/authorize?x=1")
-    events = list(map_harness_stream(stream(fake), portal_url=PORTAL_URL))
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example.com/identities/oauth2/authorize?x=1",
+        # AgentCore's link, but JSON-escaped differently: still never shown (Task 10d).
+        "https:\\/\\/bedrock-agentcore.us-east-1.amazonaws.com\\/identities\\/oauth2\\/authorize?x=1",
+    ],
+)
+def test_an_elicitation_without_a_valid_link_raises_no_event_and_hides_its_text(url: str) -> None:
+    events = list(map_harness_stream(stream(elicitation(url)), portal_url=PORTAL_URL))
+
     assert not any(isinstance(e, ConsentRequired) for e in events)
+    [result] = [e for e in events if isinstance(e, ToolResult)]
+    assert result.preview == "The member must connect this account first."
 
 
 # ----------------------------------------------------------------- builder
