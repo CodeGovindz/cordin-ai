@@ -12,7 +12,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from cordin.domain.agents import AgentLimits, AgentSpec
 from cordin.domain.runtime import runtime_cost_micro_usd, worst_case_runtime_micro_usd
 from cordin.runners.base import RunnerEvent, UsageMeter
-from cordin.runners.events import Done, RunError, StopReason, TextDelta, Usage
+from cordin.runners.events import ConsentRequired, Done, RunError, StopReason, TextDelta, Usage
 from cordin.runners.harness import (
     HarnessRunner,
     HarnessTarget,
@@ -298,3 +298,49 @@ def test_runtime_cost_estimate() -> None:
     assert runtime_cost_micro_usd(10) == 1279
     # Default agent: 300 s timeout + 30 s overhead.
     assert worst_case_runtime_micro_usd(300) == 42_185
+
+
+# ----------------------------------------------------------------- consent
+
+
+@pytest.mark.anyio
+async def test_a_consent_request_sends_the_member_to_the_portal() -> None:
+    portal = (
+        "https://cordin-dev-user-tools.consent-portal.bedrock-agentcore.us-east-1.amazonaws.com"
+    )
+    link = (
+        "https://bedrock-agentcore.us-east-1.amazonaws.com/identities/oauth2/authorize"
+        "?request_uri=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3Aabc&client_id=x"
+    )
+    result = 'MCP Elicitation required: [more info] with data [{"mode": "url", "url": "%s"}]'
+    tool = {"toolUseId": "t1", "name": "githubv2___getAuthenticatedUser"}
+    raw: list[dict[str, Any]] = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockStart": {"contentBlockIndex": 0, "start": {"toolUse": tool}}},
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": "tool_use"}},
+        {"messageStart": {"role": "user"}},
+        {
+            "contentBlockStart": {
+                "contentBlockIndex": 0,
+                "start": {"toolResult": {"toolUseId": "t1", "status": "success"}},
+            }
+        },
+        {
+            "contentBlockDelta": {
+                "contentBlockIndex": 0,
+                "delta": {"toolResult": [{"text": result % link}]},
+            }
+        },
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": "end_turn"}},
+        {"metadata": {"usage": {"inputTokens": 1, "outputTokens": 1}}},
+    ]
+    client = FakeClient(FakeStream(iter(raw)))
+    r = HarnessRunner(TARGET, lambda: "t", lambda _: client, monotonic=Clock(), portal_url=portal)
+
+    events, _ = await collect(r)
+
+    [consent] = [e for e in events if isinstance(e, ConsentRequired)]
+    assert (consent.connector, consent.url) == ("github", portal)
+    assert all("request_uri" not in e.model_dump_json() for e in events)

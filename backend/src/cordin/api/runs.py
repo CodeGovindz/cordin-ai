@@ -82,7 +82,7 @@ class RunErrorBody(BaseModel):
 
 class ConsentView(BaseModel):
     connector: str
-    url: str = Field(description="Open in a browser to connect the account (10 minutes)")
+    url: str = Field(description="The Consent Portal: sign in and choose Connect, then retry")
 
 
 class InvokeResponse(BaseModel):

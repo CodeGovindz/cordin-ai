@@ -283,7 +283,9 @@ class UserToolsStack(cdk.Stack):
                     ],
                 )
             ),
-            interceptor_configurations=interceptors(tool_filter) if tool_filter else None,
+            interceptor_configurations=(
+                interceptors(tool_filter, pass_headers=True) if tool_filter else None
+            ),  # headers carry the member, for reconnect requests (Task 10c2)
             policy_engine_configuration=agentcore.CfnGateway.GatewayPolicyEngineConfigurationProperty(
                 arn=engine.attr_policy_engine_arn, mode="ENFORCE"
             ),

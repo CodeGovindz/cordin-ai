@@ -54,8 +54,8 @@ _INTERMEDIATE: Final = frozenset({"tool_result"})
 #   MCP Elicitation required: [...] with data [{"mode": "url", ..., "url": "https://..."}]
 _ELICITATION_PREFIX: Final = "MCP Elicitation required"
 _URL_IN_DATA: Final = re.compile(r'"url"\s*:\s*"([^"\s]+)"')
-# Only AgentCore Identity's own authorize endpoint is passed on, so a tool result can
-# never make the client show some other link as a "Connect" button.
+# Only a result carrying AgentCore Identity's own authorize link counts as a consent
+# request, so a tool result can never raise a "Connect" prompt on its own.
 _AUTHORIZE_URL: Final = re.compile(
     r"^https://bedrock-agentcore\.[a-z0-9-]+\.amazonaws\.com/identities/oauth2/authorize\?"
     r"[A-Za-z0-9._~%&=+\-]+$"
@@ -92,9 +92,16 @@ class _Block:
 def map_harness_stream(
     events: Iterable[dict[str, Any]],
     on_usage: Callable[[int, int], None] | None = None,
+    *,
+    portal_url: str | None = None,
 ) -> Iterator[RunnerEvent]:
     """`on_usage` gets the running token totals at every `metadata` event, so a caller
-    keeps them even if the stream is closed before the final `Usage` (ADR-0006)."""
+    keeps them even if the stream is closed before the final `Usage` (ADR-0006).
+
+    A consent request becomes a `ConsentRequired` pointing at the Consent Portal
+    (`portal_url`), never at the authorize link itself: the portal completes only the
+    connections it starts from its own Connect button, so a link from a run is refused
+    with `invalid_state` (Task 10c2 F58)."""
     blocks: dict[int, _Block] = {}
     tool_names: dict[str, str] = {}  # tool use ID -> tool name, for consent events
     input_tokens = output_tokens = 0
@@ -135,15 +142,17 @@ def map_harness_stream(
                 )
             elif block is not None and block.kind == "tool_result":
                 text = " ".join(block.parts)
-                consent = consent_url(text)
-                if consent is not None:
-                    # The link goes to the client only as a structured event; the tool
-                    # result shown in test chat does not repeat it (R2b F15).
-                    yield ConsentRequired(
-                        tool_use_id=block.tool_use_id,
-                        connector=connector_of(tool_names.get(block.tool_use_id, "")),
-                        url=consent,
-                    )
+                if consent_url(text) is not None:
+                    # The tool result shown in test chat never repeats the authorize
+                    # link (R2b F15); the client gets the portal as a structured event.
+                    if portal_url is not None:
+                        yield ConsentRequired(
+                            tool_use_id=block.tool_use_id,
+                            connector=connector_of(tool_names.get(block.tool_use_id, "")),
+                            url=portal_url,
+                        )
+                    else:
+                        logger.warning("consent request but no Consent Portal is configured")
                     text = "The member must connect this account first."
                 yield ToolResult(
                     tool_use_id=block.tool_use_id,

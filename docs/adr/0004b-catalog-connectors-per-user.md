@@ -3,7 +3,7 @@
 - **Status:** Accepted. Applies ADR-0003 decisions 4–6 and ADR-0004 (first-party
   connectors) on a second gateway, next to ADR-0004a's IAM gateway.
 - **Date:** 2026-12-20
-- **Evidence level:** Validated (offline tests; live run `docs/research/task-10b/findings-10b.md`, F45–F51; acceptance gate 5 met)
+- **Evidence level:** Validated (offline tests; live run `docs/research/task-10b/findings-10b.md`, F45–F51; acceptance gate 5 met, its evidence corrected in Task 10c2 F58)
 - **Related tasks:** Task 10b, 10c, 10d
 
 ## Context
@@ -53,9 +53,14 @@ one who completes it are the same.
 6. **Consent:**
    - A member connects ahead of a chat on the portal, or from the `consent_required`
      run event (also in the invoke JSON as `consent_required`).
-   - The runner passes on only AgentCore's own authorize URL, and removes it from the
-     tool-result preview. It is never stored or logged.
-   - The portal binds the consent to the member signed in there (F46, gate 5).
+   - The runner raises the event only for an elicitation with AgentCore's own authorize
+     URL, and removes that URL from the tool-result preview. It is never stored or
+     logged.
+   - **Amended by ADR-0004d:** the event carries the Consent Portal's URL, not the
+     authorize URL. The portal completes only connections started with its own Connect
+     button and refuses every run link (`invalid_state`, Task 10c2 F58).
+   - The portal binds the consent to the member signed in there (gate 5; F46 is
+     corrected by Task 10c2 F58).
 7. **API key runs of agents with catalog tools are refused with `409
    user_tools_need_a_member`** before anything is reserved (owner's choice 2 a). A
    machine token has no member, so the exchange would fail the whole run (R2b F11).
@@ -93,8 +98,8 @@ one who completes it are the same.
 
 ## Open uncertainties
 
-- A grant revoked on GitHub while a member is connected: it is **not** recovered; calls
-  fail and no consent link is returned (ADR-0004c, Task 10c F57). Task 10c2.
+- A grant revoked on GitHub while a member is connected is not recovered on its own
+  (Task 10c F57). Resolved by the reconnect path in ADR-0004d (Task 10c2).
 - A Google-only member signing in to the portal (not covered by the live run).
 
 ## Acceptance test
@@ -102,6 +107,7 @@ one who completes it are the same.
 - `tests/db/test_catalog_api.py` (owners only, pinning, in-use refusal, the pin-count
   race, API key refusal, retained user tools)
 - `tests/unit/test_user_tools.py` (schema rules, token-exchange entry, role grants,
-  consent links only from AgentCore, preview without the link, drift)
+  consent events only for AgentCore's links, pointing at the portal, preview without the
+  link, drift)
 - `infra/tests/test_user_tools_stack.py`, `test_agents_stack.py::test_token_exchange_reaches_only_the_exchange_provider_and_its_secret`
 - Live: `backend/spikes/t10b_consent.py` (gate 5)

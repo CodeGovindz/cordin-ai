@@ -42,6 +42,13 @@ in the owner's terminal and are not in the results.
 
 ## Acceptance gate 5: "the initiating and consenting user are verified identical"
 
+> **Correction (Task 10c2, F58):** the refusal below was the portal's `invalid_state`
+> check, which refuses every link a run returns, whoever opens it. B's connection at
+> 17:52:03 came from pressing Connect on the portal (`InitiateConsentPortalConnection`
+> at 17:52:02), not from link 2. The gate still holds, because only the portal's own
+> Connect can complete a consent; see
+> [findings-10c2](../task-10c2/findings-10c2.md#acceptance-gate-5-read-again).
+
 **Met.** A consent link that B's run produced was opened by A, who was signed in to the
 portal. The portal refused to bind it, and B's next run still asked for consent. Only
 when B opened a new link while signed in as B did B's connection appear and B's run
@@ -59,7 +66,8 @@ The portal's Cognito client needs that URL as its callback, so the stage config 
 the gateway ID after the first deploy, and `scripts/sync_client_secrets.py` checks the
 callback against the live portal.
 
-**F46. Session binding refuses another member's consent link.** The portal shows the
+**F46. Session binding refuses another member's consent link.** (Corrected by Task 10c2
+F58: the portal refuses every run link, including the member's own.) The portal shows the
 same "expired, invalid or already used" message for a link started for someone else,
 and stores no token for either member (gate 5 above).
 

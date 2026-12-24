@@ -7,10 +7,13 @@ server-side sessions in DynamoDB Local, through the application's own services:
   setup       member A's workspace: invite B (builder), turn GitHub on, create an agent
               that may call getAuthenticatedUser, publish it (about 8 minutes).
   ask A|B     invoke the agent as A or B, with that member's own (refreshed) token.
-              A consent link, if any, is printed in THIS terminal only: it is a one-time
-              link for that member, valid 10 minutes. The results file records only
-              whether one was returned, and whether a GitHub login came back.
+              If consent is needed, the Consent Portal's URL is printed (Task 10c2 F58:
+              run links cannot complete). The results file records only whether consent
+              was asked for, and whether a GitHub login came back.
   apikey      invoke with a workspace API key: must be refused (409).
+  reconnect A|B  Task 10c2: record the member's reconnect request (what the endpoint does).
+  forged      Task 10c2: a tools/call with an unsigned token naming A; must be refused
+              and leave A's reconnect request in place.
   teardown    delete the agent and turn GitHub off.
 
     $env:AWS_PROFILE = "cordin-dev"
@@ -39,6 +42,7 @@ from cordin.core.config import Settings
 from cordin.domain.agents import AgentSpec
 from cordin.domain.workspaces import Role
 from cordin.integrations.dynamodb import create_dynamodb_client
+from cordin.integrations.reconnect import create_reconnect_requests
 from cordin.main import (
     build_agentcore_builder,
     build_agentcore_tools,
@@ -246,7 +250,8 @@ async def ask(app: App, session: Session, who: str) -> None:
     if login is not None:
         print(f"\nGitHub answered for {who} as: {login}\nThe agent replied: {reply[:200]}")
     for c in consent:
-        print(f"\nConsent link for member {who} (one use, 10 minutes, do not share):\n{c.url}\n")
+        print(f"\n{c.connector} needs connecting for {who}. Open the portal and choose Connect:")
+        print(f"{c.url}\n")
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
@@ -314,6 +319,82 @@ def cmd_direct(_: argparse.Namespace) -> None:
     )
 
 
+def _reconnect_table(app: App) -> str:
+    table = app.cfg.reconnect_table
+    if not table:
+        sys.exit("CORDIN_RECONNECT_TABLE is not set: run auth_env.py --agentcore again")
+    return table
+
+
+def _flag(table: str, sub: str) -> bool:
+    item = boto3.client("dynamodb", region_name="us-east-1").get_item(
+        TableName=table, Key={"pk": {"S": f"{sub}#github"}}, ConsistentRead=True
+    )
+    return "Item" in item
+
+
+def cmd_reconnect(args: argparse.Namespace) -> None:
+    """Task 10c2: what POST /v1/me/connections/github/reconnect does for the member."""
+    app = App()
+    a, b = app.members()
+    who = a if args.who == "A" else b
+    if who is None:
+        sys.exit("member B has not signed in")
+    table = _reconnect_table(app)
+    expires = create_reconnect_requests(table, "us-east-1", clock).request(who.user_sub, "github")
+    record(
+        f"reconnect_{args.who}",
+        requested=True,
+        flag_present=_flag(table, who.user_sub),
+        expires_in_s=round((expires - clock()).total_seconds()),
+    )
+
+
+def cmd_forged(_: argparse.Namespace) -> None:
+    """Task 10c2: a tools/call with an unsigned token naming member A. The gateway must
+    refuse it before the interceptor runs, so A's reconnect flag must survive."""
+    import base64
+
+    import httpx2
+
+    app = App()
+    a = app.members()[0]
+    table = _reconnect_table(app)
+    before = _flag(table, a.user_sub)
+
+    def part(value: dict[str, Any]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    forged = f"{part({'alg': 'RS256', 'typ': 'JWT'})}.{part({'sub': a.user_sub})}.Zm9yZ2Vk"
+    cfn = boto3.client("cloudformation", region_name="us-east-1")
+    stack = cfn.describe_stacks(StackName="cordin-dev-user-tools")["Stacks"][0]
+    url = next(
+        o["OutputValue"] for o in stack["Outputs"] if o["OutputKey"] == "UserToolsGatewayUrl"
+    )
+    resp = httpx2.post(
+        url,
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "githubv2___getAuthenticatedUser", "arguments": {}},
+        },
+        headers={
+            "Authorization": f"Bearer {forged}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        },
+        timeout=30,
+    )
+    record(
+        "forged_token_call",
+        status=resp.status_code,
+        refused=resp.status_code in (401, 403),
+        flag_before=before,
+        flag_after=_flag(table, a.user_sub),
+    )
+
+
 def cmd_teardown(_: argparse.Namespace) -> None:
     app = App()
     s = state()
@@ -345,6 +426,10 @@ def main() -> None:
     asker.set_defaults(fn=cmd_ask)
     sub.add_parser("apikey").set_defaults(fn=cmd_apikey)
     sub.add_parser("direct").set_defaults(fn=cmd_direct)
+    rec = sub.add_parser("reconnect")
+    rec.add_argument("who", choices=["A", "B"])
+    rec.set_defaults(fn=cmd_reconnect)
+    sub.add_parser("forged").set_defaults(fn=cmd_forged)
     sub.add_parser("teardown").set_defaults(fn=cmd_teardown)
     args = parser.parse_args()
     args.fn(args)

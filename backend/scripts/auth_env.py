@@ -34,6 +34,7 @@ TOOLS_OUTPUTS = {
     "ConnectorSecretPrefix": "CORDIN_CONNECTOR_SECRET_PREFIX",
     "CredentialProviderPrefix": "CORDIN_CREDENTIAL_PROVIDER_PREFIX",
 }
+TOOL_FILTER_STACK = "cordin-dev-tool-filter"
 USER_TOOLS_STACK = "cordin-dev-user-tools"
 USER_TOOLS_OUTPUTS = {
     "UserToolsGatewayArn": "CORDIN_USER_TOOLS_GATEWAY_ARN",
@@ -77,6 +78,10 @@ def main() -> None:
         emit(user_tools, USER_TOOLS_OUTPUTS)
         if "GithubProviderArn" in user_tools:
             print(f"$env:CORDIN_GITHUB_PROVIDER_ARN = '{user_tools['GithubProviderArn']}'")
+        # Reconnect requests for catalog connectors (Task 10c2).
+        tool_filter = outputs(TOOL_FILTER_STACK)
+        if "ReconnectTableName" in tool_filter:
+            print(f"$env:CORDIN_RECONNECT_TABLE = '{tool_filter['ReconnectTableName']}'")
 
 
 if __name__ == "__main__":

@@ -331,6 +331,7 @@ OWN_ACCOUNT_ONLY = {
     ("POST", "/v1/me/identities/google"),
     ("DELETE", "/v1/me/identities/google"),
     ("GET", "/v1/me/invites"),
+    ("POST", "/v1/me/connections/{catalog_id}/reconnect"),  # the caller's own account
     ("GET", "/v1/workspaces"),
     ("POST", "/v1/workspaces"),
 }

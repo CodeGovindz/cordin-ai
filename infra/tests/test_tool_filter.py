@@ -1,7 +1,9 @@
 """The tool-filter interceptor's logic (Task 10c), without AWS."""
 
+import base64
 import importlib.util
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -266,3 +268,132 @@ def test_target_shapes_are_found_by_name_and_cached() -> None:
     again = shapes.for_target("r0123456789")
     assert first == again == SHAPES
     assert calls == ["list_gateways", "list_targets", "get_target"]
+
+
+# ---------------------------------------------------------------------- reconnect (Task 10c2)
+
+
+def jwt(payload: dict[str, Any]) -> str:
+    def part(value: dict[str, Any]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'RS256'})}.{part(payload)}.c2lnbmF0dXJl"
+
+
+class FakeTable:
+    def __init__(self, items: dict[str, int] | None = None, fail: bool = False) -> None:
+        self.items = dict(items or {})
+        self.fail = fail
+        self.deleted: list[str] = []
+
+    def delete_item(self, **kw: Any) -> dict[str, Any]:
+        if self.fail:
+            raise RuntimeError("throttled")
+        key = kw["Key"]["pk"]["S"]
+        self.deleted.append(key)
+        expires = self.items.pop(key, None)
+        return {} if expires is None else {"Attributes": {"expires_at": {"N": str(expires)}}}
+
+
+def call_event(tool: str, token: str | None) -> dict[str, Any]:
+    body = {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {"name": tool, "arguments": {}},
+    }
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    request: dict[str, Any] = {"body": body}
+    if headers:
+        request["headers"] = headers
+    return {"gatewayRequest": request, "gatewayResponse": None}
+
+
+def forced(out: dict[str, Any]) -> bool:
+    params = out["mcp"]["transformedGatewayRequest"]["body"]["params"]
+    meta = params.get("_meta", {}).get(handler.CREDENTIAL_META, {})
+    return bool(meta == {"oauthCredentialProvider": {"forceAuthentication": True}})
+
+
+def flags(table: FakeTable, now: float = 1000.0) -> Any:  # handler.ReconnectFlags
+    return handler.ReconnectFlags(table, "t", clock=lambda: now)
+
+
+def test_a_reconnect_request_forces_authentication_once() -> None:
+    table = FakeTable({"member-a#github": 1600})
+    event = call_event("githubv2___getAuthenticatedUser", jwt({"sub": "member-a"}))
+    assert forced(handler.on_request(event, flags(table)))
+    assert table.deleted == ["member-a#github"]
+    assert not forced(handler.on_request(event, flags(table)))  # consumed
+
+
+def test_other_members_and_connectors_are_not_forced() -> None:
+    table = FakeTable({"member-a#github": 1600})
+    other = call_event("githubv2___getAuthenticatedUser", jwt({"sub": "member-b"}))
+    assert not forced(handler.on_request(other, flags(table)))
+    assert table.items == {"member-a#github": 1600}
+
+
+def test_an_expired_request_is_consumed_without_forcing() -> None:
+    table = FakeTable({"member-a#github": 999})
+    event = call_event("githubv2___getAuthenticatedUser", jwt({"sub": "member-a"}))
+    assert not forced(handler.on_request(event, flags(table, now=1000.0)))
+    assert table.items == {}
+
+
+@pytest.mark.parametrize(
+    "token",
+    [None, "not-a-jwt", "a.b", f"x.{base64.urlsafe_b64encode(b'[1]').decode()}.y", jwt({})],
+)
+def test_without_a_readable_member_nothing_is_looked_up(token: str | None) -> None:
+    table = FakeTable({"member-a#github": 1600})
+    event = call_event("githubv2___getAuthenticatedUser", token)
+    assert not forced(handler.on_request(event, flags(table)))
+    assert table.deleted == []
+
+
+def test_a_failed_lookup_passes_the_call_unchanged() -> None:
+    event = call_event("githubv2___getAuthenticatedUser", jwt({"sub": "member-a"}))
+    out = handler.on_request(event, flags(FakeTable(fail=True)))
+    assert out["mcp"]["transformedGatewayRequest"]["body"] == event["gatewayRequest"]["body"]
+
+
+def test_only_tool_calls_are_considered() -> None:
+    table = FakeTable({"member-a#github": 1600})
+    event = call_event("githubv2___getAuthenticatedUser", jwt({"sub": "member-a"}))
+    event["gatewayRequest"]["body"] = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    handler.on_request(event, flags(table))
+    assert table.deleted == []
+
+
+def test_existing_meta_is_kept() -> None:
+    table = FakeTable({"member-a#github": 1600})
+    event = call_event("githubv2___getAuthenticatedUser", jwt({"sub": "member-a"}))
+    event["gatewayRequest"]["body"]["params"]["_meta"] = {"progressToken": 3}
+    out = handler.on_request(event, flags(table))
+    meta = out["mcp"]["transformedGatewayRequest"]["body"]["params"]["_meta"]
+    assert meta["progressToken"] == 3
+    assert forced(out)
+
+
+def test_the_catalog_id_drops_the_version() -> None:
+    assert handler.catalog_of("githubv2___getIssue") == "github"
+    assert handler.catalog_of("githubv12___getIssue") == "github"
+
+
+def test_requests_without_headers_never_touch_the_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shared gateway passes no headers, so it never reads the reconnect table."""
+    monkeypatch.setattr(handler, "_reconnect_flags", lambda: pytest.fail("looked up"))
+    out = handler.lambda_handler({"mcp": call_event("r0123456789___getUser", None)}, None)
+    assert not forced(out)
+
+
+def test_tokens_and_headers_are_never_logged(caplog: pytest.LogCaptureFixture) -> None:
+    token = jwt({"sub": "member-a"})
+    caplog.set_level(logging.DEBUG)
+    for table in (FakeTable({"member-a#github": 1600}), FakeTable(fail=True)):
+        handler.on_request(call_event("githubv2___getAuthenticatedUser", token), flags(table))
+    logged = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    assert token not in logged
+    assert "member-a" not in logged
+    assert "Bearer" not in logged

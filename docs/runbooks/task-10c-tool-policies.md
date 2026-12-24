@@ -61,8 +61,8 @@ uv run python scripts/block_catalog_operation.py github --unblock
 - **Baggage:** shared connector APIs receive a `Baggage` header with the AWS account ID
   and the agent's runtime ARN. It cannot be removed (F55). Tell connector owners.
 - **Revoked GitHub grants:** if a member revokes Cordin on GitHub, their GitHub calls
-  fail with "An internal error occurred" and no consent link is offered; the portal
-  still shows them as Connected (F57). There is no member-side fix yet (Task 10c2).
+  fail with "An internal error occurred" and the portal still shows them as Connected
+  (F57). They reconnect as in the [Task 10c2 runbook](task-10c2-reconnect.md).
 
 ## What exists in AWS
 

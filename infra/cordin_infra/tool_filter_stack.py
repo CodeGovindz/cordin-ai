@@ -1,11 +1,14 @@
 """ToolFilterStack: the interceptor Lambda both tool gateways run (Task 10c, ADR-0004c).
 
 It trims each tool result to the fields its operation declares and caps it at 20 KB,
-and replaces the Baggage header toward targets that allowlist it. Its role can only read
-Cordin's tool gateways and their targets, and write its own logs. It never sees request
-headers (`passRequestHeaders` is off), so it never sees a token.
+and replaces the Baggage header toward targets that allowlist it. Its role can read
+Cordin's tool gateways and their targets, consume reconnect flags, and write its own logs.
 
-Cost: Lambda free tier (two invocations per tool call, 256 MB, a few milliseconds).
+Request headers (and with them the member's exchanged token) reach it only from the
+per-user gateway, for reconnect requests (Task 10c2); the shared gateway's never do.
+
+Cost: Lambda free tier (two invocations per tool call, 256 MB, a few milliseconds); the
+reconnect table is on-demand and empty almost all the time.
 """
 
 from pathlib import Path
@@ -13,6 +16,7 @@ from typing import Any
 
 import aws_cdk as cdk
 from aws_cdk import aws_bedrockagentcore as agentcore
+from aws_cdk import aws_dynamodb as dynamodb
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
@@ -24,8 +28,9 @@ CODE = Path(__file__).resolve().parents[1] / "lambda" / "tool_filter"
 MAX_RESULT_BYTES = 20_000
 
 
-def interceptors(function: lambda_.IFunction) -> list[Any]:
-    """REQUEST and RESPONSE on one function, without request headers."""
+def interceptors(function: lambda_.IFunction, *, pass_headers: bool = False) -> list[Any]:
+    """REQUEST and RESPONSE on one function. Headers only where the member must be known
+    (the per-user gateway, Task 10c2)."""
     return [
         agentcore.CfnGateway.GatewayInterceptorConfigurationProperty(
             interceptor=agentcore.CfnGateway.InterceptorConfigurationProperty(
@@ -35,7 +40,7 @@ def interceptors(function: lambda_.IFunction) -> list[Any]:
             ),
             interception_points=["REQUEST", "RESPONSE"],
             input_configuration=agentcore.CfnGateway.InterceptorInputConfigurationProperty(
-                pass_request_headers=False
+                pass_request_headers=pass_headers
             ),
         )
     ]
@@ -83,6 +88,25 @@ class ToolFilterStack(cdk.Stack):
                 resources=[f"{arn}/{name}-*" for name in gateways],
             )
         )
+        self.reconnect_table = dynamodb.Table(
+            self,
+            "Reconnect",
+            table_name=f"cordin-{stage.name}-reconnect",
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            time_to_live_attribute="expires_at",
+            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
+                point_in_time_recovery_enabled=True
+            ),
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+        role.add_to_policy(
+            iam.PolicyStatement(
+                sid="TakeReconnect",
+                actions=["dynamodb:DeleteItem"],
+                resources=[self.reconnect_table.table_arn],
+            )
+        )
         role.add_to_policy(
             iam.PolicyStatement(
                 sid="OwnLogs",
@@ -108,9 +132,11 @@ class ToolFilterStack(cdk.Stack):
                 "GATEWAY_NAMES": ",".join(gateways),
                 "MAX_RESULT_BYTES": str(MAX_RESULT_BYTES),
                 "NEUTRAL_BAGGAGE": "cordin=1",
+                "RECONNECT_TABLE": self.reconnect_table.table_name,
             },
         )
         cdk.CfnOutput(self, "ToolFilterArn", value=self.function.function_arn)
+        cdk.CfnOutput(self, "ReconnectTableName", value=self.reconnect_table.table_name)
 
         cdk.Validations.of(role).acknowledge(
             cdk.Acknowledgment(

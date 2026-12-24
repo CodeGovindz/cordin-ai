@@ -14,7 +14,17 @@ import httpx2
 from fastapi import FastAPI
 
 from cordin import __version__
-from cordin.api import agents, api_keys, auth, connectors, health, lifecycle, runs, workspaces
+from cordin.api import (
+    agents,
+    api_keys,
+    auth,
+    connections,
+    connectors,
+    health,
+    lifecycle,
+    runs,
+    workspaces,
+)
 from cordin.api import catalog as catalog_api
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
@@ -40,6 +50,7 @@ from cordin.integrations.cognito import (
 )
 from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
+from cordin.integrations.reconnect import ReconnectRequests, create_reconnect_requests
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
@@ -86,6 +97,7 @@ def create_app(
     tools: ToolBackend | None = None,
     user_tools: UserToolBackend | None = None,
     connector_resolver: Resolver | None = None,
+    reconnect: ReconnectRequests | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -156,6 +168,11 @@ def create_app(
         user_tools,
     )
     app.state.tool_pinner = ToolPinner(app.state.connectors, app.state.catalog)
+    if reconnect is None and settings.reconnect_table:
+        reconnect = create_reconnect_requests(
+            settings.reconnect_table, settings.aws_region, app.state.clock
+        )
+    app.state.reconnect = reconnect
     app.state.publishing = PublishingService(
         app.state.agent_repository,
         app.state.lifecycle,
@@ -200,6 +217,7 @@ def create_app(
     app.include_router(api_keys.router)
     app.include_router(connectors.router)
     app.include_router(catalog_api.router)
+    app.include_router(connections.router)
     return app
 
 
@@ -231,9 +249,10 @@ def build_machine_tokens(settings: Settings) -> MachineTokens:
 
 def harness_runner_factory(settings: Settings) -> HarnessRunnerFactory:
     clients = bearer_client_factory(settings.aws_region)
+    portal = settings.consent_portal_url
 
     def build(target: HarnessTarget, token: str) -> Runner:
-        return HarnessRunner(target, lambda: token, clients)
+        return HarnessRunner(target, lambda: token, clients, portal_url=portal)
 
     return build
 

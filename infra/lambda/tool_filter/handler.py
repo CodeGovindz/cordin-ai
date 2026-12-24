@@ -11,13 +11,22 @@ fixed value. The gateway forwards it only to targets that allowlist `baggage`, w
 replaces the harness's Baggage, which holds the AWS account and session IDs (findings
 F40). Never returns a response from REQUEST: that would skip the policy engine.
 
+Reconnect (Task 10c2): the per-user gateway passes request headers. If the calling
+member asked Cordin to reconnect a catalog connector (a one-use flag in RECONNECT_TABLE),
+their next tool call of it gets `forceAuthentication`, so AgentCore drops the stored
+token and returns a consent link. The member is the bearer token's `sub`; the token and
+headers are never logged.
+
 Fails closed: if a result cannot be checked, the caller gets a tool error instead of the
 unchecked result. Tool arguments and results are never logged.
 """
 
+import base64
 import json
 import logging
 import os
+import re
+import time
 from collections.abc import Callable, Iterator
 from typing import Any, Final
 
@@ -33,6 +42,10 @@ GATEWAY_NAMES: Final = frozenset(
 )
 NEUTRAL_BAGGAGE: Final = os.environ.get("NEUTRAL_BAGGAGE", "cordin=1")
 WITHHELD: Final = "Cordin could not check this tool's response, so it was withheld."
+# Task 10c2: a member's reconnect request, set by the backend and consumed here.
+RECONNECT_TABLE: Final = os.environ.get("RECONNECT_TABLE", "")
+CREDENTIAL_META: Final = "aws.bedrock-agentcore.gateway/credentialProviderConfiguration"
+_VERSION_SUFFIX: Final = re.compile(r"v\d+$")
 
 
 # ---------------------------------------------------------------------- shapes
@@ -234,8 +247,96 @@ def _target_shapes() -> TargetShapes:
     return _shapes
 
 
-def on_request(mcp: dict[str, Any]) -> dict[str, Any]:
-    request = {"body": mcp["gatewayRequest"]["body"]}
+# ---------------------------------------------------------------------- reconnect (Task 10c2)
+
+
+class ReconnectFlags:
+    """One-use reconnect requests, keyed `<member sub>#<catalog id>`, written by the
+    backend with an `expires_at` epoch second (DynamoDB TTL removes stale ones later)."""
+
+    def __init__(self, client: Any, table: str, clock: Callable[[], float] = time.time) -> None:
+        self._client, self._table, self._clock = client, table, clock
+
+    def take(self, sub: str, catalog: str) -> bool:
+        """Consume the member's request for this catalog connector, if a live one exists.
+        One delete both reads and removes it, so a retried call does not force twice."""
+        old = self._client.delete_item(
+            TableName=self._table,
+            Key={"pk": {"S": f"{sub}#{catalog}"}},
+            ReturnValues="ALL_OLD",
+        ).get("Attributes")
+        if not old:
+            return False
+        return int(old.get("expires_at", {}).get("N", "0")) > self._clock()
+
+
+_flags: ReconnectFlags | None = None
+
+
+def _reconnect_flags() -> ReconnectFlags | None:
+    global _flags
+    if _flags is None and RECONNECT_TABLE:
+        import boto3  # type: ignore[import-not-found]  # in the Lambda runtime, not infra's venv
+
+        _flags = ReconnectFlags(boto3.client("dynamodb"), RECONNECT_TABLE)
+    return _flags
+
+
+def bearer_subject(headers: Any) -> str | None:
+    """The `sub` of the request's bearer token, read without checking the signature: the
+    gateway's JWT authorizer has already verified it. The token is never logged."""
+    if not isinstance(headers, dict):
+        return None
+    value = next((v for k, v in headers.items() if str(k).lower() == "authorization"), None)
+    if not isinstance(value, str) or not value.lower().startswith("bearer "):
+        return None
+    parts = value[7:].strip().split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    sub = payload.get("sub") if isinstance(payload, dict) else None
+    return sub if isinstance(sub, str) and sub else None
+
+
+def catalog_of(tool: str) -> str:
+    """`githubv2___getIssue` -> `github`."""
+    return _VERSION_SUFFIX.sub("", tool.partition("___")[0])
+
+
+def _forced(body: dict[str, Any], flags: ReconnectFlags | None, headers: Any) -> dict[str, Any]:
+    """A tools/call from a member who asked to reconnect this connector gets
+    `forceAuthentication`, so AgentCore drops the stored token and asks for consent."""
+    if flags is None or body.get("method") != "tools/call":
+        return body
+    params = body.get("params")
+    if not isinstance(params, dict):
+        return body
+    sub = bearer_subject(headers)
+    tool = str(params.get("name", ""))
+    if sub is None or "___" not in tool:
+        return body
+    catalog = catalog_of(tool)
+    try:
+        if not flags.take(sub, catalog):
+            return body
+    except Exception as exc:  # noqa: BLE001 (no reconnect is the safe outcome; never block the call)
+        logger.error("reconnect lookup failed", extra={"error": type(exc).__name__})
+        return body
+    logger.info("reconnect forced", extra={"catalog": catalog})
+    meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+    forced = {CREDENTIAL_META: {"oauthCredentialProvider": {"forceAuthentication": True}}}
+    return {**body, "params": {**params, "_meta": {**meta, **forced}}}
+
+
+def on_request(mcp: dict[str, Any], flags: ReconnectFlags | None = None) -> dict[str, Any]:
+    gateway_request = mcp["gatewayRequest"]
+    body = gateway_request["body"]
+    if isinstance(body, dict):
+        body = _forced(body, flags, gateway_request.get("headers"))
+    request = {"body": body}
     if NEUTRAL_BAGGAGE:
         request["headers"] = {"baggage": NEUTRAL_BAGGAGE}
     return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": request}}
@@ -273,4 +374,7 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     # is absent), so the value decides, not the key.
     if mcp.get("gatewayResponse") is not None:
         return on_response(mcp, _target_shapes())
-    return on_request(mcp)
+    # Only the per-user gateway passes request headers (Task 10c2), so only its calls
+    # can carry a member's reconnect request.
+    headers = mcp.get("gatewayRequest", {}).get("headers")
+    return on_request(mcp, _reconnect_flags() if headers else None)

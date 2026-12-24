@@ -46,10 +46,10 @@ class ToolResult(_Event):
 
 
 class ConsentRequired(_Event):
-    """The member has not connected this account yet (Task 10b, R2b F15). Clients show
-    a "Connect" button for `url`, an AgentCore authorize link; the link is never taken
-    from model text. It is valid for 10 minutes, works only for the member who started
-    the run (session binding on the Consent Portal), and is never stored or logged."""
+    """The member has not connected this account, or must connect it again (Tasks 10b
+    and 10c2). `url` is the Consent Portal, where the member signs in and chooses
+    Connect. It never comes from model text. The authorize link from the run is not
+    passed on: the portal refuses links it did not start itself (Task 10c2 F58)."""
 
     type: Literal["consent_required"] = "consent_required"
     tool_use_id: str

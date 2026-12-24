@@ -95,7 +95,9 @@ AgentCore keeps the revoked token in its vault (GitHub OAuth tokens do not expir
 asks for consent only when it holds none. The documented way to clear it is
 `forceAuthentication: true` in the tool call's `_meta`. The revoked token cannot reach
 GitHub, so this locks the member out of GitHub tools rather than exposing anything.
-Planned as its own task before the security audit.
+**Resolved in Task 10c2** (ADR-0004d): members ask to reconnect, and the interceptor adds
+`forceAuthentication` to their next call. The revoked token in this run later left the
+vault on its own, cause unknown (Task 10c2 F61).
 
 ## Timings and cost
 
@@ -109,4 +111,4 @@ filter Lambda costs nothing idle.
   `put_block` as the workspace kill switch, so F54's fix applies to it; it was only
   tested offline.
 - A direct call to a blocked tool (see F56).
-- The member-side recovery from F57.
+- The member-side recovery from F57 (done in Task 10c2).

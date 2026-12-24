@@ -223,18 +223,33 @@ def stream(result_text: str) -> list[dict[str, Any]]:
     ]
 
 
-def test_the_runner_emits_a_consent_event_and_hides_the_link_from_the_preview() -> None:
-    events = list(map_harness_stream(stream(elicitation(AUTHORIZE))))
+def test_a_consent_event_points_at_the_portal_and_the_link_is_never_passed_on() -> None:
+    # The portal refuses authorize links it did not start (Task 10c2 F58).
+    events = list(map_harness_stream(stream(elicitation(AUTHORIZE)), portal_url=PORTAL_URL))
 
     [consent] = [e for e in events if isinstance(e, ConsentRequired)]
-    assert (consent.connector, consent.url, consent.tool_use_id) == ("github", AUTHORIZE, "t1")
+    assert (consent.connector, consent.url, consent.tool_use_id) == ("github", PORTAL_URL, "t1")
     [result] = [e for e in events if isinstance(e, ToolResult)]
-    assert "bedrock-agentcore" not in result.preview
+    assert "bedrock-agentcore.us-east-1.amazonaws.com" not in result.preview
+    assert all("request_uri" not in e.model_dump_json() for e in events)
     assert events.index(consent) < events.index(result)
 
 
+def test_without_a_portal_there_is_no_consent_event_and_the_link_stays_hidden() -> None:
+    events = list(map_harness_stream(stream(elicitation(AUTHORIZE))))
+
+    assert not any(isinstance(e, ConsentRequired) for e in events)
+    assert all("request_uri" not in e.model_dump_json() for e in events)
+
+
 def test_an_ordinary_result_has_no_consent_event() -> None:
-    events = list(map_harness_stream(stream('{"login": "octocat"}')))
+    events = list(map_harness_stream(stream('{"login": "octocat"}'), portal_url=PORTAL_URL))
+    assert not any(isinstance(e, ConsentRequired) for e in events)
+
+
+def test_a_lookalike_link_raises_no_consent_event() -> None:
+    fake = elicitation("https://evil.example.com/identities/oauth2/authorize?x=1")
+    events = list(map_harness_stream(stream(fake), portal_url=PORTAL_URL))
     assert not any(isinstance(e, ConsentRequired) for e in events)
 
 

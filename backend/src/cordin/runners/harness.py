@@ -107,8 +107,10 @@ class HarnessRunner:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         grace_seconds: float = OVERHEAD_SECONDS,
+        portal_url: str | None = None,
     ) -> None:
         self._target = target
+        self._portal_url = portal_url  # where consent requests send the member
         self._token = token
         self._clients = clients
         self._monotonic = monotonic
@@ -133,7 +135,9 @@ class HarnessRunner:
                 yield error_for(exc)
                 return
             stream = response["stream"]
-            mapped: Iterator[RunnerEvent] = map_harness_stream(stream, on_usage=meter.record)
+            mapped: Iterator[RunnerEvent] = map_harness_stream(
+                stream, on_usage=meter.record, portal_url=self._portal_url
+            )
             # The harness enforces the version's own timeout; this guard only covers a
             # stream that stops sending without ending. The timeout wraps each read,
             # never a `yield`, so it cannot fire while the consumer's code runs.

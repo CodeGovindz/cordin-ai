@@ -90,13 +90,13 @@ was also expected to be removable there (R3 F27, Task 10 F40).
 - Kill-switch policies skip the engine's semantic checks; Cordin generates them from
   known targets and operations only.
 - Shared connector APIs receive the AWS account ID in `Baggage`.
-- A member who revokes Cordin on GitHub cannot use GitHub tools again until Task 10c2
-  adds a reconnect path (F57).
+- A member who revokes Cordin on GitHub cannot use GitHub tools again until they
+  reconnect (F57). The reconnect path is ADR-0004d (Task 10c2).
 
 ## Open uncertainties
 
-- Recovery after a revoked grant: `forceAuthentication` on the member's next call, which
-  needs the member's identity at the interceptor or another route. Task 10c2.
+- Recovery after a revoked grant: resolved by ADR-0004d. The per-user gateway now
+  passes request headers to the interceptor; the shared tool gateway still does not.
 - A direct call to a blocked tool was not captured live (F56).
 - The catalog kill-switch script was tested offline only.
 

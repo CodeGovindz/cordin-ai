@@ -45,10 +45,10 @@ Members connect GitHub:
 - **ahead of a chat:** open `portal_url`, sign in the same way as to Cordin, and
   **Connect** GitHub;
 - **from a chat:** a run whose member has not connected emits a `consent_required`
-  event (in the invoke JSON: `consent_required: [{connector, url}]`). Open that link in
-  the browser where you are signed in as yourself. It is valid for 10 minutes and works
-  only for you: opened by anyone else, the portal says "That consent link expired" and
-  stores nothing (gate 5).
+  event (in the invoke JSON: `consent_required: [{connector, url}]`). `url` is the
+  portal: sign in there and **Connect** GitHub, then run again. The run's own authorize
+  link is not passed on, because the portal refuses links it did not start (Task 10c2
+  F58).
 
 Agents with GitHub tools cannot run with API keys: `409 user_tools_need_a_member`.
 
@@ -69,9 +69,9 @@ Idle cost: the three secrets, $1.20 a month.
 ## Revoking
 
 A member revokes Cordin's access on GitHub under Settings → Applications → Authorized
-OAuth Apps. **Known limit (Task 10c F57):** their GitHub calls then fail with "An
-internal error occurred" and no new consent link is offered, and the portal still shows
-them as Connected. A reconnect path is Task 10c2.
+OAuth Apps. Their GitHub calls then fail with "An internal error occurred", and the
+portal still shows them as Connected (Task 10c F57). To use GitHub again they reconnect:
+see the [Task 10c2 runbook](task-10c2-reconnect.md).
 
 ## Live test
 
@@ -80,7 +80,7 @@ The two members sign in in a browser against a local backend (DynamoDB Local on 
 
 ```powershell
 uv run python spikes/t10b_consent.py setup     # about 9 minutes
-uv run python spikes/t10b_consent.py ask A     # or B; consent links print here only
+uv run python spikes/t10b_consent.py ask A     # or B; prints the portal URL if consent is needed
 uv run python spikes/t10b_consent.py direct    # the BFF token must get 403
 uv run python spikes/t10b_consent.py apikey    # must be refused
 uv run python spikes/t10b_consent.py teardown  # about 9 minutes

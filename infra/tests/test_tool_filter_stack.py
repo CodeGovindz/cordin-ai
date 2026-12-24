@@ -27,7 +27,7 @@ def templates() -> dict[str, Template]:
     }
 
 
-def test_the_function_reads_only_tool_gateways_and_never_gets_headers(
+def test_the_function_reads_tool_gateways_and_only_consumes_reconnect_flags(
     templates: dict[str, Template],
 ) -> None:
     (fn,) = templates["filter"].find_resources("AWS::Lambda::Function").values()
@@ -36,20 +36,37 @@ def test_the_function_reads_only_tool_gateways_and_never_gets_headers(
     assert env["MAX_RESULT_BYTES"] == "20000"
     (policy,) = templates["filter"].find_resources("AWS::IAM::Policy").values()
     statements = {s["Sid"]: s for s in policy["Properties"]["PolicyDocument"]["Statement"]}
-    assert set(statements) == {"ListGateways", "ReadTargets", "OwnLogs"}
+    assert set(statements) == {"ListGateways", "ReadTargets", "TakeReconnect", "OwnLogs"}
+    take = statements.pop("TakeReconnect")
+    assert take["Action"] == "dynamodb:DeleteItem"  # read-and-remove in one call
+    assert "Reconnect" in json.dumps(take["Resource"])
     text = json.dumps(statements)
     for forbidden in ("secretsmanager:", "GetResource", "Invoke", "dynamodb:", "s3:", '"*"'):
         assert forbidden not in text
+    assert "RECONNECT_TABLE" in env
 
 
-@pytest.mark.parametrize("stack", ["tools", "user"])
+def test_reconnect_flags_expire_and_are_kept_in_their_own_table(
+    templates: dict[str, Template],
+) -> None:
+    (table,) = templates["filter"].find_resources("AWS::DynamoDB::Table").values()
+    props = table["Properties"]
+    assert props["TableName"] == "cordin-dev-reconnect"
+    assert props["TimeToLiveSpecification"] == {"AttributeName": "expires_at", "Enabled": True}
+    assert props["BillingMode"] == "PAY_PER_REQUEST"
+    assert props["KeySchema"] == [{"AttributeName": "pk", "KeyType": "HASH"}]
+
+
+@pytest.mark.parametrize(("stack", "headers"), [("tools", False), ("user", True)])
 def test_both_gateways_run_it_on_requests_and_responses(
-    templates: dict[str, Template], stack: str
+    templates: dict[str, Template], stack: str, headers: bool
 ) -> None:
     (gateway,) = templates[stack].find_resources("AWS::BedrockAgentCore::Gateway").values()
     [config] = gateway["Properties"]["InterceptorConfigurations"]
     assert config["InterceptionPoints"] == ["REQUEST", "RESPONSE"]
-    assert config["InputConfiguration"] == {"PassRequestHeaders": False}  # never sees tokens
+    # Only the per-user gateway passes headers: the member's token names who asked to
+    # reconnect (Task 10c2). The shared gateway's interceptor never sees a token.
+    assert config["InputConfiguration"] == {"PassRequestHeaders": headers}
     policies: list[dict[str, Any]] = [
         s
         for p in templates[stack].find_resources("AWS::IAM::Policy").values()

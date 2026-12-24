@@ -118,6 +118,9 @@ class Settings(BaseSettings):
         default=None,
         pattern=r"^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:token-vault/default/oauth2credentialprovider/[A-Za-z0-9_-]{1,128}$",
     )
+    # Reconnect requests for catalog connectors (cordin-<stage>-tool-filter output,
+    # Task 10c2). Without it, POST /v1/me/connections/{id}/reconnect returns 503.
+    reconnect_table: str | None = Field(default=None, pattern=r"^cordin-[a-z0-9]+-reconnect$")
 
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
