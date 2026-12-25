@@ -406,3 +406,101 @@ def test_without_a_gateway_connectors_and_tools_are_unavailable(
     resp = who.client.post("/v1/agents", json=spec_payload(tools=tools_field))
     assert (resp.status_code, resp.json()["error"]["code"]) == (503, "connectors_unavailable")
     assert pointer(who, new_agent(who)) == (None, None, None)
+
+
+# ----------------------------------------------------------------- web connectors (11b)
+
+
+def web_payload(*hosts: str, name: str = "Docs") -> dict[str, Any]:
+    return {"name": name, "web_hosts": list(hosts or ("docs.python.org",))}
+
+
+def create_web(who: SignedIn, *hosts: str) -> dict[str, Any]:
+    resp = who.client.post(url(who), json=web_payload(*hosts))
+    assert resp.status_code == 201, resp.text
+    body: dict[str, Any] = resp.json()
+    return body
+
+
+def test_an_owner_creates_a_web_connector_with_one_fetch_operation(
+    owner: SignedIn, tools: FakeTools
+) -> None:
+    body = create_web(owner, "HTTPBIN.org", "docs.python.org")
+
+    assert (body["kind"], body["has_key"], body["auth"]) == ("web", False, None)
+    [rev] = body["revisions"]
+    assert rev["web_hosts"] == ["docs.python.org", "httpbin.org"]
+    assert rev["server_url"] == ""
+    assert [o["operation_id"] for o in rev["operations"]] == ["fetch"]
+    assert rev["warnings"] == []
+    assert tools.keys == {}
+    entry = next(e for e in audit(owner) if e["action"] == "connector.created")
+    assert entry["details"]["server"] == "docs.python.org,httpbin.org"
+    assert entry["details"]["kind"] == "web"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"web_hosts": ["127.0.0.1"]},
+        {"web_hosts": ["localhost"]},
+        {"web_hosts": ["x.amazonaws.com"]},
+        {"web_hosts": ["a.org", "a.org"]},
+        {"openapi": openapi_doc()},  # both kinds at once
+        {"web_hosts": None},  # neither
+        {"auth": {"location": "header", "parameter_name": "X-API-Key"}, "api_key": "k"},
+    ],
+)
+def test_invalid_web_connectors_are_refused(
+    owner: SignedIn, tools: FakeTools, change: dict[str, Any]
+) -> None:
+    resp = owner.client.post(url(owner), json={**web_payload(), **change})
+    assert resp.status_code in (400, 422), resp.text
+    assert owner.client.get(url(owner)).json()["items"] == []
+    assert tools.targets == {}
+
+
+def test_a_web_connector_without_the_fetch_function_is_refused_before_anything_is_kept(
+    owner: SignedIn, tools: FakeTools
+) -> None:
+    tools.web_available = False
+    resp = owner.client.post(url(owner), json=web_payload())
+    assert (resp.status_code, resp.json()["error"]["code"]) == (503, "web_connectors_unavailable")
+    assert owner.client.get(url(owner)).json()["items"] == []
+
+
+def test_new_hosts_are_a_new_revision_and_the_kind_cannot_change(
+    owner: SignedIn, tools: FakeTools
+) -> None:
+    connector_id = create_web(owner)["id"]
+    revisions = url(owner, f"/{connector_id}/revisions")
+
+    refused = owner.client.post(revisions, json={"openapi": openapi_doc()})
+    assert refused.json()["error"]["code"] == "invalid_connector"
+    assert "web_hosts" in refused.json()["error"]["message"]
+
+    resp = owner.client.post(revisions, json={"web_hosts": ["httpbin.org"]})
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["current_revision"] == 2
+    assert body["revisions"][0]["web_hosts"] == ["httpbin.org"]
+
+    other = create(owner, key=False, name="API")["id"]
+    refused = owner.client.post(url(owner, f"/{other}/revisions"), json={"web_hosts": ["a.org"]})
+    assert "openapi" in refused.json()["error"]["message"]
+
+
+def test_an_agent_pins_a_web_connector_and_deleting_it_is_refused_while_live(
+    owner: SignedIn, tools: FakeTools
+) -> None:
+    connector = create_web(owner)
+    agent_id = tool_agent(owner, connector["id"], ["fetch"])
+    version = snapshot(owner, agent_id)
+    [pinned] = version["tools"]
+    assert pinned["operations"] == ["fetch"]
+    assert pinned["schema_sha256"] == connector["revisions"][0]["schema_sha256"]
+    publish(owner, agent_id, 1)
+
+    refused = owner.client.delete(url(owner, f"/{connector['id']}"))
+    assert refused.json()["error"]["code"] == "connector_in_use"
+    assert list(tools.targets) == [pinned["target_name"]]

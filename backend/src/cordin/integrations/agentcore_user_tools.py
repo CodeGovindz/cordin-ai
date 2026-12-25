@@ -84,7 +84,7 @@ class AgentCoreUserTools:
         target_id = self._targets.ensure(
             connector.target_name,
             f"{connector.name}: {connector.description}",
-            connector.canonical_schema,
+            {"openApiSchema": {"inlinePayload": connector.canonical_schema}},
             credentials,
         )
         self._ids[connector.target_name] = target_id

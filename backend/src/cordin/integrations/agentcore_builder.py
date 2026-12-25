@@ -500,12 +500,12 @@ class AgentCoreBuilder:
             return
         if target.get("status") != _READY:
             found(resource, _READY, str(target.get("status")))
-        payload = (
-            target.get("targetConfiguration", {})
-            .get("mcp", {})
-            .get("openApiSchema", {})
-            .get("inlinePayload")
-        )
+        mcp = target.get("targetConfiguration", {}).get("mcp", {})
+        if "lambda" in mcp and tool.gateway == "tools" and self._tools is not None:
+            # A web connector (Task 11b): the fetch Lambda, its tool and its hosts.
+            payload = self._tools.web_definition_of(tool.target_name, target)
+        else:
+            payload = mcp.get("openApiSchema", {}).get("inlinePayload")
         if not isinstance(payload, str) or schema_sha256(payload) != tool.schema_sha256:
             found(f"{resource} schema", tool.schema_sha256[:12], "changed")
 

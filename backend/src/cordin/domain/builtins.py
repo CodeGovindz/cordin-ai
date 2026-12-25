@@ -6,7 +6,8 @@ results move out of context and are fetched on demand) and the AWS-managed Code
 Interpreter (a sandbox without internet access or an IAM role: Task 11 F74). Not
 offered: `shell`, `read`, `write` and `edit` run in the runtime VM, where the agent role's
 credentials can be fetched (R2a F3); `subagent` multiplies cost; Browser opens the
-internet. `web_fetch` comes in Task 11b, with host rules (F73).
+internet; `web_fetch` follows redirects inside the runtime VM (Task 11 F76), so web pages
+are read through web connectors instead (`domain/web.py`).
 
 A version with built-in tools gets one `before_tool_call` hook. The hook payload names
 neither the agent nor the version (F71), so the hook's name is the rules' own SHA-256:

@@ -22,6 +22,7 @@ from cordin.domain.connectors import (
     MAX_CONNECTORS_PER_WORKSPACE,
     ApiKeyAuth,
     Connector,
+    ConnectorKind,
     ConnectorRevision,
     CredentialLocation,
     Operation,
@@ -119,6 +120,7 @@ class ConnectorRepository:
             "created_by": _s(c.created_by),
             "created_at": _s(c.created_at.isoformat()),
             "updated_at": _s(c.updated_at.isoformat()),
+            "kind": _s(c.kind.value),
         }
         if c.auth is not None:
             item["auth_location"] = _s(c.auth.location.value)
@@ -151,6 +153,8 @@ class ConnectorRepository:
             deleting=item.get("deleting", {}).get("BOOL", False),
             blocked_all=item.get("blocked_all", {}).get("BOOL", False),
             blocked_operations=tuple(sorted(item.get("blocked_operations", {}).get("SS", []))),
+            # Connectors from before Task 11b have no kind: they are OpenAPI ones.
+            kind=ConnectorKind(_opt(item, "kind") or ConnectorKind.OPENAPI.value),
         )
 
     @staticmethod
@@ -181,6 +185,8 @@ class ConnectorRepository:
             "created_at": _s(r.created_at.isoformat()),
             "schema": _s(schema),
         }
+        if r.web_hosts:
+            item["web_hosts"] = {"L": [_s(h) for h in r.web_hosts]}
         return item
 
     @staticmethod
@@ -205,6 +211,7 @@ class ConnectorRepository:
             created_by=item["created_by"]["S"],
             created_at=datetime.fromisoformat(item["created_at"]["S"]),
             target_id=_opt(item, "target_id"),
+            web_hosts=tuple(h["S"] for h in item.get("web_hosts", {}).get("L", [])),
         )
 
     def _audit(
@@ -423,8 +430,9 @@ class ConnectorRepository:
                         connector.id,
                         {
                             "name": connector.name,
-                            "server": revision.server_url,
+                            "server": revision.server_url or ",".join(revision.web_hosts),
                             "auth": connector.auth.location.value if connector.auth else "none",
+                            "kind": connector.kind.value,
                         },
                     ),
                 ]
@@ -465,7 +473,10 @@ class ConnectorRepository:
                     AuditAction.CONNECTOR_REVISED,
                     actor,
                     connector.id,
-                    {"revision": revision.number, "server": revision.server_url},
+                    {
+                        "revision": revision.number,
+                        "server": revision.server_url or ",".join(revision.web_hosts),
+                    },
                 ),
             ]
         )

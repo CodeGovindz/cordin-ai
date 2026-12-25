@@ -482,3 +482,24 @@ def test_tokens_and_headers_are_never_logged(caplog: pytest.LogCaptureFixture) -
     assert token not in logged
     assert "member-a" not in logged
     assert "Bearer" not in logged
+
+
+def test_a_web_connector_result_is_capped_not_withheld() -> None:
+    """A Lambda target (Task 11b) has no OpenAPI schema: its results are only capped."""
+
+    class Control:
+        def list_gateways(self, **_: Any) -> dict[str, Any]:
+            return {"items": [{"gatewayId": "g1", "name": "cordin-dev-tools"}]}
+
+        def list_gateway_targets(self, **_: Any) -> dict[str, Any]:
+            return {"items": [{"name": "r0123456789", "targetId": "T1"}]}
+
+        def get_gateway_target(self, **_: Any) -> dict[str, Any]:
+            return {"targetConfiguration": {"mcp": {"lambda": {"lambdaArn": "a"}}}}
+
+    shapes = handler.TargetShapes(Control(), frozenset({"cordin-dev-tools"}))
+    event = response_event("r0123456789___fetch", "x" * 50_000)
+    out = handler.on_response(event["mcp"], shapes)
+    text = body_text(out)
+    assert text.startswith("xxx")
+    assert "response cut" in text

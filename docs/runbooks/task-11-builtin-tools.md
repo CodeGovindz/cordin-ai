@@ -31,7 +31,8 @@ In an agent's spec:
 
 Like connector tools, they run only in published versions. Test chat on a draft runs
 without them. `shell`, file tools, `subagent`, Browser and `web_fetch` are refused at
-validation.
+validation. To read web pages, use a
+[web connector](task-11b-web-connectors.md).
 
 **Cost:** each Code Interpreter call is charged an estimated $0.013 to the workspace
 budget. A run reserves one call per model step (`limits.max_iterations`) before it

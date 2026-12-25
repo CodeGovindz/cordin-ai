@@ -36,6 +36,7 @@ TOOLS_OUTPUTS = {
 }
 TOOL_FILTER_STACK = "cordin-dev-tool-filter"
 TOOL_HOOK_STACK = "cordin-dev-tool-hook"
+WEB_FETCH_STACK = "cordin-dev-web-fetch"
 USER_TOOLS_STACK = "cordin-dev-user-tools"
 USER_TOOLS_OUTPUTS = {
     "UserToolsGatewayArn": "CORDIN_USER_TOOLS_GATEWAY_ARN",
@@ -94,6 +95,11 @@ def main() -> None:
         if "ReconnectTableName" in tool_filter:
             print(f"$env:CORDIN_RECONNECT_TABLE = '{tool_filter['ReconnectTableName']}'")
         # Built-in tools (Task 11): the hook and its rules table.
+        # Web connectors (Task 11b): the fetch function and its host table.
+        web = optional_outputs(WEB_FETCH_STACK)
+        if "WebFetchArn" in web and "WebHostsTableName" in web:
+            print(f"$env:CORDIN_WEB_FETCH_ARN = '{web['WebFetchArn']}'")
+            print(f"$env:CORDIN_WEB_HOSTS_TABLE = '{web['WebHostsTableName']}'")
         hook = optional_outputs(TOOL_HOOK_STACK)
         if "ToolHookArn" in hook and "ToolRulesTableName" in hook:
             print(f"$env:CORDIN_TOOL_HOOK_ARN = '{hook['ToolHookArn']}'")

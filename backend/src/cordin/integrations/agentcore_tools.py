@@ -7,6 +7,8 @@ gateway targets and the per-version Cedar policies.
 - A connector revision is one gateway target, created once and never updated
   (ADR-0005). Targets are found by their generated name, so a call repeated after a
   crash finds what the first one created.
+- A web connector's target is the fetch Lambda with the `fetch` tool (Task 11b); its
+  hosts are stored by target name before the target exists.
 - A version with tools gets one Cedar policy that permits its operations to its agent's
   role. Policies are found by name for the same reason.
 
@@ -24,7 +26,15 @@ from typing import Any, Final
 from botocore.exceptions import ClientError
 
 from cordin.domain.compiler import statement_sha256
-from cordin.domain.connectors import ApiKeyAuth, Connector, ConnectorRevision, CredentialLocation
+from cordin.domain.connectors import (
+    ApiKeyAuth,
+    Connector,
+    ConnectorKind,
+    ConnectorRevision,
+    CredentialLocation,
+)
+from cordin.domain.web import web_definition
+from cordin.integrations.web_hosts import WebHostsStore
 
 logger = logging.getLogger("cordin.integrations.agentcore_tools")
 
@@ -63,6 +73,14 @@ class ToolsConfig:
 class Credential:
     provider_arn: str
     secret_arn: str
+
+
+@dataclass(frozen=True, slots=True)
+class WebFetch:
+    """The fetch Lambda behind web connector targets, and their hosts (Task 11b)."""
+
+    function_arn: str
+    hosts: WebHostsStore
 
 
 def _code(exc: ClientError) -> str:
@@ -128,11 +146,12 @@ class GatewayTargets:
         self,
         name: str,
         description: str,
-        schema: str,
+        configuration: dict[str, Any],
         credentials: list[dict[str, Any]],
     ) -> str:
-        """Create an OpenAPI target, or find the one an earlier attempt created, and
-        wait until it is ready. A failed one is replaced. Returns the target ID."""
+        """Create a target with the MCP `configuration` (`openApiSchema` or `lambda`), or
+        find the one an earlier attempt created, and wait until it is ready. A failed one
+        is replaced. Returns the target ID."""
         found = self.find(name)
         if found is not None and str(found["status"]) in ("FAILED", "CREATE_PENDING_AUTH"):
             self.delete(name)
@@ -142,7 +161,7 @@ class GatewayTargets:
                 "gatewayIdentifier": self._gateway,
                 "name": name,
                 "description": description[:200],
-                "targetConfiguration": {"mcp": {"openApiSchema": {"inlinePayload": schema}}},
+                "targetConfiguration": {"mcp": configuration},
             }
             if credentials:
                 request["credentialProviderConfigurations"] = credentials
@@ -193,12 +212,14 @@ class AgentCoreTools:
         *,
         control: Any,
         secrets: Any,
+        web: WebFetch | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._c = config
         self._control = control
         self._secrets = secrets
+        self._web = web
         self._sleep = sleep
         self._monotonic = monotonic
         self._targets = GatewayTargets(
@@ -213,6 +234,10 @@ class AgentCoreTools:
     @property
     def gateway_arn(self) -> str:
         return self._c.gateway_arn
+
+    @property
+    def web_available(self) -> bool:
+        return self._web is not None
 
     # ------------------------------------------------------------------ names
 
@@ -308,6 +333,8 @@ class AgentCoreTools:
     ) -> str:
         """Create the revision's target, or find the one an earlier attempt created,
         and wait until it is ready. Returns the target ID."""
+        if connector.kind is ConnectorKind.WEB:
+            return self._create_web_target(connector, revision, schema)
         credentials: list[dict[str, Any]] = []
         if connector.auth is not None:
             if credential is None:
@@ -316,12 +343,45 @@ class AgentCoreTools:
         return self._targets.ensure(
             revision.target_name,
             f"{connector.name} (revision {revision.number})",
-            schema,
+            {"openApiSchema": {"inlinePayload": schema}},
             credentials,
         )
 
+    def _create_web_target(
+        self, connector: Connector, revision: ConnectorRevision, schema: str
+    ) -> str:
+        if self._web is None:
+            raise ToolBackendError("web connectors are not configured")
+        self._web.hosts.put(revision.target_name, revision.web_hosts)  # before the target
+        tool = json.loads(schema)["tool"]
+        return self._targets.ensure(
+            revision.target_name,
+            f"{connector.name} (revision {revision.number})",
+            {
+                "lambda": {
+                    "lambdaArn": self._web.function_arn,
+                    "toolSchema": {"inlinePayload": [tool]},
+                }
+            },
+            [{"credentialProviderType": "GATEWAY_IAM_ROLE"}],
+        )
+
+    def web_definition_of(self, target_name: str, target: dict[str, Any]) -> str | None:
+        """The web definition a Lambda target and its stored hosts describe now, for the
+        drift check; None if it is not the fetch Lambda with one tool and known hosts."""
+        if self._web is None:
+            return None
+        lambda_ = target.get("targetConfiguration", {}).get("mcp", {}).get("lambda", {})
+        tools = lambda_.get("toolSchema", {}).get("inlinePayload") or []
+        hosts = self._web.hosts.get(target_name)
+        if lambda_.get("lambdaArn") != self._web.function_arn or len(tools) != 1 or not hosts:
+            return None
+        return web_definition(hosts, tools[0])
+
     def delete_target(self, target_name: str) -> None:
         self._targets.delete(target_name)
+        if self._web is not None:
+            self._web.hosts.delete(target_name)
 
     # ------------------------------------------------------------------ policies
 

@@ -100,6 +100,17 @@ browser ────────────────────────
 | T/I | DNS changes after the check | **Remaining:** the gateway calls from AWS's network, so a later change reaches public or AWS addresses only | ADR-0004a |
 | I | API keys exposed | `EXTERNAL` credential providers over Cordin-owned secrets; never returned | Task 10 F39 |
 
+Web connectors (the fetch Lambda behind the shared gateway):
+
+| STRIDE | Threat | Control | Evidence |
+|---|---|---|---|
+| E | A redirect leads the fetch to an unlisted site or an internal address | Cordin's own function checks every hop; the harness's `web_fetch`, which does not, is not offered | ADR-0012; Task 11 F76, F77; `test_web_fetch.py` |
+| T/I | A listed name resolves to a private address, or changes after the check | All addresses must be public; the connection goes to the checked address | `test_web_fetch.py` |
+| S | An agent uses another workspace's host list | Hosts are keyed by the target's own name; Cedar decides which agent may call which target | ADR-0012; `test_web_fetch.py` |
+| I | Account and runtime IDs reach the site in `Baggage` | The function sends its own headers only | Task 11 F77 |
+| I | URLs or page text in logs | Only host, status and size are logged | `test_urls_paths_and_pages_are_never_logged` |
+| D | A slow or huge page ties up the function | 15 s, 1 MB, 3 redirects; 20 s Lambda timeout | `test_web_fetch.py` |
+
 ### B6. Consent
 
 | STRIDE | Threat | Control | Evidence |
@@ -126,6 +137,8 @@ browser ────────────────────────
 | Backend runs as an admin IAM user in dev | A backend compromise is an account compromise | Dev only; command APIs explicitly denied | Task 15 |
 | Task 8 F31: revoked tokens live up to 15 minutes at the harness | A copied token outlives sign-out | Tokens never leave the backend | Accepted |
 | Task 10c F55: `Baggage` carries the account and runtime IDs to connector APIs | Connector owners learn AWS identifiers | Documented to owners | Accepted |
+| A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |
+| Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch | Task 14: evaluation cases |
 | R2a F3: a token holder gets a root shell and the agent role | Per-agent blast radius | Per-agent least-privilege roles under a boundary | Accepted by design |
 | DNS rebinding after the connector check | The gateway may call a changed address | Public and AWS addresses only | Task 15: recheck at publish |
 | Task 10c2 F61: revoked GitHub grants linger for hours | Member locked out until reconnect | Reconnect path | AWS behaviour |

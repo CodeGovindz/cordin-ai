@@ -7,6 +7,7 @@ with no policy (another agent, the backend, anyone) sees and calls nothing.
 
 - The policy engine runs in ENFORCE mode. Per-agent policies are written by the backend
   when it builds an agent (ADR-0009); this stack creates none.
+- Web connector targets call the fetch function (WebFetchStack, ADR-0012).
 - Gateway targets (one per connector revision) and API key credential providers (one per
   connector) are created by the backend. A connector's key lives in Secrets Manager
   under `cordin/<stage>/connectors/`, and the gateway role can read only those secrets.
@@ -48,6 +49,7 @@ class ToolsStack(cdk.Stack):
         *,
         stage: StageConfig,
         tool_filter: lambda_.IFunction | None = None,
+        web_fetch: lambda_.IFunction | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(scope, cid, **kwargs)
@@ -147,6 +149,8 @@ class ToolsStack(cdk.Stack):
         self.gateway.node.add_dependency(self.role)
         if tool_filter is not None:
             tool_filter.grant_invoke(self.role)  # the gateway runs the interceptor (Task 10c)
+        if web_fetch is not None:
+            web_fetch.grant_invoke(self.role)  # web connector targets call it (Task 11b)
 
         cdk.CfnOutput(self, "ToolsGatewayArn", value=self.gateway.attr_gateway_arn)
         cdk.CfnOutput(self, "ToolsGatewayId", value=self.gateway.attr_gateway_identifier)

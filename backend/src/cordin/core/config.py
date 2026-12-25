@@ -129,6 +129,14 @@ class Settings(BaseSettings):
     )
     tool_rules_table: str | None = Field(default=None, pattern=r"^cordin-[a-z0-9]+-tool-rules$")
 
+    # Web connectors' fetch function and host table (cordin-<stage>-web-fetch outputs,
+    # Task 11b). Without them, web connectors cannot be created.
+    web_fetch_arn: str | None = Field(
+        default=None,
+        pattern=r"^arn:aws:lambda:[a-z0-9-]+:\d{12}:function:cordin-[a-z0-9]+-web-fetch$",
+    )
+    web_hosts_table: str | None = Field(default=None, pattern=r"^cordin-[a-z0-9]+-web-hosts$")
+
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
     # protects the AWS bill; the user budget stops one person spreading runs over many
@@ -177,6 +185,8 @@ class Settings(BaseSettings):
                 raise ValueError(f"publish_target=agentcore needs {', '.join(missing)}")
         if (self.tool_hook_arn is None) != (self.tool_rules_table is None):
             raise ValueError("tool_hook_arn and tool_rules_table go together")
+        if (self.web_fetch_arn is None) != (self.web_hosts_table is None):
+            raise ValueError("web_fetch_arn and web_hosts_table go together")
         if (self.tools_gateway_arn is None) != (self.tools_policy_engine_id is None):
             raise ValueError("tools_gateway_arn and tools_policy_engine_id go together")
         if self.tools_gateway_arn is not None and self.publish_target != "agentcore":

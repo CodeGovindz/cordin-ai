@@ -55,6 +55,7 @@ speaks in product terms (agents, versions, deployments, connectors), not in AWS 
 | **Rollback** | A pointer flip: **v1 answered again 11.6 s after rolling back a bad v2** (measured live, [findings](docs/research/task-09/findings-9.md)) |
 | **Invoke** | Members of any role, or API keys (`ck_…`, hashed at rest, scoped to listed agents, expiring) |
 | **Shared-credential connectors** | Upload an OpenAPI 3 document plus an API key; each edit is a new immutable revision; versions pin revisions; SSRF checks on server addresses |
+| **Web connectors** | An owner lists hosts; agents read their pages through Cordin's own fetch function, which checks every redirect ([findings](docs/research/task-11/findings-11.md)) |
 | **Per-user connectors** | GitHub (read-only) through a token-exchange gateway and a managed consent page; **a consent link opened by another member is refused** ([findings](docs/research/task-10b/findings-10b.md)) |
 | **Tool permissions** | Exact tool selectors per version, plus a Cedar policy per version on the gateway (default deny) |
 | **Drift detection** | Compares what AWS runs with each deployment's manifest; out-of-band changes block publishing |

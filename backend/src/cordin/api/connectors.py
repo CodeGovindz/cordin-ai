@@ -1,9 +1,10 @@
 """Workspace connectors (Task 10, ADR-0004a): HTTP APIs that agents call as tools.
 
-    POST   /v1/workspaces/{ws}/connectors                     owner     create (schema + key)
+    POST   /v1/workspaces/{ws}/connectors                     owner     create (schema + key,
+                                                                        or web hosts)
     GET    /v1/workspaces/{ws}/connectors                     builder+  list
     GET    /v1/workspaces/{ws}/connectors/{id}                builder+  with its revisions
-    POST   /v1/workspaces/{ws}/connectors/{id}/revisions      owner     new schema
+    POST   /v1/workspaces/{ws}/connectors/{id}/revisions      owner     new schema or hosts
     PUT    /v1/workspaces/{ws}/connectors/{id}/key            owner     new API key
     DELETE /v1/workspaces/{ws}/connectors/{id}                owner     refused while in use
     PUT    /v1/workspaces/{ws}/connectors/{id}/block          owner     kill switch (Task 10c)
@@ -11,6 +12,9 @@
 
 The schema is an OpenAPI 3.0 or 3.1 JSON document, uploaded in the request (never
 fetched). The API key is write-only: no response ever contains it.
+
+A **web connector** (Task 11b) is created with `web_hosts` instead of `openapi`: agents
+get one `fetch` operation that reads pages over https from those hosts only.
 """
 
 from datetime import datetime
@@ -27,11 +31,13 @@ from cordin.domain.connectors import (
     CONNECTOR_ID_PATTERN,
     ApiKeyAuth,
     Connector,
+    ConnectorKind,
     ConnectorRevision,
     ConnectorValidationError,
     CredentialLocation,
     RevisionStatus,
 )
+from cordin.domain.web import MAX_WEB_HOSTS
 from cordin.domain.workspaces import Permission
 from cordin.services.connectors import ConnectorService, InvalidConnectorError
 
@@ -42,6 +48,15 @@ Manager = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.CONNECTOR
 ConnectorId = Annotated[str, Path(pattern=CONNECTOR_ID_PATTERN)]
 Schema = Annotated[dict[str, Any], Field(description="An OpenAPI 3.0 or 3.1 document")]
 ApiKey = Annotated[SecretStr, Field(min_length=1, max_length=4096)]
+WebHosts = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=253)]],
+    Field(
+        min_length=1,
+        max_length=MAX_WEB_HOSTS,
+        description="Exact host names a web connector may read over https",
+        examples=[["docs.python.org"]],
+    ),
+]
 
 _errors: dict[int | str, dict[str, Any]] = {
     s: {"model": ErrorResponse} for s in (400, 401, 403, 404, 409, 502, 503)
@@ -73,7 +88,10 @@ class CreateConnectorRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=500)
-    openapi: Schema
+    openapi: Schema | None = None
+    web_hosts: WebHosts | None = Field(
+        default=None, description="Makes a web connector; send instead of openapi"
+    )
     auth: AuthSettings | None = Field(
         default=None, description="Where the API key goes. Omit for an API without a key."
     )
@@ -84,7 +102,8 @@ class CreateConnectorRequest(BaseModel):
 
 class ReviseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    openapi: Schema
+    openapi: Schema | None = None
+    web_hosts: WebHosts | None = None
 
 
 class BlockRequest(BaseModel):
@@ -117,7 +136,8 @@ class RevisionView(BaseModel):
     number: int
     status: RevisionStatus
     target_name: str
-    server_url: str
+    server_url: str = Field(description="Empty for a web connector")
+    web_hosts: list[str] = Field(description="Hosts a web connector may read")
     schema_sha256: str
     operations: list[OperationView]
     warnings: list[str]
@@ -131,6 +151,7 @@ class RevisionView(BaseModel):
             status=r.status,
             target_name=r.target_name,
             server_url=r.server_url,
+            web_hosts=list(r.web_hosts),
             schema_sha256=r.schema_sha256,
             operations=[
                 OperationView(
@@ -146,7 +167,7 @@ class RevisionView(BaseModel):
                 f"{o.operation_id} declares no JSON response schema: its results are passed "
                 "to the model whole, up to 20 KB."
                 for o in r.operations
-                if not o.has_response_schema
+                if not o.has_response_schema and not r.web_hosts
             ],
             created_by=r.created_by,
             created_at=r.created_at,
@@ -155,6 +176,7 @@ class RevisionView(BaseModel):
 
 class ConnectorView(BaseModel):
     id: str
+    kind: ConnectorKind
     name: str
     description: str
     auth: AuthSettings | None
@@ -178,6 +200,7 @@ class ConnectorView(BaseModel):
         )
         return cls(
             id=c.id,
+            kind=c.kind,
             name=c.name,
             description=c.description,
             auth=auth,
@@ -234,6 +257,7 @@ async def create_connector(
             name=body.name,
             description=body.description,
             document=body.openapi,
+            web_hosts=body.web_hosts,
             auth=auth,
             api_key=body.api_key.get_secret_value() if body.api_key is not None else None,
             actor=access.session.user_sub,
@@ -266,7 +290,11 @@ async def revise_connector(
 ) -> ConnectorDetail:
     await anyio.to_thread.run_sync(
         lambda: _service(request).revise(
-            access.workspace_id, connector_id, body.openapi, actor=access.session.user_sub
+            access.workspace_id,
+            connector_id,
+            body.openapi,
+            web_hosts=body.web_hosts,
+            actor=access.session.user_sub,
         )
     )
     return await _detail(request, access.workspace_id, connector_id)

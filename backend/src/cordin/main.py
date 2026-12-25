@@ -38,7 +38,7 @@ from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.agentcore import bearer_client_factory
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
-from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig
+from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig, WebFetch
 from cordin.integrations.agentcore_user_tools import AgentCoreUserTools, UserToolsConfig
 from cordin.integrations.bedrock import create_runtime_client
 from cordin.integrations.cognito import (
@@ -53,6 +53,7 @@ from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.integrations.reconnect import ReconnectRequests, create_reconnect_requests
 from cordin.integrations.tool_rules import DynamoToolRules
+from cordin.integrations.web_hosts import DynamoWebHosts
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
@@ -275,10 +276,15 @@ def build_agentcore_tools(settings: Settings) -> AgentCoreTools:
         secret_prefix=settings.connector_secret_prefix,
         provider_prefix=settings.credential_provider_prefix,
     )
+    web = None
+    if settings.web_fetch_arn is not None and settings.web_hosts_table is not None:
+        store = DynamoWebHosts(session.client("dynamodb"), settings.web_hosts_table)
+        web = WebFetch(function_arn=settings.web_fetch_arn, hosts=store)
     return AgentCoreTools(
         config,
         control=session.client("bedrock-agentcore-control"),
         secrets=session.client("secretsmanager"),
+        web=web,
     )
 
 

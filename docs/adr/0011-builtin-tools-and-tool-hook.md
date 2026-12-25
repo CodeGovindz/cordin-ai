@@ -1,7 +1,7 @@
 # ADR-0011: Built-in tools and the tool-call hook
 
 - **Status:** Accepted. Extends ADR-0005 (pins and drift), ADR-0006 (metering) and
-  ADR-0009 (the builder).
+  ADR-0009 (the builder). Its `web_fetch` plan is replaced by ADR-0012.
 - **Date:** 2026-12-24
 - **Evidence level:** Validated (offline tests; live spike and product test, `docs/research/task-11/findings-11.md`, F70–F75)
 - **Related tasks:** Task 11, 11b, 14
@@ -29,7 +29,8 @@ version (F71), but hooks are saved in each harness version (F70).
    - `shell`, `read`, `write` and `edit`: they expose the agent role's credentials;
    - `subagent`: it multiplies cost;
    - Browser: open internet, prompt injection, cost;
-   - `web_fetch`: comes in Task 11b, with host rules (F73).
+   - `web_fetch`: it follows redirects inside the runtime VM (F76). Web pages are read
+     through web connectors instead (ADR-0012).
 2. **Exact selectors:** `todo_write`, `retrieve_context` and `@code_interpreter`, next to
    the gateway selectors. Never `*` or `@builtin`.
 3. **One hook per version with built-ins:** `before_tool_call` on the shared
@@ -59,7 +60,7 @@ version (F71), but hooks are saved in each harness version (F70).
 
 | Option | Why not chosen |
 |---|---|
-| `allowedTools` only, no hook | No place to check a URL for `web_fetch` (11b), and no second check behind the selectors, as Cedar is for gateway tools |
+| `allowedTools` only, no hook | No second check behind the selectors, as Cedar is for gateway tools |
 | Rules keyed by agent and version | The payload carries neither (F71) |
 | Read the harness version's config from the hook | The payload has no version, and a lookup per call adds a control-plane call to every tool call |
 | A hook on every published version | Without built-ins, `allowedTools` lists only gateway tools, already checked by Cedar; the hook would add a Lambda call each time |
@@ -91,7 +92,6 @@ version (F71), but hooks are saved in each harness version (F70).
 
 - Whether the harness stops Code Interpreter sessions when a run ends (the estimate
   assumes it does not).
-- `web_fetch` redirect handling to internal addresses (403, source unknown): Task 11b.
 
 ## Acceptance test
 

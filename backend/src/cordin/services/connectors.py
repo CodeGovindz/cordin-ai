@@ -26,8 +26,10 @@ from cordin.domain.compiler import block_policy_name, block_policy_statement
 from cordin.domain.connectors import (
     ApiKeyAuth,
     Connector,
+    ConnectorKind,
     ConnectorRevision,
     ConnectorValidationError,
+    ParsedSchema,
     Pin,
     Resolver,
     RevisionStatus,
@@ -37,6 +39,7 @@ from cordin.domain.connectors import (
     tool_action,
 )
 from cordin.domain.lifecycle import PinnedTool
+from cordin.domain.web import parse_web
 from cordin.integrations.agentcore_tools import Credential, ToolBackendError
 from cordin.repositories.connectors import ConnectorNotFoundError, ConnectorRepository
 from cordin.repositories.lifecycle import LifecycleRepository
@@ -52,6 +55,13 @@ class ConnectorsUnavailableError(ServiceBusyError):
 
     def __init__(self) -> None:
         super().__init__("Connectors need the AgentCore publish target and tool gateway.")
+
+
+class WebConnectorsUnavailableError(ServiceBusyError):
+    code = "web_connectors_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("Web connectors need the fetch function (cordin-<stage>-web-fetch).")
 
 
 class InvalidConnectorError(AppError):
@@ -86,6 +96,9 @@ class ConnectorDeletingError(ConflictError):
 
 
 class ToolBackend(Protocol):
+    @property
+    def web_available(self) -> bool: ...
+
     def put_credential(self, tenant_id: str, connector_id: str, api_key: str) -> Credential: ...
 
     def delete_credential(self, tenant_id: str, connector_id: str) -> None: ...
@@ -133,8 +146,16 @@ class ConnectorService:
             raise ConnectorsUnavailableError()
         return self._backend
 
-    def _parse(self, document: Mapping[str, Any]) -> Any:
+    def _parse(
+        self, document: Mapping[str, Any] | None, web_hosts: Sequence[str] | None
+    ) -> ParsedSchema:
+        """An OpenAPI document or a web connector's hosts: exactly one."""
+        if (document is None) == (web_hosts is None):
+            raise InvalidConnectorError("send either openapi or web_hosts")
         try:
+            if web_hosts is not None:
+                return parse_web(web_hosts)
+            assert document is not None  # noqa: S101 (checked above; for the type checker)
             if self._resolve is None:
                 return parse_openapi(dict(document))
             return parse_openapi(dict(document), self._resolve)
@@ -161,7 +182,8 @@ class ConnectorService:
         *,
         name: str,
         description: str,
-        document: Mapping[str, Any],
+        document: Mapping[str, Any] | None = None,
+        web_hosts: Sequence[str] | None = None,
         auth: ApiKeyAuth | None,
         api_key: str | None,
         actor: str,
@@ -169,7 +191,11 @@ class ConnectorService:
         backend = self._need_backend()
         if (auth is None) != (api_key is None):
             raise InvalidConnectorError("send both auth and api_key, or neither")
-        parsed = self._parse(document)
+        if web_hosts is not None and auth is not None:
+            raise InvalidConnectorError("a web connector takes no API key")
+        parsed = self._parse(document, web_hosts)
+        if parsed.web_hosts and not backend.web_available:
+            raise WebConnectorsUnavailableError()  # before anything is recorded
         now = self._clock()
         connector = Connector(
             id=new_connector_id(),
@@ -181,6 +207,7 @@ class ConnectorService:
             created_by=actor,
             created_at=now,
             updated_at=now,
+            kind=ConnectorKind.WEB if parsed.web_hosts else ConnectorKind.OPENAPI,
         )
         revision = self._new_revision(connector, 1, parsed, actor, now)
         self._repo.create(connector, revision, parsed.canonical, actor=actor)
@@ -199,13 +226,24 @@ class ConnectorService:
         return self._repo.get(tenant_id, connector.id)
 
     def revise(
-        self, tenant_id: str, connector_id: str, document: Mapping[str, Any], *, actor: str
+        self,
+        tenant_id: str,
+        connector_id: str,
+        document: Mapping[str, Any] | None = None,
+        *,
+        web_hosts: Sequence[str] | None = None,
+        actor: str,
     ) -> Connector:
-        """A new schema is a new revision and a new target; published versions keep the
-        revision they pinned (ADR-0005)."""
+        """A new schema, or a web connector's new hosts, is a new revision and a new
+        target; published versions keep the revision they pinned (ADR-0005)."""
         backend = self._need_backend()
         connector = self._active(tenant_id, connector_id)
-        parsed = self._parse(document)
+        if (web_hosts is not None) != (connector.kind is ConnectorKind.WEB):
+            wanted = "web_hosts" if connector.kind is ConnectorKind.WEB else "openapi"
+            raise InvalidConnectorError(f"revise this connector with {wanted}")
+        parsed = self._parse(document, web_hosts)
+        if parsed.web_hosts and not backend.web_available:
+            raise WebConnectorsUnavailableError()
         latest = max((r.number for r in self._repo.revisions(tenant_id, connector_id)), default=0)
         revision = self._new_revision(connector, latest + 1, parsed, actor, self._clock())
         self._repo.add_revision(connector, revision, parsed.canonical, actor=actor)
@@ -425,7 +463,7 @@ class ConnectorService:
 
     @staticmethod
     def _new_revision(
-        connector: Connector, number: int, parsed: Any, actor: str, now: datetime
+        connector: Connector, number: int, parsed: ParsedSchema, actor: str, now: datetime
     ) -> ConnectorRevision:
         return ConnectorRevision(
             connector_id=connector.id,
@@ -434,6 +472,7 @@ class ConnectorService:
             schema_sha256=parsed.sha256,
             server_url=parsed.server_url,
             operations=parsed.operations,
+            web_hosts=parsed.web_hosts,
             status=RevisionStatus.CREATING,
             created_by=actor,
             created_at=now,

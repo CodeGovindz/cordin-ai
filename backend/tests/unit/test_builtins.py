@@ -73,7 +73,7 @@ def test_built_ins_are_sorted_and_part_of_the_hash() -> None:
     [
         ["shell"],
         ["read"],
-        ["web_fetch"],  # Task 11b, with host rules
+        ["web_fetch"],  # web connectors instead (Task 11 F76)
         ["subagent"],
         ["browser"],
         ["@builtin"],

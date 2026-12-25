@@ -99,6 +99,7 @@ class FakeTools:
         self.fail_with: str | None = None
         self.deleted_targets: list[str] = []
         self.blocks: dict[str, str] = {}  # kill-switch policy name -> statement
+        self.web_available = True  # the fetch function is configured (Task 11b)
         self._ids = 0
 
     def put_credential(self, tenant_id: str, connector_id: str, api_key: str) -> Credential:

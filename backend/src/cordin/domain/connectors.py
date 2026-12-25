@@ -138,6 +138,11 @@ def declares_response_schema(operation: dict[str, Any]) -> bool:
     return False
 
 
+class ConnectorKind(StrEnum):
+    OPENAPI = "openapi"  # an HTTP API described by an uploaded schema
+    WEB = "web"  # pages from listed hosts, through Cordin's fetch Lambda (domain/web.py)
+
+
 @dataclass(frozen=True, slots=True)
 class Connector:
     id: str
@@ -156,6 +161,7 @@ class Connector:
     # every agent version at once. `blocked_all` also covers operations of later revisions.
     blocked_all: bool = False
     blocked_operations: tuple[str, ...] = ()
+    kind: ConnectorKind = ConnectorKind.OPENAPI
 
     @property
     def blocked(self) -> bool:
@@ -192,6 +198,7 @@ class ConnectorRevision:
     created_by: str
     created_at: datetime
     target_id: str | None = None
+    web_hosts: tuple[str, ...] = ()  # web connectors only
 
     def operation(self, operation_id: str) -> Operation | None:
         return next((o for o in self.operations if o.operation_id == operation_id), None)
@@ -203,6 +210,7 @@ class ParsedSchema:
     sha256: str
     server_url: str
     operations: tuple[Operation, ...]
+    web_hosts: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------- server address
@@ -238,6 +246,34 @@ def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
+def public_host_problem(host: str) -> str | None:
+    """Why `host` (lower case, no trailing dot) is not a public host name, or None. Static
+    checks only, no DNS: connector URLs (below) and `web_fetch` hosts (Task 11b) share
+    them."""
+    if not host or "." not in host:
+        return "the server URL needs a public host name"
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return "use a host name, not an IP address"
+    labels = host.split(".")
+    # A top-level label always starts with a letter, so `127.1`, `0177.0.0.1` and
+    # `0x7f.1`, which some resolvers read as addresses, are refused here (Task 10d).
+    if not all(_HOST_LABEL.fullmatch(label) for label in labels):
+        return "the server host is not a valid host name"
+    if not labels[-1][0].isalpha():
+        return "use a host name, not an IP address"
+    if (
+        host in _BLOCKED_HOSTS
+        or host.endswith(_BLOCKED_SUFFIXES)
+        or f".{host}" in _BLOCKED_SUFFIXES
+    ):
+        return f"{host} is not a public API host"
+    return None
+
+
 def check_server_url(url: str, resolve: Resolver = _system_resolver) -> str:
     """The API's address, if the gateway may call it: HTTPS on port 443, a host name (not
     an IP), not a local, internal or AWS name, and resolving only to public addresses.
@@ -260,29 +296,11 @@ def check_server_url(url: str, resolve: Resolver = _system_resolver) -> str:
     if port not in (None, 443):
         raise ConnectorValidationError("the server URL must use port 443")
     host = (parts.hostname or "").rstrip(".").lower()
-    if not host or "." not in host:
-        raise ConnectorValidationError("the server URL needs a public host name")
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        raise ConnectorValidationError("use a host name, not an IP address")
-    labels = host.split(".")
-    # A top-level label always starts with a letter, so `127.1`, `0177.0.0.1` and
-    # `0x7f.1`, which some resolvers read as addresses, are refused here (Task 10d).
-    if not all(_HOST_LABEL.fullmatch(label) for label in labels):
-        raise ConnectorValidationError("the server host is not a valid host name")
-    if not labels[-1][0].isalpha():
-        raise ConnectorValidationError("use a host name, not an IP address")
+    problem = public_host_problem(host)
+    if problem is not None:
+        raise ConnectorValidationError(problem)
     if not _PATH.fullmatch(parts.path):
         raise ConnectorValidationError("the server URL path has characters a URL may not use")
-    if (
-        host in _BLOCKED_HOSTS
-        or host.endswith(_BLOCKED_SUFFIXES)
-        or f".{host}" in _BLOCKED_SUFFIXES
-    ):
-        raise ConnectorValidationError(f"{host} is not a public API host")
     addresses = list(resolve(host))
     if not addresses:
         raise ConnectorValidationError(f"the server host {host} does not resolve")

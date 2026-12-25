@@ -17,6 +17,7 @@ from cordin_infra.tool_filter_stack import ToolFilterStack
 from cordin_infra.tool_hook_stack import ToolHookStack
 from cordin_infra.tools_stack import ToolsStack
 from cordin_infra.user_tools_stack import UserToolsStack
+from cordin_infra.web_fetch_stack import WebFetchStack
 
 
 def build_app() -> cdk.App:
@@ -28,8 +29,14 @@ def build_app() -> cdk.App:
     BackendStack(app, f"cordin-{stage.name}-backend", stage=stage, env=env)
     tool_filter = ToolFilterStack(app, f"cordin-{stage.name}-tool-filter", stage=stage, env=env)
     ToolHookStack(app, f"cordin-{stage.name}-tool-hook", stage=stage, env=env)
+    web_fetch = WebFetchStack(app, f"cordin-{stage.name}-web-fetch", stage=stage, env=env)
     ToolsStack(
-        app, f"cordin-{stage.name}-tools", stage=stage, tool_filter=tool_filter.function, env=env
+        app,
+        f"cordin-{stage.name}-tools",
+        stage=stage,
+        tool_filter=tool_filter.function,
+        web_fetch=web_fetch.function,
+        env=env,
     )
     UserToolsStack(
         app,

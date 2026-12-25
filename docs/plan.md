@@ -36,7 +36,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 |---|---|---|---|
 | 1 Repo, tooling, health | 8 | uv, FastAPI `/health`, settings, JSON logs + request ID, error shape, ruff, mypy strict, pytest, pre-commit, CI, ADR-0001 | Done |
 | 2 AWS safety, model access | 6 | `cordin-dev` IAM user via `aws login` (owner chose this over Identity Center), root keys deleted, Budgets $10/$20, `ping_model()` with `maxTokens`, `/health/deep`, model ID vs inference profile doc | Done |
-| R1 Harness + model spike | 18 | Build times; 2/3/5 retained endpoints and cost; session behaviour across endpoint switches; overrides without rebuild; Claude, Nova, one external provider (tools, streaming, structured output, errors, usage). Output ADR-0002, capability registry seed, event fixtures | Runs done (Nova only; Claude and external provider deferred by owner). Waiting on idle-cost data (~10 Dec) and quota requests, then ADR-0002 and teardown |
+| R1 Harness + model spike | 18 | Build times; 2/3/5 retained endpoints and cost; session behaviour across endpoint switches; overrides without rebuild; Claude, Nova, one external provider (tools, streaming, structured output, errors, usage). Output ADR-0002, capability registry seed, event fixtures | **Done** (ADR-0002: idle cost measured at zero; spike harness removed). Nova only; Claude and an external provider deferred by owner |
 | R5 Competitor matrix | 12 | Workato, n8n, Copilot Studio: publishing, credentials, approvals, versioning, multi-tenancy, run history (primary docs only) | |
 
 ### Stage B
@@ -74,7 +74,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 **Resume milestone (end of 10d):** ~301h base, ~376h with contingency (~50 weeks at 7.5h/week).
 
 ### After the milestone
-11 Built-in tools (8h; **11a done**, ADR-0011, `docs/research/task-11/findings-11.md`: `todo_write`, `retrieve_context` and AWS's Code Interpreter behind a `before_tool_call` hook with content-addressed rules, Code Interpreter metered by estimate. **11b** next: `web_fetch` with host rules, F73) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h; session ownership records, moved from Tasks 5 and 8) ·
+11 Built-in tools (8h; **done**. 11a: ADR-0011, `docs/research/task-11/findings-11.md`: `todo_write`, `retrieve_context` and AWS's Code Interpreter behind a `before_tool_call` hook with content-addressed rules, Code Interpreter metered by estimate. 11b: web connectors, ADR-0012: the harness's `web_fetch` follows redirects to its own loopback (F76), so owners list hosts and Cordin's fetch Lambda reads them behind the gateway) · 12 Knowledge (22h, ask before building) · 13 Sessions + memory (10h; session ownership records, moved from Tasks 5 and 8) ·
 14 Evaluation gate + correlation views (18h) · 15 Production hardening (18h).
 Total v1 ~377h base, ~470h with contingency. Phase 3 workflows ~125h with contingency.
 
