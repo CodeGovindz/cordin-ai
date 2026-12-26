@@ -135,6 +135,7 @@ def test_approve_and_rollback_cannot_interleave(
     # overlap tests the pointer's conditional write.
     both_read = threading.Barrier(2, timeout=10)
     real_pointer = life.pointer
+    before = life.pointer(t, a)
     first_read: set[int] = set()
 
     def pointer_then_wait(tenant_id: str, agent_id: str) -> Pointer:
@@ -161,10 +162,11 @@ def test_approve_and_rollback_cannot_interleave(
     assert [d.id for d in live] == [pointer.live]
     assert [d.id for d in previous] == ([pointer.previous] if pointer.previous else [])
     state = life.deployment(t, a, waiting.id).state
-    if state is DeploymentState.PROMOTING:  # the approval won and released `previous`
-        assert pointer.previous is None
+    if state is DeploymentState.PROMOTING:  # the approval won; no slot changes yet
+        assert (pointer.live, pointer.previous) == (before.live, before.previous)
     else:  # the rollback won; the deployment still waits
         assert state is DeploymentState.AWAITING_APPROVAL
+        assert (pointer.live, pointer.previous) == (before.previous, before.live)
 
 
 def test_self_approval_is_refused_in_the_transaction(

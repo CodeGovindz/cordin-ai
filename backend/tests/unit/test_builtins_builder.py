@@ -30,26 +30,11 @@ class VersionedControl(FakeControl):
 
     def __init__(self) -> None:
         super().__init__()
-        self.versions: dict[tuple[str, str], dict[str, Any]] = {}
         self.events: list[str] = []
 
     def create_harness(self, **kw: Any) -> dict[str, Any]:
         self.events.append("create_harness")
-        out = super().create_harness(**kw)
-        self.versions[(out["harness"]["harnessId"], "1")] = kw
-        return out
-
-    def update_harness(self, **kw: Any) -> dict[str, Any]:
-        self.events.append("update_harness")
-        out = super().update_harness(**kw)
-        self.versions[(kw["harnessId"], out["harness"]["harnessVersion"])] = kw
-        return out
-
-    def get_harness(self, harnessId: str, harnessVersion: str | None = None) -> dict[str, Any]:  # noqa: N803
-        found = super().get_harness(harnessId)
-        if harnessVersion is not None:
-            found["harness"] = {**found["harness"], **self.versions[(harnessId, harnessVersion)]}
-        return found
+        return super().create_harness(**kw)
 
 
 class FakeRules:
@@ -118,7 +103,7 @@ def test_rules_are_stored_before_the_harness_that_names_them(
     control: VersionedControl, iam: FakeIam, rules: FakeRules
 ) -> None:
     v = version(1, ["todo_write", "code_interpreter"])
-    manifest, record = make(control, iam, rules).build(deployment(1), v, None, frozenset(), noop)
+    manifest, record = make(control, iam, rules).build(deployment(1), v, frozenset(), noop)
 
     assert control.events.index("put_rules") < control.events.index("create_harness")
     expected = ToolRules.of(v.builtin_tools)
@@ -134,7 +119,7 @@ def test_a_version_without_built_ins_has_no_hook_grants_or_rules(
     control: VersionedControl, iam: FakeIam, rules: FakeRules
 ) -> None:
     manifest, record = make(control, iam, rules).build(
-        deployment(1), version(1, []), None, frozenset(), noop
+        deployment(1), version(1, []), frozenset(), noop
     )
     assert manifest.tool_rules_name is None
     assert rules.items == {}
@@ -148,13 +133,12 @@ def test_grants_stay_while_a_retained_version_still_uses_built_ins(
     """v1 (live) uses Code Interpreter; v2 drops it. The shared role keeps the grant until
     v1 is no longer retained, or v1 would break while v2 is built (ADR-0009)."""
     b = make(control, iam, rules)
-    _, record = b.build(deployment(1), version(1, ["code_interpreter"]), None, frozenset(), noop)
+    _, record = b.build(deployment(1), version(1, ["code_interpreter"]), frozenset(), noop)
     assert record is not None
 
     manifest, _ = b.build(
         deployment(2),
         version(2, []),
-        record,
         frozenset(),
         noop,
         retained_builtins=frozenset({BuiltinTool.CODE_INTERPRETER}),
@@ -162,10 +146,10 @@ def test_grants_stay_while_a_retained_version_still_uses_built_ins(
 
     assert manifest.tool_rules_name is None
     assert {"ToolHook", "ManagedCodeInterpreter"} <= sids(iam, record.role_name)
-    [update] = control.named("update_harness")
-    assert update["hooks"] == []  # v2's own harness version has no hook
+    _, second = control.named("create_harness")
+    assert second["hooks"] == []  # v2's own harness has no hook
 
-    b.build(deployment(3), version(3, []), record, frozenset(), noop)
+    b.build(deployment(3), version(3, []), frozenset(), noop)
     assert not {"ToolHook", "ManagedCodeInterpreter"} & sids(iam, record.role_name)
 
 
@@ -175,7 +159,7 @@ def test_built_ins_without_the_hook_stack_fail_the_build(
 ) -> None:
     b = make(control, iam, FakeRules([]) if with_rules else None, hook=hook)
     with pytest.raises(BuildError, match="tool hook"):
-        b.build(deployment(1), version(1, ["todo_write"]), None, frozenset(), noop)
+        b.build(deployment(1), version(1, ["todo_write"]), frozenset(), noop)
     assert control.named("create_harness") == []
 
 
@@ -187,7 +171,7 @@ def built(
 ) -> tuple[AgentCoreBuilder, Any, Any, AgentVersion]:
     b = make(control, iam, rules)
     v = version(1, builtins)
-    manifest, record = b.build(deployment(1), v, None, frozenset(), noop)
+    manifest, record = b.build(deployment(1), v, frozenset(), noop)
     live = deployment(1).model_copy(update={"state": DeploymentState.LIVE, "manifest": manifest})
     return b, record, live, v
 
@@ -207,7 +191,7 @@ def test_a_removed_or_swapped_hook_is_drift(
     control: VersionedControl, iam: FakeIam, rules: FakeRules
 ) -> None:
     b, record, live, v = built(control, iam, rules, ["todo_write"])
-    stored = control.versions[(record.harness_id, "1")]
+    stored = control.harnesses[str(live.manifest.harness_id)]
     stored["hooks"] = []
     assert resources(b, record, live, v) == ["harness version 1 hooks"]
     stored["hooks"] = [{"beforeToolCall": {"name": "cordin_" + "0" * 32, "target": {}}}]
@@ -237,7 +221,7 @@ def test_an_added_built_in_selector_is_drift(
     control: VersionedControl, iam: FakeIam, rules: FakeRules
 ) -> None:
     b, record, live, v = built(control, iam, rules, ["todo_write"])
-    control.versions[(record.harness_id, "1")]["allowedTools"] = ["shell", "todo_write"]
+    control.harnesses[str(live.manifest.harness_id)]["allowedTools"] = ["shell", "todo_write"]
     assert resources(b, record, live, v) == ["harness version 1 allowed tools"]
 
 
@@ -248,4 +232,4 @@ def test_a_manifest_from_before_task_11_expects_no_hook(
     assert isinstance(live.manifest, Manifest)
     assert live.manifest.tool_rules_name is None
     assert b.drift(record, [(live, v)]) == []
-    assert json.dumps(control.versions[(record.harness_id, "1")]["hooks"]) == "[]"
+    assert json.dumps(control.harnesses[str(live.manifest.harness_id)]["hooks"]) == "[]"

@@ -10,11 +10,12 @@ from cordin.domain.compiler import (
     HarnessContext,
     client_token,
     create_request,
+    deployment_harness_name,
+    harness_family,
     harness_name,
     request_sha256,
     role_policy,
     trust_policy,
-    update_request,
 )
 from tests.support.agents import make_spec
 
@@ -77,21 +78,6 @@ def test_create_request_is_explicit_about_everything() -> None:
     assert "additionalParams" not in json.dumps(request)
 
 
-def test_update_request_sends_every_field_with_patch_wrappers() -> None:
-    created = create_request(spec(), CTX)
-    updated = update_request(spec(), "cordin_dev_x-AbCdE12345", CTX)
-
-    assert updated["harnessId"] == "cordin_dev_x-AbCdE12345"
-    assert updated["memory"] == {"optionalValue": {"disabled": {}}}
-    assert updated["authorizerConfiguration"] == {
-        "optionalValue": created["authorizerConfiguration"]
-    }
-    shared = set(created) - {"harnessName", "memory", "authorizerConfiguration", "tags"}
-    assert {k: updated[k] for k in shared} == {k: created[k] for k in shared}
-    assert "tags" not in updated
-    assert "harnessName" not in updated
-
-
 def test_request_hash_is_stable_and_ignores_the_idempotency_token() -> None:
     a = create_request(spec(), CTX)
     b = {**create_request(spec(), CTX), "clientToken": "x" * 40}
@@ -109,6 +95,14 @@ def test_harness_names_fit_the_limit() -> None:
         harness_name("cordin_dev_", "not-an-agent")
 
 
+def test_each_deployment_has_its_own_harness_name_in_the_agents_family() -> None:
+    agent = harness_name("cordin_prod_", "agt_" + "ab" * 16)
+    name = deployment_harness_name(agent, "dep_" + "0123abcd" * 4)
+    assert harness_family(agent) == "cordin_prod_" + "ab" * 8 + "_"
+    assert name == harness_family(agent) + "0123abcd"
+    assert re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,39}", name)
+
+
 def test_client_tokens_match_the_api_pattern() -> None:
     token = client_token("dep_" + "f" * 32, "create-1")
 
@@ -121,7 +115,7 @@ def test_role_policy_allows_only_retained_models_and_own_resources() -> None:
         region="us-east-1",
         account="000000000000",
         model_ids=["us.amazon.nova-2-lite-v1:0", "us.amazon.nova-micro-v1:0"],
-        harness_name="cordin_dev_abc",
+        harness_family="cordin_dev_abc_",
     )
     by_sid = {s["Sid"]: s for s in policy["Statement"]}
 
@@ -132,11 +126,11 @@ def test_role_policy_allows_only_retained_models_and_own_resources() -> None:
         "arn:aws:bedrock:us-east-1:000000000000:inference-profile/us.amazon.nova-micro-v1:0",
     ]
     text = json.dumps(policy)
-    assert "harness_cordin_dev_abc-*" in text
+    assert "harness_cordin_dev_abc_*" in text
     for forbidden in ("iam:", "sts:", "s3:", "dynamodb:", "secretsmanager:"):
         assert forbidden not in text
     with pytest.raises(ValueError, match="at least one model"):
-        role_policy(region="us-east-1", account="0", model_ids=[], harness_name="x")
+        role_policy(region="us-east-1", account="0", model_ids=[], harness_family="x")
 
 
 def test_trust_policy_is_limited_to_this_account_and_agentcore() -> None:

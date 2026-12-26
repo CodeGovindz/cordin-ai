@@ -27,10 +27,10 @@ published versions run on the local runner, as in Task 7.
 
 | State | What happens in AWS | About |
 |---|---|---|
-| `building` | First publish: create the agent's role (inside the boundary) and harness. Later: update the harness to a new version. The version is then on `DEFAULT` | 4–5 min |
-| `awaiting_approval` | Nothing; waits for an owner (only if the workspace requires approval) | |
-| `promoting` | Point the slot that is not live (`slot_a` or `slot_b`) at the new version. `previous` is released: rollback returns `409 no_previous_deployment` until this ends | 4 min |
-| `live` | The pointer flips; the old live becomes `previous` on its slot | instant |
+| `building` | First publish: create the agent's role (inside the boundary). Every publish: create a new harness for this deployment | 4 min |
+| `awaiting_approval` | Nothing; waits for an owner (only if the workspace requires approval). The new harness can be tried | |
+| `promoting` | Check the harness is still as built. Rollback still works | seconds |
+| `live` | The pointer flips; the old live becomes `previous`. Older harnesses are deleted | instant |
 
 `POST /v1/agents/{id}/deployments` returns `202` with `state: building`; poll
 `GET /v1/agents/{id}/deployments/{dep}`. A failed build or promotion ends in
@@ -38,7 +38,7 @@ published versions run on the local runner, as in Task 7.
 
 ## Rollback
 
-`POST /v1/agents/{id}/rollback` flips the pointer between the two slots. Measured: 0.02 s
+`POST /v1/agents/{id}/rollback` flips the pointer between the live and previous harnesses. Measured: 0.02 s
 for the flip, and the first answer from the restored version 11.6 s later (Task 9,
 acceptance gate 3).
 
@@ -49,22 +49,22 @@ to repeat. A job held by another running backend is left alone (two-minute lease
 
 ## Deleting a published agent
 
-Owners only. The agent's records go at once. A background job deletes the endpoints,
-harness, role and log groups, which takes about 8 minutes.
+Owners only. The agent's records go at once. A background job deletes the harnesses,
+role and log groups, which takes about 4 minutes.
 
 ## What each agent gets in AWS
 
 | Resource | Name |
 |---|---|
-| Harness | `cordin_dev_<24 hex of the agent ID>` |
-| Endpoints | `slot_a`, `slot_b` (and AgentCore's `DEFAULT`) |
+| Harnesses | `cordin_dev_<16 hex of the agent ID>_<8 hex of the deployment ID>`: live, previous, and the candidate. Called on `DEFAULT` |
 | Execution role | `/cordin/dev/agents/cordin-dev-agent-<24 hex>`, boundary `cordin-dev-agent-boundary` |
 | Log groups | `/aws/bedrock-agentcore/runtimes/harness_<harness name>-*`, 7-day retention |
 
-Idle harnesses and endpoints cost nothing (ADR-0002). The account allows 100 harnesses.
+Idle harnesses cost nothing (ADR-0002). The account allows 100, so about 50 published
+agents. Do not edit a harness in AWS: users get the edit at once. Publish instead.
 
 ## Live check
 
-`uv run python spikes/t9_publish.py run` publishes a good and a bad version, rolls back,
-measures recovery and deletes everything (about 25 minutes, cents). If it is
-interrupted, `uv run python spikes/t9_publish.py teardown` removes what it left.
+`uv run python spikes/t9b_publish.py run` publishes three versions, approves, rolls back,
+checks drift and deletes everything (about 20 minutes, cents). If it is interrupted,
+delete its harnesses, role and log groups by hand.

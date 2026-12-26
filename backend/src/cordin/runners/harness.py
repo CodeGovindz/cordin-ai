@@ -56,7 +56,7 @@ class HarnessTarget:
     """Where a deployment runs (from its manifest, Task 9)."""
 
     harness_arn: str
-    # The deployment's slot (slot_a, slot_b). DEFAULT only for a candidate's test run.
+    # The harness endpoint: DEFAULT, on the deployment's own harness.
     endpoint: str
 
 

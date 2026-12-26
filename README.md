@@ -51,7 +51,7 @@ speaks in product terms (agents, versions, deployments, connectors), not in AWS 
 |---|---|
 | **Agents** | Draft specs with optimistic concurrency (ETag / `If-Match`), model registry with prices, limits on tokens, iterations and time |
 | **Test chat** | Streaming test runs (Server-Sent Events) against the draft on a local Strands runner |
-| **Publishing** | Immutable versions; builds on AgentCore Harness in a durable background worker; two endpoint slots; approval by a second owner (optional per workspace) |
+| **Publishing** | Immutable versions; builds on AgentCore Harness in a durable background worker (about 4 minutes, one harness per deployment); approval by a second owner (optional per workspace) |
 | **Rollback** | A pointer flip: **v1 answered again 11.6 s after rolling back a bad v2** (measured live, [findings](docs/research/task-09/findings-9.md)) |
 | **Invoke** | Members of any role, or API keys (`ck_…`, hashed at rest, scoped to listed agents, expiring) |
 | **Shared-credential connectors** | Upload an OpenAPI 3 document plus an API key; each edit is a new immutable revision; versions pin revisions; SSRF checks on server addresses |

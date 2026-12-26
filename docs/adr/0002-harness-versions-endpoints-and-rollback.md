@@ -112,3 +112,8 @@ covered by credits.
 
 Task 9: `tests/unit/test_routing_pointer.py::test_rollback_flips_pointer_without_build`
 and `tests/aws/test_publish.py::test_publish_then_rollback` (`-m aws`).
+
+## Amendment (2026-12-26)
+
+Cordin no longer creates named endpoints: each deployment has its own harness, called on
+`DEFAULT` (ADR-0009, amendment). Rollback stays a pointer flip with no build.

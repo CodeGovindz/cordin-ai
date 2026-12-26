@@ -46,7 +46,6 @@ from cordin.runners.harness import HarnessTarget
 logger = logging.getLogger("cordin.services.runs")
 
 HARNESS_BUILDER = "agentcore_harness"  # Manifest.builder of AgentCoreBuilder
-DEFAULT = "DEFAULT"  # the harness endpoint that always serves the newest version
 
 Clock = Callable[[], datetime]
 
@@ -207,9 +206,8 @@ class RunService:
         token: TokenProvider,
     ) -> PreparedRun:
         """Run a built deployment that awaits approval, with its real tools, so the
-        approver can try what they approve (Task 10 decision 2). A harness build is
-        reachable only on DEFAULT until it is promoted, and DEFAULT always serves the
-        newest harness version: the candidate's, as long as it is the candidate."""
+        approver can try what they approve (Task 10 decision 2): the candidate's own
+        harness, which gets no other traffic until it is promoted."""
 
         def candidate() -> tuple[Deployment, AgentVersion, Runner]:
             self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
@@ -221,7 +219,7 @@ class RunService:
             ):
                 raise DeploymentNotTestableError()
             version = self._lifecycle.version(tenant_id, agent_id, deployment.version)
-            return deployment, version, self._runner_for(deployment, token, endpoint=DEFAULT)
+            return deployment, version, self._runner_for(deployment, token)
 
         deployment, version, runner = await anyio.to_thread.run_sync(candidate)
         return await self._prepare(
@@ -236,18 +234,15 @@ class RunService:
             version=version.number,
         )
 
-    def _runner_for(
-        self, deployment: Deployment, token: TokenProvider, *, endpoint: str | None = None
-    ) -> Runner:
+    def _runner_for(self, deployment: Deployment, token: TokenProvider) -> Runner:
         manifest = deployment.manifest
         if manifest is None or manifest.builder != HARNESS_BUILDER:
             return self._runner
-        endpoint = endpoint or manifest.endpoint
-        if manifest.harness_arn is None or endpoint is None:
+        if manifest.harness_arn is None or manifest.endpoint is None:
             raise DeploymentUnavailableError()
         if self._harness_runners is None:
             raise DeploymentUnavailableError()
-        target = HarnessTarget(harness_arn=manifest.harness_arn, endpoint=endpoint)
+        target = HarnessTarget(harness_arn=manifest.harness_arn, endpoint=manifest.endpoint)
         return self._harness_runners(target, token())
 
     async def _prepare(

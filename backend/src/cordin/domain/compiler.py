@@ -54,6 +54,17 @@ def harness_name(prefix: str, agent_id: str) -> str:
     return name
 
 
+def harness_family(agent_name: str) -> str:
+    """The start of the names of an agent's harnesses: `agent_name` (from
+    `harness_name`) without its last 8 hex, then `_`."""
+    return f"{agent_name[:-8]}_"
+
+
+def deployment_harness_name(agent_name: str, deployment_id: str) -> str:
+    """One harness per deployment: the family and 8 hex of the deployment ID."""
+    return harness_family(agent_name) + deployment_id.removeprefix("dep_")[:8]
+
+
 def client_token(deployment_id: str, step: str) -> str:
     """Idempotency token for one AWS call of one deployment (33-256 chars, no `_`), so
     a resumed build repeats a call safely instead of starting a second one."""
@@ -239,20 +250,6 @@ def create_request(
     }
 
 
-def update_request(
-    spec: AgentSpec, harness_id: str, ctx: HarnessContext, tools: Sequence[PinnedTool] = ()
-) -> dict[str, Any]:
-    """UpdateHarness replaces every field it is given; optional structures are wrapped
-    in `optionalValue`. Every field is sent, so the new version never inherits a value
-    from an older one (`tools: []` removes an older version's gateway)."""
-    return {
-        "harnessId": harness_id,
-        **_common(spec, ctx, tools),
-        "memory": {"optionalValue": {"disabled": {}}},
-        "authorizerConfiguration": {"optionalValue": _authorizer(ctx)},
-    }
-
-
 def request_sha256(request: dict[str, Any]) -> str:
     """SHA-256 of the request's canonical JSON, without the idempotency token."""
     body = {k: v for k, v in request.items() if k != "clientToken"}
@@ -273,7 +270,7 @@ def role_policy(
     region: str,
     account: str,
     model_ids: list[str],
-    harness_name: str,
+    harness_family: str,
     gateway_arn: str | None = None,
     user_gateway: UserGateway | None = None,
     tool_hook_arn: str | None = None,
@@ -294,7 +291,7 @@ def role_policy(
         | {f"arn:aws:bedrock:*::foundation-model/{foundation_model_id(m)}" for m in model_ids}
     )
     runtimes = "/aws/bedrock-agentcore/runtimes"
-    logs = f"arn:aws:logs:{region}:{account}:log-group:{runtimes}/harness_{harness_name}-*"
+    logs = f"arn:aws:logs:{region}:{account}:log-group:{runtimes}/harness_{harness_family}*"
     agentcore = f"arn:aws:bedrock-agentcore:{region}:{account}"
     directory = f"{agentcore}:workload-identity-directory/default"
     gateway: list[dict[str, Any]] = []
@@ -318,7 +315,7 @@ def role_policy(
                 "Action": "bedrock-agentcore:GetResourceOauth2Token",
                 "Resource": [
                     directory,
-                    f"{directory}/workload-identity/harness_{harness_name}-*",
+                    f"{directory}/workload-identity/harness_{harness_family}*",
                     f"{agentcore}:token-vault/default",
                     user_gateway.exchange_provider_arn,
                 ],
@@ -392,7 +389,7 @@ def role_policy(
                 ],
                 "Resource": [
                     directory,
-                    f"{directory}/workload-identity/harness_{harness_name}-*",
+                    f"{directory}/workload-identity/harness_{harness_family}*",
                 ],
             },
         ],

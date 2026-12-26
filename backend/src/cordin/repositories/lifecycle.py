@@ -39,7 +39,6 @@ from cordin.domain.lifecycle import (
     build_job_id,
     new_deployment_id,
     promote_job_id,
-    spare_slot,
     spec_hash,
 )
 from cordin.repositories.audit import audit_put
@@ -381,6 +380,12 @@ class LifecycleRepository:
                     continue
         return frozenset(numbers)
 
+    def retained_deployments(self, tenant_id: str, agent_id: str) -> frozenset[str]:
+        """The live, previous and candidate deployments: their harnesses are kept."""
+        pointer = self.pointer(tenant_id, agent_id)
+        ids = (pointer.live, pointer.previous, pointer.candidate)
+        return frozenset(i for i in ids if i is not None)
+
     # ------------------------------------------------------------------ deployments
 
     def start_deployment(
@@ -479,7 +484,7 @@ class LifecycleRepository:
         self, tenant_id: str, agent_id: str, deployment: Deployment, reason: str
     ) -> None:
         """A build or a promotion failed: the deployment ends and frees the candidate.
-        During a promotion `previous` was already released, so `live` keeps serving."""
+        `live` and `previous` are not touched."""
         current = self.deployment(tenant_id, agent_id, deployment.id)
         if current.state not in (DeploymentState.BUILDING, DeploymentState.PROMOTING):
             raise LifecycleChangedError()
@@ -516,10 +521,9 @@ class LifecycleRepository:
     ) -> Deployment:
         """awaiting_approval -> promoting, with a promote job (ADR-0009).
 
-        The deployment gets the endpoint slot that is not live. With two slots that is
-        the slot of `previous`, so `previous` is retired now and rollback is unavailable
-        until the promotion finishes. A self-approval (approver = publisher) also
-        requires, in the same transaction, that the workspace does not require approval.
+        `live` and `previous` keep their places until the promotion finishes. A
+        self-approval (approver = publisher) also requires, in the same transaction,
+        that the workspace does not require approval.
         """
         deployment = self.deployment(tenant_id, agent_id, deployment_id)
         pointer = self.pointer(tenant_id, agent_id)
@@ -528,10 +532,6 @@ class LifecycleRepository:
             or pointer.candidate != deployment_id
         ):
             raise NotAwaitingApprovalError()
-        live_slot = (
-            self.deployment(tenant_id, agent_id, pointer.live).endpoint if pointer.live else None
-        )
-        slot = spare_slot(live_slot)
         now = self._clock()
         self_approved = approver == deployment.publisher
         items: list[TransactWriteItemTypeDef] = [
@@ -543,10 +543,10 @@ class LifecycleRepository:
                     "approver": approver,
                     "self_approved": self_approved,
                     "decided_at": now.isoformat(),
-                    "endpoint": slot,
                 },
             ),
-            self._pointer_update(tenant_id, agent_id, pointer, {"previous": None}),
+            # No slot changes: this only checks that the pointer is still the one read.
+            self._pointer_update(tenant_id, agent_id, pointer, {}),
             self._job_put(
                 Job(
                     id=promote_job_id(deployment_id),
@@ -566,21 +566,10 @@ class LifecycleRepository:
                     "version": deployment.version,
                     "self_approved": self_approved,
                     "replaced": pointer.live,
-                    "endpoint": slot,
                 },
                 now,
             ),
         ]
-        if pointer.previous is not None:
-            items.append(
-                self._state_change_by_id(
-                    tenant_id,
-                    agent_id,
-                    pointer.previous,
-                    DeploymentState.PREVIOUS,
-                    DeploymentState.RETIRED,
-                )
-            )
         if self_approved:
             items.append(
                 {
@@ -601,7 +590,6 @@ class LifecycleRepository:
                 "approver": approver,
                 "self_approved": self_approved,
                 "decided_at": now,
-                "endpoint": slot,
             }
         )
 
@@ -638,6 +626,16 @@ class LifecycleRepository:
                     pointer.live,
                     DeploymentState.LIVE,
                     DeploymentState.PREVIOUS,
+                )
+            )
+        if pointer.previous is not None:
+            items.append(
+                self._state_change_by_id(
+                    tenant_id,
+                    agent_id,
+                    pointer.previous,
+                    DeploymentState.PREVIOUS,
+                    DeploymentState.RETIRED,
                 )
             )
         self._transact(items)
@@ -841,7 +839,7 @@ class LifecycleRepository:
         cleanup: Job | None = None
         if harness is not None:
             cleanup = Job(
-                id=f"cleanup-{harness.harness_id}",
+                id=f"cleanup-{agent_id}",
                 kind=JobKind.CLEANUP,
                 tenant_id=tenant_id,
                 agent_id=agent_id,

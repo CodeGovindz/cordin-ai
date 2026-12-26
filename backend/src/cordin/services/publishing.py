@@ -3,13 +3,13 @@
 Publishing is asynchronous. Every step that touches AWS is a durable job (`Job`),
 written in the same transaction as the state change that needs it:
 
-1. publish: the deployment starts `building`, with a BUILD job. The builder creates or
-   updates the agent's harness; the new version is then on the DEFAULT endpoint, and the
-   deployment waits for approval.
+1. publish: the deployment starts `building`, with a BUILD job. The builder creates the
+   deployment's own harness, and the deployment waits for approval.
 2. approval (at once, as a self-approval, when the workspace does not require it): the
-   deployment is `promoting`, with a PROMOTE job. The builder points the endpoint slot
-   that is not live at the new version, then the pointer flips.
-3. agent deletion: a CLEANUP job deletes the harness, its role and its log groups.
+   deployment is `promoting`, with a PROMOTE job. The builder checks that the harness is
+   still as built, then the pointer flips. Harnesses of deployments that are no longer
+   live, previous or candidate are deleted.
+3. agent deletion: a CLEANUP job deletes the harnesses, the role and the log groups.
 
 A `JobRunner` runs jobs. `InlineJobRunner` runs them within the request (tests, and the
 local builder). `BackgroundJobRunner` runs them on worker threads with a lease per job,
@@ -21,6 +21,7 @@ import queue
 import threading
 import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -92,6 +93,14 @@ class LeaseLostError(Exception):
 DeployedVersion = tuple[Deployment, AgentVersion]
 
 
+@dataclass(frozen=True, slots=True)
+class Retained:
+    """What the live, previous and candidate deployments of an agent still need."""
+
+    versions: frozenset[int] = frozenset()
+    deployments: frozenset[str] = frozenset()
+
+
 class Builder(Protocol):
     """Turns a version into something that runs. Every method must be safe to repeat:
     a resumed job calls it again after a crash."""
@@ -103,7 +112,6 @@ class Builder(Protocol):
         self,
         deployment: Deployment,
         version: AgentVersion,
-        harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
         *,
@@ -111,16 +119,19 @@ class Builder(Protocol):
         retained_builtins: frozenset[BuiltinTool] = frozenset(),
     ) -> tuple[Manifest, HarnessRecord | None]: ...
 
-    def promote(
-        self, deployment: Deployment, harness: HarnessRecord | None, heartbeat: Heartbeat
-    ) -> Manifest: ...
+    def promote(self, deployment: Deployment, heartbeat: Heartbeat) -> Manifest: ...
 
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None: ...
 
     def release(
-        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+        self,
+        harness: HarnessRecord | None,
+        retained: Callable[[], Retained],
+        heartbeat: Heartbeat,
     ) -> None:
-        """Remove what only versions outside `keep` needed (their tool policies)."""
+        """Remove the harnesses and tool policies nothing retained needs. `retained`
+        must be called after listing what exists: a deployment started meanwhile
+        then counts."""
         ...
 
     def drift(
@@ -153,7 +164,6 @@ class LocalBuilder:
         self,
         deployment: Deployment,
         version: AgentVersion,
-        harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
         *,
@@ -162,18 +172,19 @@ class LocalBuilder:
     ) -> tuple[Manifest, HarnessRecord | None]:
         return base_manifest(self.name, version), None
 
-    def promote(
-        self, deployment: Deployment, harness: HarnessRecord | None, heartbeat: Heartbeat
-    ) -> Manifest:
+    def promote(self, deployment: Deployment, heartbeat: Heartbeat) -> Manifest:
         if deployment.manifest is None:
             raise LookupError("promoting a deployment that was never built")
-        return deployment.manifest.model_copy(update={"endpoint": deployment.endpoint})
+        return deployment.manifest
 
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
         return None
 
     def release(
-        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+        self,
+        harness: HarnessRecord | None,
+        retained: Callable[[], Retained],
+        heartbeat: Heartbeat,
     ) -> None:
         return None
 
@@ -324,7 +335,6 @@ class PublishingService:
             manifest, record = self._builder.build(
                 deployment,
                 version,
-                existing,
                 self._retained_models(t, a),
                 heartbeat,
                 retained_user_tools=self._retained_user_tools(t, a),
@@ -358,7 +368,7 @@ class PublishingService:
             self._lifecycle.finish_job(job.id)
             return []
         try:
-            manifest = self._builder.promote(deployment, self._lifecycle.harness(t, a), heartbeat)
+            manifest = self._builder.promote(deployment, heartbeat)
         except LeaseLostError:
             raise
         except Exception:
@@ -368,24 +378,31 @@ class PublishingService:
             )
             return []
         self._lifecycle.finish_promotion(t, a, deployment.id, manifest)
-        self._release(t, a, self._lifecycle.harness(t, a), heartbeat)  # the retired version
+        self._release(t, a, self._lifecycle.harness(t, a), heartbeat)  # the retired one
         return []
 
     def _release(
         self, tenant_id: str, agent_id: str, harness: HarnessRecord | None, heartbeat: Heartbeat
     ) -> None:
-        """Remove tool policies of versions no retained deployment runs. A failure is
-        logged and left for the next build or promotion, which repeats this step: the
-        leftover policy grants only tools a retired version was approved to use."""
+        """Remove harnesses and tool policies no retained deployment runs. A failure is
+        logged and left for the next build or promotion, which repeats this step: a
+        leftover harness receives no traffic, and a leftover policy grants only tools
+        a retired version was approved to use."""
         if harness is None:
             return
+
+        def retained() -> Retained:
+            return Retained(
+                versions=self._lifecycle.retained_versions(tenant_id, agent_id),
+                deployments=self._lifecycle.retained_deployments(tenant_id, agent_id),
+            )
+
         try:
-            keep = self._lifecycle.retained_versions(tenant_id, agent_id)
-            self._builder.release(harness, keep, heartbeat)
+            self._builder.release(harness, retained, heartbeat)
         except LeaseLostError:
             raise
         except Exception:
-            logger.exception("releasing tool policies failed", extra={"agent_id": agent_id})
+            logger.exception("releasing old resources failed", extra={"agent_id": agent_id})
 
     def _submit_promotion(self, deployment_id: str) -> None:
         job = self._lifecycle.job(promote_job_id(deployment_id))

@@ -18,7 +18,7 @@ flowchart TB
         OWN["Session ownership + deployment manifests"]
     end
     COG["Cognito (federated IdPs)"] <-->|"auth code + PKCE, confidential client"| BFF
-    BFF -->|"user's Cognito JWT, server-side only"| H["Harness per agent; endpoints live / previous / candidate"]
+    BFF -->|"user's Cognito JWT, server-side only"| H["Harness per deployment, called on DEFAULT; pointer: live / previous / candidate"]
     H --> HOOK["before_tool_call Lambda: rules named by the hook -> allow/deny (ADR-0011)"]
     HOOK --> OWN
     H -->|"user identity via Cognito token exchange (R2b)"| GW["Gateway (JWT inbound) + Cedar"]
@@ -91,7 +91,7 @@ flowchart TB
 | Catalog connectors (GitHub, read-only) on a second, JWT gateway: token exchange per run, managed Consent Portal with session binding, `consent_required` events only for AgentCore's links (pointing at the portal since Task 10c2), owners turn them on, API key runs refused (ADR-0004b) | **Validated** (offline; live findings F45–F51) | Task 10b |
 | Acceptance gate 5: the initiating and consenting member are the same | **Met**: only the portal's own Connect completes a consent, for the member signed in there; a link from another member's run binds nothing (Task 10b live, evidence corrected in Task 10c2 F58) | Task 10b, 10c2 |
 | Drift classes D1–D5 and retention: runs 90 days, audit log 400 days, harness versions cannot be deleted (ADR-0005) | Accepted design | Task 6, Task 7, Task 10 |
-| One harness per agent | Accepted design | R1 |
+| One harness per deployment, never updated (replaces one per agent with named endpoints) | **Validated** (Task 9 F87-F89) | ADR-0009 |
 | Harness session pinning on Runtime V2 | **Validated** (R2a F1) | R2a experiments 3, 12 |
 | Harness JWT inbound: `allowedClients`, issuer, expiry, signature checks | **Validated** (R2a F2) | R2a experiments 5–10 |
 | Users never hold a harness-accepted token; no command/shell path in the backend; the backend's own identity is denied both command APIs; per-agent least-privilege execution roles | **Validated** (R2a F3; Task 10d F62, F63: `cordin-dev-backend-denies`). Harness tokens are pool-wide, not per workspace: the largest remaining risk (F64) | Task 5, Task 8, Task 10d, Task 15 |
@@ -102,7 +102,7 @@ flowchart TB
 | Consent Portal covers our per-user OAuth flow, both ahead of a chat and inside one | **Validated** (R2b F13, F15) | R2b browser tests |
 | Consent URL reaches the UI as a structured `consent_required` run event, not through model text | **Validated** (`tests/unit/test_user_tools.py`; live Task 10b F48) | Task 8, Task 10b |
 | BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
-| Publishing on AgentCore: pure compiler; durable BUILD/PROMOTE/CLEANUP jobs with leases and resume; versions built on DEFAULT, promoted onto the non-live slot of two (`slot_a`, `slot_b`) after approval; per-agent roles inside a CDK permissions boundary (ADR-0009) | **Validated** (offline tests; live publish, rollback and delete, findings F34-F37) | Task 9 |
+| Publishing on AgentCore: pure compiler; durable BUILD/PROMOTE/CLEANUP jobs with leases and resume; one harness per deployment, going live by a pointer flip after approval (about 4 minutes to publish, seconds to go live); per-agent roles inside a CDK permissions boundary (ADR-0009) | **Validated** (offline tests; live publish, rollback and delete, findings F34-F37) | Task 9 |
 | Acceptance gate 3: a bad v2 rolled back to v1 | **Met**: pointer flip 0.02 s, v1 answered 11.6 s after the rollback (Task 9 live) | Task 9 |
 | Acceptance gate 2: direct harness access, cross-tenant access, session replay and both command APIs blocked | **Met** (Task 10d F62, F63; `test_cross_tenant.py`); remaining risk F64 | Task 10d |
 | Acceptance gate 4: published versions stable despite connector, schema and policy edits; drift detected | **Met** (immutable targets and pins, ADR-0005; live drift F43; Task 10d review) | Task 10, 10d |

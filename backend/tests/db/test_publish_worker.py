@@ -1,10 +1,10 @@
-"""The asynchronous publish flow (Task 9, ADR-0009): endpoint slots, promotion,
+"""The asynchronous publish flow (Task 9, ADR-0009): promotion, rollback,
 failures, the background worker's resume and leases, and cleanup of deleted agents."""
 
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,17 +22,20 @@ from cordin.domain.lifecycle import (
 )
 from cordin.domain.workspaces import Role
 from cordin.repositories.agents import AgentRepository
-from cordin.repositories.lifecycle import LifecycleRepository, NoPreviousDeploymentError
+from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.services.publishing import (
     BackgroundJobRunner,
     DeployedVersion,
     Heartbeat,
     PublishingService,
+    Retained,
     base_manifest,
 )
 from tests.support.agents import make_spec
 from tests.support.dynamodb import TABLE, LocalDynamo
+
+_HARNESS_ARN = "arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/x"
 
 
 class FakeBuilder:
@@ -42,9 +45,9 @@ class FakeBuilder:
 
     def __init__(self) -> None:
         self.builds: list[int] = []
-        self.promotions: list[tuple[int, str | None]] = []
+        self.promotions: list[int] = []
         self.cleanups: list[str] = []
-        self.releases: list[frozenset[int]] = []
+        self.releases: list[Retained] = []
         self.retained_user_tools: list[bool] = []
         self.retained_builtins: list[frozenset[BuiltinTool]] = []
         self.findings: list[DriftFinding] = []
@@ -56,7 +59,6 @@ class FakeBuilder:
         self,
         deployment: Deployment,
         version: AgentVersion,
-        harness: HarnessRecord | None,
         retained_models: frozenset[str],
         heartbeat: Heartbeat,
         *,
@@ -66,41 +68,42 @@ class FakeBuilder:
         self.builds.append(version.number)
         self.retained_user_tools.append(retained_user_tools)
         self.retained_builtins.append(retained_builtins)
-        record = harness or HarnessRecord(
+        record = HarnessRecord(
             harness_name="cordin_dev_x",
-            harness_id="cordin_dev_x-AbCdE12345",
-            harness_arn="arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/x",
             role_name="r",
             role_arn="arn:aws:iam::000000000000:role/r",
         )
+        number = version.number
         manifest = base_manifest(self.name, version).model_copy(
             update={
-                "harness_id": record.harness_id,
-                "harness_arn": record.harness_arn,
-                "harness_version": str(version.number),
+                "harness_id": f"cordin_dev_x_{number}-AbCdE12345",
+                "harness_arn": f"{_HARNESS_ARN}{number}",
+                "harness_version": "1",
+                "endpoint": "DEFAULT",
             }
         )
         return manifest, record
 
-    def promote(
-        self, deployment: Deployment, harness: HarnessRecord | None, heartbeat: Heartbeat
-    ) -> Manifest:
-        self.promotions.append((deployment.version, deployment.endpoint))
+    def promote(self, deployment: Deployment, heartbeat: Heartbeat) -> Manifest:
+        self.promotions.append(deployment.version)
         self.promoting.set()
         if self.hold_promotion is not None:
             self.hold_promotion.wait(10)
         if self.fail_promotion:
-            raise RuntimeError("endpoint build failed")
+            raise RuntimeError("the harness changed")
         assert deployment.manifest is not None
-        return deployment.manifest.model_copy(update={"endpoint": deployment.endpoint})
+        return deployment.manifest
 
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
-        self.cleanups.append(harness.harness_id)
+        self.cleanups.append(harness.harness_name)
 
     def release(
-        self, harness: HarnessRecord | None, keep: frozenset[int], heartbeat: Heartbeat
+        self,
+        harness: HarnessRecord | None,
+        retained: Callable[[], Retained],
+        heartbeat: Heartbeat,
     ) -> None:
-        self.releases.append(keep)
+        self.releases.append(retained())
 
     def drift(
         self, harness: HarnessRecord | None, deployed: Sequence[DeployedVersion]
@@ -148,26 +151,27 @@ def setup(
 Setup = tuple[PublishingService, LifecycleRepository, FakeBuilder, str, str]
 
 
-def test_slots_alternate_and_previous_stays_for_rollback(setup: Setup, owner: str) -> None:
+def test_each_publish_goes_live_and_previous_stays_for_rollback(setup: Setup, owner: str) -> None:
     service, life, builder, ws, agent = setup
 
     deployments = [service.publish(ws, agent, n, actor=owner) for n in (1, 2, 3)]
 
     assert [d.state for d in deployments] == [DeploymentState.LIVE] * 3
-    assert builder.promotions == [(1, "slot_a"), (2, "slot_b"), (3, "slot_a")]
+    assert builder.promotions == [1, 2, 3]
     pointer = life.pointer(ws, agent)
     assert (pointer.live, pointer.previous) == (deployments[2].id, deployments[1].id)
-    live = life.deployment(ws, agent, deployments[2].id)
-    assert live.manifest is not None
-    assert live.manifest.endpoint == "slot_a"
+    assert life.deployment(ws, agent, deployments[0].id).state is DeploymentState.RETIRED
+    # What the builder may delete is everything outside these.
+    assert builder.releases[-1] == Retained(
+        versions=frozenset({2, 3}),
+        deployments=frozenset({deployments[1].id, deployments[2].id}),
+    )
     service.rollback(ws, agent, actor=owner)
-    assert life.pointer(ws, agent).live == deployments[1].id  # on slot_b, untouched
+    assert life.pointer(ws, agent).live == deployments[1].id
     assert life.pending_jobs() == []
 
 
-def test_promotion_releases_previous_and_blocks_rollback_until_done(
-    setup: Setup, owner: str
-) -> None:
+def test_rollback_stays_available_while_a_new_version_is_promoted(setup: Setup, owner: str) -> None:
     service, life, builder, ws, agent = setup
     first = service.publish(ws, agent, 1, actor=owner)
     second = service.publish(ws, agent, 2, actor=owner)
@@ -180,27 +184,30 @@ def test_promotion_releases_previous_and_blocks_rollback_until_done(
     try:
         assert builder.promoting.wait(10)
         pointer = life.pointer(ws, agent)
-        assert (pointer.live, pointer.previous) == (second.id, None)
-        assert life.deployment(ws, agent, first.id).state is DeploymentState.RETIRED
-        with pytest.raises(NoPreviousDeploymentError):
-            service.rollback(ws, agent, actor=owner)
+        assert (pointer.live, pointer.previous) == (second.id, first.id)
+        service.rollback(ws, agent, actor=owner)
     finally:
         builder.hold_promotion.set()
         publisher.join(10)
 
-    assert life.pointer(ws, agent).previous == second.id
+    # The new version replaces whatever was live when the promotion finished.
+    pointer = life.pointer(ws, agent)
+    assert pointer.previous == first.id
+    assert life.deployment(ws, agent, str(pointer.live)).version == 3
+    assert life.deployment(ws, agent, second.id).state is DeploymentState.RETIRED
 
 
-def test_failed_promotion_keeps_live_serving(setup: Setup, owner: str) -> None:
+def test_failed_promotion_keeps_live_and_previous(setup: Setup, owner: str) -> None:
     service, life, builder, ws, agent = setup
-    live = service.publish(ws, agent, 1, actor=owner)
+    previous = service.publish(ws, agent, 1, actor=owner)
+    live = service.publish(ws, agent, 2, actor=owner)
     builder.fail_promotion = True
 
-    failed = service.publish(ws, agent, 2, actor=owner)
+    failed = service.publish(ws, agent, 3, actor=owner)
 
     assert failed.state is DeploymentState.BUILD_FAILED
     pointer = life.pointer(ws, agent)
-    assert (pointer.live, pointer.candidate) == (live.id, None)
+    assert (pointer.live, pointer.previous, pointer.candidate) == (live.id, previous.id, None)
     assert life.deployment(ws, agent, live.id).state is DeploymentState.LIVE
     assert life.pending_jobs() == []
 
@@ -254,7 +261,7 @@ def test_deleting_a_published_agent_cleans_up_its_harness(setup: Setup, owner: s
 
     service.delete_agent(ws, agent, actor=owner, role=Role.OWNER)
 
-    assert builder.cleanups == [harness.harness_id]
+    assert builder.cleanups == [harness.harness_name]
     assert life.harness(ws, agent) is None
     assert life.pending_jobs() == []
 
@@ -275,7 +282,7 @@ def test_with_approval_the_version_waits_built_then_promotes(
 
     approved = service.approve(ws, agent, waiting.id, actor=other)
     assert approved.state is DeploymentState.LIVE
-    assert builder.promotions == [(1, "slot_a")]
+    assert builder.promotions == [1]
 
 
 def wait_for(done: Any, seconds: float = 10) -> bool:

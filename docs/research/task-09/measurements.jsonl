@@ -11,3 +11,19 @@
 {"at": "2026-12-17T17:51:27.982749+00:00", "kind": "readback", "allowed_tools_by_version": {"1": [], "2": []}, "endpoints": {"DEFAULT": "2", "slot_a": "1", "slot_b": "2"}, "role_path": "/cordin/dev/agents/", "role_has_boundary": true, "log_groups": 3, "log_retention_days": [7]}
 {"at": "2026-12-17T17:59:10.697239+00:00", "kind": "delete_agent", "seconds": 462.7}
 {"at": "2026-12-17T17:59:14.956600+00:00", "kind": "after_delete", "harness_left": false, "role": "gone", "log_groups_left": 0}
+{"at": "2026-12-26T06:43:15.276466+00:00", "kind": "t9b_published", "version": 1, "state": "live", "seconds": 241.5, "reason": null, "harnesses": {"cordin_dev_d0b62736a8112f03_0d809d97": "READY"}}
+{"at": "2026-12-26T06:43:25.626365+00:00", "kind": "t9b_live_v1", "reply": "VERSION-1", "error": null, "seconds": 9.2}
+{"at": "2026-12-26T06:47:21.268832+00:00", "kind": "t9b_published", "version": 2, "state": "awaiting_approval", "seconds": 235.3, "reason": null, "harnesses": {"cordin_dev_d0b62736a8112f03_0d809d97": "READY", "cordin_dev_d0b62736a8112f03_b38aec40": "READY"}}
+{"at": "2026-12-26T06:47:27.685567+00:00", "kind": "t9b_candidate_v2", "reply": "VERSION-2", "error": null, "seconds": 6.4}
+{"at": "2026-12-26T06:47:36.376983+00:00", "kind": "t9b_live_while_v2_waits", "reply": "VERSION-1", "error": null, "seconds": 8.7}
+{"at": "2026-12-26T06:47:38.017499+00:00", "kind": "t9b_approved", "state": "live", "seconds": 1.6}
+{"at": "2026-12-26T06:47:43.903379+00:00", "kind": "t9b_live_v2", "reply": "VERSION-2", "error": null, "seconds": 5.9}
+{"at": "2026-12-26T06:47:44.897905+00:00", "kind": "t9b_drift_clean", "findings": []}
+{"at": "2026-12-26T06:47:44.923457+00:00", "kind": "t9b_rolled_back", "seconds": 0.03}
+{"at": "2026-12-26T06:47:50.866916+00:00", "kind": "t9b_after_rollback", "reply": "VERSION-1", "error": null, "seconds": 5.9}
+{"at": "2026-12-26T06:51:47.513719+00:00", "kind": "t9b_published", "version": 3, "state": "live", "seconds": 236.3, "reason": null, "harnesses": {"cordin_dev_d0b62736a8112f03_0d809d97": "READY", "cordin_dev_d0b62736a8112f03_7320e89b": "READY", "cordin_dev_d0b62736a8112f03_b38aec40": "DELETING"}}
+{"at": "2026-12-26T06:51:54.740411+00:00", "kind": "t9b_live_v3", "reply": "VERSION-3", "error": null, "seconds": 7.2}
+{"at": "2026-12-26T06:51:55.062416+00:00", "kind": "t9b_harnesses_after_v3", "harnesses": {"cordin_dev_d0b62736a8112f03_0d809d97": "READY", "cordin_dev_d0b62736a8112f03_7320e89b": "READY", "cordin_dev_d0b62736a8112f03_b38aec40": "DELETING"}}
+{"at": "2026-12-26T06:55:34.367796+00:00", "kind": "t9b_drift_after_outside_update", "findings": [{"drift_class": "D1", "deployment_id": "dep_7320e89b2bde13b36f1195f2c826898b", "resource": "harness", "expected": "version 1", "actual": "version 2", "fixed_by_publishing": true, "blocking": false}]}
+{"at": "2026-12-26T06:55:35.424772+00:00", "kind": "t9b_log_groups", "retention": [7, 7, 7]}
+{"at": "2026-12-26T06:59:19.413494+00:00", "kind": "t9b_deleted", "seconds": 223.7, "harnesses_left": {}, "role_left": false}

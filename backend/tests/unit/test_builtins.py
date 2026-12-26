@@ -17,7 +17,6 @@ from cordin.domain.compiler import (
     create_request,
     managed_code_interpreter_arn,
     role_policy,
-    update_request,
 )
 from cordin.domain.lifecycle import spec_hash
 from cordin.domain.runtime import code_interpreter_call_micro_usd, code_interpreter_cost_micro_usd
@@ -140,9 +139,7 @@ def test_without_code_interpreter_there_is_no_interpreter_tool() -> None:
     assert request["allowedTools"] == ["todo_write"]
 
 
-def test_every_update_sends_hooks_so_an_old_hook_never_lingers() -> None:
-    """UpdateHarness replaces what it is given; a version without built-ins sends []."""
-    assert update_request(spec(), "h-1", ctx())["hooks"] == []
+def test_a_version_without_built_ins_sends_no_hook_and_no_tools() -> None:
     assert create_request(spec(), ctx())["hooks"] == []
     assert create_request(spec(), ctx())["allowedTools"] == []
 
@@ -161,7 +158,7 @@ def statements(policy: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def test_role_grants_for_built_ins_only_when_asked() -> None:
     plain = statements(
-        role_policy(region="us-east-1", account="000000000000", model_ids=["m"], harness_name="h")
+        role_policy(region="us-east-1", account="000000000000", model_ids=["m"], harness_family="h")
     )
     assert "ToolHook" not in plain
     assert "ManagedCodeInterpreter" not in plain
@@ -170,7 +167,7 @@ def test_role_grants_for_built_ins_only_when_asked() -> None:
             region="us-east-1",
             account="000000000000",
             model_ids=["m"],
-            harness_name="h",
+            harness_family="h",
             tool_hook_arn=HOOK_ARN,
             code_interpreter=True,
         )

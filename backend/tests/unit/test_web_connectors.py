@@ -221,10 +221,10 @@ def built(control: ToolControl, hosts: FakeHosts) -> tuple[Any, Any, Any, AgentV
         tools=t,
         sleep=lambda _: None,
     )
-    manifest, record = b.build(deployment(), v, None, frozenset(), noop)
-    live = deployment(manifest=manifest, endpoint="slot_a")
+    manifest, record = b.build(deployment(), v, frozenset(), noop)
+    live = deployment(manifest=manifest)
     live = live.model_copy(
-        update={"manifest": b.promote(live, record, noop), "state": DeploymentState.LIVE}
+        update={"manifest": b.promote(live, noop), "state": DeploymentState.LIVE}
     )
     return b, record, live, v
 
@@ -233,7 +233,7 @@ def test_a_web_tool_gets_an_exact_selector_and_no_drift(
     control: ToolControl, hosts: FakeHosts
 ) -> None:
     b, record, live, v = built(control, hosts)
-    stored = control.harness_versions[(record.harness_id, live.manifest.harness_version)]
+    stored = control.harnesses[str(live.manifest.harness_id)]
     assert stored["allowedTools"] == [f"@tools/{TARGET}___fetch"]
     assert b.drift(record, [(live, v)]) == []
 

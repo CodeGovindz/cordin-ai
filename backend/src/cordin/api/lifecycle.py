@@ -323,7 +323,10 @@ async def drift(agent_id: AgentId, access: Reader, request: Request) -> DriftRep
     )
     return DriftReport(
         drifted=any(f.blocking for f in findings),
-        findings=[DriftView(**f.model_dump(), blocking=f.blocking) for f in findings],
+        findings=[
+            DriftView(**f.model_dump(exclude={"fixed_by_publishing"}), blocking=f.blocking)
+            for f in findings
+        ],
     )
 
 

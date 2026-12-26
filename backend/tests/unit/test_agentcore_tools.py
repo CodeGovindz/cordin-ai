@@ -26,6 +26,7 @@ from cordin.integrations.agentcore_tools import (
     ToolBackendError,
     ToolsConfig,
 )
+from cordin.services.publishing import Retained
 from tests.unit.test_agentcore_builder import (
     CONFIG,
     NAME,
@@ -61,30 +62,8 @@ class ToolControl(FakeControl):
         self.targets: dict[str, dict[str, Any]] = {}
         self.providers: dict[str, dict[str, Any]] = {}
         self.policies: dict[str, dict[str, Any]] = {}
-        self.harness_versions: dict[tuple[str, str], dict[str, Any]] = {}
         self.target_status = "READY"
         self.target_reason: list[str] = []
-
-    # harness versions keep what each create or update set
-    def create_harness(self, **kw: Any) -> dict[str, Any]:
-        made = super().create_harness(**kw)
-        hid = made["harness"]["harnessId"]
-        self.harness_versions[(hid, "1")] = dict(kw)
-        return made
-
-    def update_harness(self, **kw: Any) -> dict[str, Any]:
-        made = super().update_harness(**kw)
-        self.harness_versions[(kw["harnessId"], made["harness"]["harnessVersion"])] = dict(kw)
-        return made
-
-    def get_harness(self, harnessId: str, harnessVersion: str | None = None) -> dict[str, Any]:  # noqa: N803
-        found = super().get_harness(harnessId)
-        if harnessVersion is not None:
-            settings = self.harness_versions.get((harnessId, harnessVersion))
-            if settings is None:
-                raise not_found()
-            found["harness"] = {**found["harness"], **settings}
-        return found
 
     # targets
     def list_gateway_targets(self, gatewayIdentifier: str, **_: Any) -> dict[str, Any]:  # noqa: N803
@@ -403,7 +382,7 @@ def test_a_version_with_tools_gets_its_policy_before_its_harness(
 ) -> None:
     iam = FakeIam()
     manifest, record = tool_builder(control, iam, FakeLogs(), secrets).build(
-        deployment(), with_tools(version(), pinned), None, frozenset(), noop
+        deployment(), with_tools(version(), pinned), frozenset(), noop
     )
 
     order = [name for name, _ in control.calls]
@@ -431,7 +410,7 @@ def test_a_version_without_tools_gets_no_policy_but_may_still_reach_the_gateway(
     """Retained versions sharing the role may have tools; Cedar denies the rest."""
     iam = FakeIam()
     manifest, _ = tool_builder(control, iam, FakeLogs(), secrets).build(
-        deployment(), version(), None, frozenset(), noop
+        deployment(), version(), frozenset(), noop
     )
     assert control.named("create_policy") == []
     assert (manifest.gateway_arn, manifest.tool_policy_id) == (None, None)
@@ -444,7 +423,7 @@ def test_a_missing_target_fails_the_build_before_anything_is_created(
     control.targets.clear()
     with pytest.raises(BuildError, match="not available"):
         tool_builder(control, FakeIam(), FakeLogs(), secrets).build(
-            deployment(), with_tools(version(), pinned), None, frozenset(), noop
+            deployment(), with_tools(version(), pinned), frozenset(), noop
         )
     assert control.named("create_policy") == control.named("create_harness") == []
 
@@ -456,15 +435,15 @@ def test_tools_without_a_gateway_fail_the_build(
         CONFIG, control=control, iam=FakeIam(), logs=FakeLogs(), bedrock=FakeBedrock()
     )
     with pytest.raises(BuildError, match="no tool gateway"):
-        b.build(deployment(), with_tools(version(), pinned), None, frozenset(), noop)
+        b.build(deployment(), with_tools(version(), pinned), frozenset(), noop)
 
 
 def test_a_rebuild_reuses_the_policy(
     control: ToolControl, secrets: FakeSecrets, pinned: list[PinnedTool]
 ) -> None:
     b = tool_builder(control, FakeIam(), FakeLogs(), secrets)
-    b.build(deployment(), with_tools(version(), pinned), None, frozenset(), noop)
-    b.build(deployment(), with_tools(version(), pinned), None, frozenset(), noop)
+    b.build(deployment(), with_tools(version(), pinned), frozenset(), noop)
+    b.build(deployment(), with_tools(version(), pinned), frozenset(), noop)
     assert len(control.named("create_policy")) == 1
     assert control.named("update_policy") == []
 
@@ -473,15 +452,16 @@ def test_release_keeps_only_retained_versions_policies(
     control: ToolControl, secrets: FakeSecrets, pinned: list[PinnedTool]
 ) -> None:
     b = tool_builder(control, FakeIam(), FakeLogs(), secrets)
-    _, record = b.build(deployment(1), with_tools(version(1), pinned), None, frozenset(), noop)
-    b.build(deployment(2), with_tools(version(2), pinned), record, frozenset(), noop)
+    _, record = b.build(deployment(1), with_tools(version(1), pinned), frozenset(), noop)
+    b.build(deployment(2), with_tools(version(2), pinned), frozenset(), noop)
     control.policies["other_agent_v1-0000000099"] = {
         "policyId": "other_agent_v1-0000000099",
         "name": "other_agent_v1",
     }
     assert record is not None
 
-    b.release(record, frozenset({2}), noop)
+    keep = Retained(versions=frozenset({2}), deployments=frozenset({deployment(2).id}))
+    b.release(record, lambda: keep, noop)
 
     assert sorted(p["name"] for p in control.policies.values()) == [f"{NAME}_v2", "other_agent_v1"]
     b.cleanup(record, noop)
@@ -496,9 +476,9 @@ def built(
 ) -> tuple[AgentCoreBuilder, Any, AgentVersion]:
     b = tool_builder(control, FakeIam(), FakeLogs(), secrets)
     v = with_tools(version(), pinned)
-    manifest, record = b.build(deployment(), v, None, frozenset(), noop)
-    live = deployment(manifest=manifest, endpoint="slot_a")
-    promoted = b.promote(live, record, noop)
+    manifest, record = b.build(deployment(), v, frozenset(), noop)
+    live = deployment(manifest=manifest)
+    promoted = b.promote(live, noop)
     live = live.model_copy(update={"manifest": promoted, "state": DeploymentState.LIVE})
     return b, (record, live), v
 
@@ -514,7 +494,8 @@ def test_drift_finds_out_of_band_changes(
     control: ToolControl, secrets: FakeSecrets, pinned: list[PinnedTool]
 ) -> None:
     b, (record, live), v = built(control, secrets, pinned)
-    control.endpoints[record.harness_id]["slot_a"]["liveVersion"] = "9"
+    hid = str(live.manifest.harness_id)
+    control.edit(hid)
     control.targets[pinned[0].target_id]["targetConfiguration"] = {
         "mcp": {"openApiSchema": {"inlinePayload": '{"changed":true}'}}
     }
@@ -522,8 +503,7 @@ def test_drift_finds_out_of_band_changes(
     control.policies[policy_id]["definition"] = {
         "cedar": {"statement": "permit(principal, action, resource);"}
     }
-    hv = (record.harness_id, live.manifest.harness_version)
-    control.harness_versions[hv]["allowedTools"] = ["*"]
+    control.harnesses[hid]["allowedTools"] = ["*"]
 
     findings = b.drift(record, [(live, v)])
 
@@ -531,13 +511,17 @@ def test_drift_finds_out_of_band_changes(
     resources = sorted(f.resource for f in findings)
     assert resources == sorted(
         [
-            "endpoint slot_a",
+            "harness",
             "harness version 1 allowed tools",
             "target r0123456789 schema",
             f"tool policy {policy_id} statement",
         ]
     )
-    assert all(f.blocking for f in findings)
+    # A new publish replaces the harness, so only the rest block it.
+    assert {f.resource for f in findings if not f.blocking} == {
+        "harness",
+        "harness version 1 allowed tools",
+    }
 
 
 def test_role_and_gateway_drift_name_resources_without_arns(
@@ -545,8 +529,7 @@ def test_role_and_gateway_drift_name_resources_without_arns(
 ) -> None:
     """Findings reach every viewer; ARNs would show Cordin's AWS account (Task 10d)."""
     b, (record, live), v = built(control, secrets, pinned)
-    hv = (record.harness_id, live.manifest.harness_version)
-    version = control.harness_versions[hv]
+    version = control.harnesses[str(live.manifest.harness_id)]
     version["executionRoleArn"] = "arn:aws:iam::000000000000:role/cordin/dev/agents/other"
     version["tools"][0]["config"]["agentCoreGateway"]["gatewayArn"] = (
         "arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/elsewhere"
@@ -569,15 +552,10 @@ def test_drift_finds_deleted_resources(
     b, (record, live), v = built(control, secrets, pinned)
     control.targets.clear()
     control.policies.clear()
-    del control.endpoints[record.harness_id]["slot_a"]
-
-    def missing_endpoint(harnessId: str, endpointName: str) -> dict[str, Any]:  # noqa: N803
-        raise not_found()
-
-    control.get_harness_endpoint = missing_endpoint  # type: ignore[method-assign]
+    control.harnesses.clear()
 
     actual = {(f.resource.split(" ")[0], f.actual) for f in b.drift(record, [(live, v)])}
-    assert actual == {("endpoint", "missing"), ("target", "missing"), ("tool", "missing")}
+    assert actual == {("harness", "missing"), ("target", "missing"), ("tool", "missing")}
 
 
 def test_a_retired_model_is_a_warning_not_a_block(
@@ -598,16 +576,19 @@ def test_a_retired_model_is_a_warning_not_a_block(
     )
 
 
-def test_a_candidate_awaiting_approval_is_not_checked_for_an_endpoint(
+def test_a_candidate_awaiting_approval_is_checked_too(
     control: ToolControl, secrets: FakeSecrets, pinned: list[PinnedTool]
 ) -> None:
     b = tool_builder(control, FakeIam(), FakeLogs(), secrets)
     v = with_tools(version(), pinned)
-    manifest, record = b.build(deployment(), v, None, frozenset(), noop)
+    manifest, record = b.build(deployment(), v, frozenset(), noop)
     waiting = deployment(manifest=manifest).model_copy(
         update={"state": DeploymentState.AWAITING_APPROVAL}
     )
+
     assert b.drift(record, [(waiting, v)]) == []
+    control.edit(str(manifest.harness_id))
+    assert [f.resource for f in b.drift(record, [(waiting, v)])] == ["harness"]
 
 
 def test_a_block_is_created_replaced_and_removed_by_name(

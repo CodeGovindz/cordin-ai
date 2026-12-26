@@ -89,6 +89,7 @@ browser ────────────────────────
 | I | Account and runtime IDs in `Baggage` reach connector APIs | **Accepted (Task 10c F55):** cannot be removed | F66 |
 | E | A built-in tool gives the model a shell or file access in the runtime VM (role credentials, R2a F3) | Only `todo_write`, `retrieve_context` and AWS's Code Interpreter are offered; exact selectors; the version's hook denies anything its rules do not list, and denies when it fails | ADR-0011; `test_tool_hook.py`; Task 11 F72, F75 |
 | E | Code Interpreter reaches the internet or an AWS role | AWS-managed interpreter only (`aws.codeinterpreter.v1`), capped by the agent boundary | Task 11 F74 |
+| T | A harness is edited outside Cordin and serves users | Drift check before every publish and on demand; promotion refuses a harness changed since it was built. **Remaining:** the edit is live until then (accepted, ADR-0009 amendment) | `test_a_harness_changed_after_the_build_is_not_promoted`; Task 9 F87 run |
 | T | Rules swapped or edited after publishing | Rules named by their SHA-256 and checked by the hook; drift compares hook names and rules | `test_rules_that_do_not_match_their_name_raise_so_the_hook_denies`, `test_missing_or_changed_rules_are_drift` |
 | D | Code Interpreter spend outruns budgets | Charged an estimate per call; one call per model step reserved | `test_builtin_metering.py` |
 

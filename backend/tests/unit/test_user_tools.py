@@ -134,7 +134,7 @@ def test_the_role_gets_the_exchange_only_when_asked() -> None:
         "region": "us-east-1",
         "account": "000000000000",
         "model_ids": ["us.amazon.nova-2-lite-v1:0"],
-        "harness_name": CTX.harness_name,
+        "harness_family": CTX.harness_name,
     }
     assert "GetResourceOauth2Token" not in json.dumps(role_policy(**args))
     policy = role_policy(**args, user_gateway=USER_GATEWAY)
@@ -142,7 +142,7 @@ def test_the_role_gets_the_exchange_only_when_asked() -> None:
     assert USER_GATEWAY.exchange_provider_arn in statements["TokenExchange"]["Resource"]
     assert "oauth2credentialprovider/*" not in json.dumps(statements["TokenExchange"])
     assert statements["TokenExchangeSecret"]["Resource"] == USER_GATEWAY.exchange_secret_arn
-    assert f"harness_{CTX.harness_name}-*" in json.dumps(statements["TokenExchange"])
+    assert f"harness_{CTX.harness_name}*" in json.dumps(statements["TokenExchange"])
 
 
 # ----------------------------------------------------------------- consent links
@@ -327,9 +327,7 @@ def test_a_version_with_github_gets_the_exchange_but_no_cedar_policy() -> None:
     control, iam = ToolControl(), FakeIam()
     v = github_version(control)
 
-    manifest, _ = builder_with_user_tools(control, iam).build(
-        deployment(), v, None, frozenset(), noop
-    )
+    manifest, _ = builder_with_user_tools(control, iam).build(deployment(), v, frozenset(), noop)
 
     [create] = control.named("create_harness")
     assert [e["name"] for e in create["tools"]] == ["user"]
@@ -344,9 +342,9 @@ def test_a_version_without_github_keeps_the_exchange_while_one_is_retained() -> 
     control, iam = ToolControl(), FakeIam()
     b = builder_with_user_tools(control, iam)
 
-    b.build(deployment(), version(), None, frozenset(), noop, retained_user_tools=True)
+    b.build(deployment(), version(), frozenset(), noop, retained_user_tools=True)
     with_retained = json.dumps(iam.policies)
-    b.build(deployment(), version(), None, frozenset(), noop, retained_user_tools=False)
+    b.build(deployment(), version(), frozenset(), noop, retained_user_tools=False)
 
     assert "TokenExchange" in with_retained
     assert "TokenExchange" not in json.dumps(iam.policies)
@@ -359,17 +357,17 @@ def test_github_without_the_user_gateway_fails_the_build() -> None:
         CONFIG, control=control, iam=FakeIam(), logs=FakeLogs(), bedrock=FakeBedrock()
     )
     with pytest.raises(BuildError, match="per-user tool gateway"):
-        b.build(deployment(), v, None, frozenset(), noop)
+        b.build(deployment(), v, frozenset(), noop)
 
 
 def test_drift_checks_the_catalog_target_and_both_gateways() -> None:
     control = ToolControl()
     v = github_version(control)
     b = builder_with_user_tools(control, FakeIam())
-    manifest, record = b.build(deployment(), v, None, frozenset(), noop)
-    live = deployment(manifest=manifest, endpoint="slot_a")
+    manifest, record = b.build(deployment(), v, frozenset(), noop)
+    live = deployment(manifest=manifest)
     live = live.model_copy(
-        update={"manifest": b.promote(live, record, noop), "state": DeploymentState.LIVE}
+        update={"manifest": b.promote(live, noop), "state": DeploymentState.LIVE}
     )
     assert record is not None
     assert b.drift(record, [(live, v)]) == []
@@ -377,7 +375,7 @@ def test_drift_checks_the_catalog_target_and_both_gateways() -> None:
     control.targets[v.tools[0].target_id]["targetConfiguration"] = {
         "mcp": {"openApiSchema": {"inlinePayload": "{}"}}
     }
-    control.harness_versions[(record.harness_id, str(manifest.harness_version))]["tools"] = []
+    control.harnesses[str(manifest.harness_id)]["tools"] = []
 
     resources = sorted(f.resource for f in b.drift(record, [(live, v)]))
     assert resources == ["harness version 1 tools", "target githubv2 schema"]

@@ -15,7 +15,6 @@ from cordin.domain.compiler import (
     tool_policy_name,
     tool_policy_statement,
     tool_selectors,
-    update_request,
 )
 from cordin.domain.lifecycle import PinnedTool
 from tests.unit.test_compiler import CTX, spec
@@ -61,11 +60,6 @@ def test_tools_become_one_gateway_entry_and_exact_selectors() -> None:
     assert not any("*" in s for s in request["allowedTools"])
 
 
-def test_an_update_without_tools_removes_the_gateway() -> None:
-    request = update_request(spec(), "h-AbCdE12345", WITH_GATEWAY, [])
-    assert (request["tools"], request["allowedTools"]) == ([], [])
-
-
 def test_tools_need_the_gateway() -> None:
     with pytest.raises(ValueError, match="gateway"):
         create_request(spec(), CTX, TOOLS)
@@ -76,7 +70,7 @@ def test_the_role_may_call_the_gateway_only_when_one_is_configured() -> None:
         "region": "us-east-1",
         "account": "000000000000",
         "model_ids": ["us.amazon.nova-2-lite-v1:0"],
-        "harness_name": CTX.harness_name,
+        "harness_family": CTX.harness_name,
     }
     without = json.dumps(role_policy(**args))  # type: ignore[arg-type]
     with_gateway = role_policy(**args, gateway_arn=GATEWAY)  # type: ignore[arg-type]

@@ -1,6 +1,7 @@
 # ADR-0009: The compiler and publishing to AgentCore
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended 2026-12-26 (below): one harness per deployment
+  replaces the endpoint slots.
 - **Date:** 2026-12-17
 - **Evidence level:** Validated (`tests/unit/test_compiler.py`,
   `test_agentcore_builder.py`, `tests/db/test_publish_worker.py`,
@@ -109,3 +110,43 @@ instant, and never give an agent more than its own model and logs. The account a
 `uv run pytest tests/unit/test_compiler.py tests/unit/test_agentcore_builder.py
 tests/db/test_publish_worker.py tests/db/test_invoke_harness.py`; live:
 `uv run python spikes/t9_publish.py run` (cents; leaves nothing behind).
+
+## Amendment (2026-12-26): one harness per deployment
+
+**Why.** A publish took about 8 minutes: a harness build, then an endpoint build of the
+same version. AWS builds each named endpoint separately, even for a version `DEFAULT`
+already serves, and a harness offers no faster platform version (F87).
+
+**Decision** (replaces decisions 2, 6, 7 and 8 and part of 3):
+
+1. **Each deployment gets its own harness, never updated,** and Cordin calls its
+   `DEFAULT` endpoint. The name is `cordin_<stage>_<16 hex of the agent>_<8 hex of the
+   deployment>`, so a resumed build finds it. The role stays one per agent.
+2. **Going live changes nothing in AWS.** Promotion checks that the harness is `READY`
+   and still the version that was built and approved, then the pointer flips. `previous`
+   stays until then, so rollback works throughout.
+3. **Harnesses that are not live, previous or candidate are deleted** before each build
+   and after each promotion, without waiting. The harnesses are listed before the pointer
+   is read, so one created meanwhile is never deleted. A build that fails deletes its
+   harness.
+4. **Drift:** any later version of a deployment's harness was made outside Cordin. A
+   changed or deleted harness is reported (D1) but does not block publishing, because
+   publishing replaces it and nothing else can undo it. Other D1 findings still block.
+5. **Deleting an agent** deletes its harnesses, the role and the log groups.
+
+**Accepted trade-offs:**
+
+- An `UpdateHarness` from outside Cordin now reaches users, until someone runs the drift
+  check or publishes. Before, the live endpoint stayed on its pinned version. Cordin
+  never calls it.
+- An agent holds up to two harnesses, three while a version waits for approval, so the
+  account's 100 harnesses serve about 50 published agents.
+
+**Alternatives.** Keeping the endpoint slots (8 minutes). Two harnesses per agent
+updated in turn (rollback lost while a version waits for review, decision 2's old reason).
+Running our own container on Runtime V1 (ready in seconds, but it replaces the harness).
+
+**Evidence:** `findings-9.md` F87–F89; `test_agentcore_builder.py`,
+`test_publish_worker.py`, `test_invoke_harness.py`; live:
+`uv run python spikes/t9b_publish.py run`. `spikes/t9_publish.py`, `t10_tools.py` and
+`t10c_policies.py` were written for the endpoint slots and no longer run.

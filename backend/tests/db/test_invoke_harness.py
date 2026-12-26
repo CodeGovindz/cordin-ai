@@ -24,7 +24,8 @@ from tests.support.dynamodb import LocalDynamo
 if TYPE_CHECKING:
     from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
 
-HARNESS_ARN = "arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/x"  # FakeBuilder's
+# FakeBuilder gives each version its own harness.
+HARNESS_ARN = "arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/x"
 
 
 class FakeHarnessRunner:
@@ -90,7 +91,7 @@ def published(owner: SignedIn, versions: int = 1) -> tuple[str, list[dict[str, A
     return agent_id, deployments
 
 
-def test_member_invoke_runs_on_the_live_slot_with_their_token(
+def test_member_invoke_runs_on_the_live_harness_with_their_token(
     owner: SignedIn, seen: list[tuple[HarnessTarget, str]]
 ) -> None:
     agent_id, [deployment] = published(owner)
@@ -98,8 +99,7 @@ def test_member_invoke_runs_on_the_live_slot_with_their_token(
     body = owner.client.post(f"/v1/agents/{agent_id}/invoke", json={"message": "hi"}).json()
 
     [(target, token)] = seen
-    assert target.endpoint == "slot_a"
-    assert target.harness_arn == HARNESS_ARN
+    assert (target.endpoint, target.harness_arn) == ("DEFAULT", f"{HARNESS_ARN}1")
     assert token.count(".") == 2  # the member's own Cognito access token (a JWT)
     assert body["text"] == "from the harness"
     # 605 for the tokens plus 5 s of runtime at 128 micro-USD a second.
@@ -108,7 +108,7 @@ def test_member_invoke_runs_on_the_live_slot_with_their_token(
     assert run["deployment_id"] == deployment["id"]
 
 
-def test_rollback_moves_invoke_to_the_previous_slot(
+def test_rollback_moves_invoke_to_the_previous_harness(
     owner: SignedIn, seen: list[tuple[HarnessTarget, str]]
 ) -> None:
     agent_id, _ = published(owner, versions=2)
@@ -116,7 +116,7 @@ def test_rollback_moves_invoke_to_the_previous_slot(
     owner.client.post(f"/v1/agents/{agent_id}/rollback")
     owner.client.post(f"/v1/agents/{agent_id}/invoke", json={"message": "hi"})
 
-    assert [t.endpoint for t, _ in seen] == ["slot_b", "slot_a"]
+    assert [t.harness_arn for t, _ in seen] == [f"{HARNESS_ARN}2", f"{HARNESS_ARN}1"]
 
 
 def test_api_key_invoke_uses_the_machine_token(
@@ -157,7 +157,7 @@ def events(resp: Any) -> list[str]:
     ]
 
 
-def test_a_candidate_awaiting_approval_is_tested_on_default(
+def test_a_candidate_awaiting_approval_is_tested_on_its_own_harness(
     owner: SignedIn, app: FastAPI, cognito: FakeCognito, seen: list[tuple[HarnessTarget, str]]
 ) -> None:
     agent_id, [first] = published(owner)
@@ -173,7 +173,7 @@ def test_a_candidate_awaiting_approval_is_tested_on_default(
     assert resp.status_code == 200, resp.text
     assert events(resp)[-1] == "done"
     [(target, token)] = seen
-    assert (target.endpoint, target.harness_arn) == ("DEFAULT", HARNESS_ARN)
+    assert (target.endpoint, target.harness_arn) == ("DEFAULT", f"{HARNESS_ARN}2")
     assert token.count(".") == 2
     runs = [line for line in resp.text.splitlines() if '"run_started"' in line]
     assert '"version":2' in runs[0]
@@ -219,7 +219,7 @@ def test_drift_blocks_publishing(owner: SignedIn, app: FastAPI) -> None:
         DriftFinding(
             drift_class=DriftClass.OUT_OF_BAND,
             deployment_id=live["id"],
-            resource="endpoint slot_a",
+            resource="target r0123456789",
             expected="version 1",
             actual="version 9",
         )
@@ -230,10 +230,36 @@ def test_drift_blocks_publishing(owner: SignedIn, app: FastAPI) -> None:
     resp = owner.client.post(f"/v1/agents/{agent_id}/deployments", json={"version": 2})
 
     assert report["drifted"] is True
-    assert report["findings"][0]["resource"] == "endpoint slot_a"
+    assert report["findings"][0]["resource"] == "target r0123456789"
     assert report["findings"][0]["blocking"] is True
     assert (resp.status_code, resp.json()["error"]["code"]) == (409, "drift_detected")
-    assert "endpoint slot_a" in resp.json()["error"]["message"]
+    assert "target r0123456789" in resp.json()["error"]["message"]
+
+
+def test_a_changed_harness_is_reported_but_publishing_replaces_it(
+    owner: SignedIn, app: FastAPI
+) -> None:
+    agent_id, [live] = published(owner)
+    builder: FakeBuilder = app.state.publishing.builder
+    builder.findings = [
+        DriftFinding(
+            drift_class=DriftClass.OUT_OF_BAND,
+            deployment_id=live["id"],
+            resource="harness",
+            expected="version 1",
+            actual="version 2",
+            fixed_by_publishing=True,
+        )
+    ]
+    report = owner.client.get(f"/v1/agents/{agent_id}/drift").json()
+    snapshot(owner, agent_id)
+
+    deployment = publish(owner, agent_id, 2)
+
+    assert report["drifted"] is False  # nothing blocks publishing
+    assert report["findings"][0]["blocking"] is False
+    assert "fixed_by_publishing" not in report["findings"][0]
+    assert deployment["state"] == "live"
 
 
 def test_a_model_warning_does_not_block_publishing(owner: SignedIn, app: FastAPI) -> None:
@@ -260,13 +286,14 @@ def test_releases_follow_builds_and_promotions(owner: SignedIn, app: FastAPI) ->
     builder: FakeBuilder = app.state.publishing.builder
     # Before each build (once the agent has a harness) and after each promotion: what
     # live, previous and the candidate run at that moment.
-    assert builder.releases == [
+    assert [r.versions for r in builder.releases] == [
         frozenset({1}),
         frozenset({1, 2}),
         frozenset({1, 2}),
         frozenset({1, 2, 3}),
         frozenset({2, 3}),
     ]
+    assert len(builder.releases[-1].deployments) == 2  # live and previous
 
 
 def test_deployments_never_show_aws_arns_or_the_account(owner: SignedIn) -> None:
@@ -278,4 +305,4 @@ def test_deployments_never_show_aws_arns_or_the_account(owner: SignedIn) -> None
         assert resp.status_code == 200, resp.text
         assert "arn:aws" not in resp.text
         assert "000000000000" not in resp.text
-    assert one.json()["manifest"]["harness_id"] == "cordin_dev_x-AbCdE12345"
+    assert one.json()["manifest"]["harness_id"] == "cordin_dev_x_1-AbCdE12345"

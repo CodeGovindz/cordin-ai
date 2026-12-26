@@ -11,14 +11,15 @@ from cordin.domain.lifecycle import (
     AgentVersion,
     Deployment,
     DeploymentState,
-    HarnessRecord,
     spec_hash,
 )
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig, BuildError
+from cordin.services.publishing import Retained
 from tests.support.agents import make_spec
 
 AGENT = "agt_" + "ab" * 16
-NAME = "cordin_dev_" + "ab" * 12
+NAME = "cordin_dev_" + "ab" * 12  # the agent's name
+FAMILY = "cordin_dev_" + "ab" * 8 + "_"  # its harnesses' names start with this
 CONFIG = BuilderConfig(
     region="us-east-1",
     account="000000000000",
@@ -38,11 +39,11 @@ def not_found(code: str = "ResourceNotFoundException") -> ClientError:
 
 
 class FakeControl:
-    """Harnesses and endpoints that are READY on the next read."""
+    """Harnesses that are READY on the next read, with the settings they were created
+    with."""
 
     def __init__(self) -> None:
         self.harnesses: dict[str, dict[str, Any]] = {}
-        self.endpoints: dict[str, dict[str, dict[str, Any]]] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail_next_create: str | None = None
         self.reject_creates = 0
@@ -60,6 +61,7 @@ class FakeControl:
         failed = self.fail_next_create
         self.fail_next_create = None
         self.harnesses[hid] = {
+            **kw,
             "harnessId": hid,
             "harnessName": kw["harnessName"],
             "arn": f"arn:aws:bedrock-agentcore:us-east-1:000000000000:harness/{hid}",
@@ -67,14 +69,12 @@ class FakeControl:
             "failureReason": failed,
             "harnessVersion": "1",
         }
-        self.endpoints[hid] = {"DEFAULT": {"endpointName": "DEFAULT", "status": "READY"}}
         return {"harness": dict(self.harnesses[hid])}
 
-    def update_harness(self, **kw: Any) -> dict[str, Any]:
-        self.calls.append(("update_harness", kw))
-        h = self.harnesses[kw["harnessId"]]
+    def edit(self, harness_id: str) -> None:
+        """An UpdateHarness from outside Cordin: a new version, now on DEFAULT."""
+        h = self.harnesses[harness_id]
         h["harnessVersion"] = str(int(h["harnessVersion"]) + 1)
-        return {"harness": dict(h)}
 
     def get_harness(self, harnessId: str) -> dict[str, Any]:  # noqa: N803
         if harnessId not in self.harnesses:
@@ -86,32 +86,9 @@ class FakeControl:
 
     def delete_harness(self, harnessId: str) -> dict[str, Any]:  # noqa: N803
         self.calls.append(("delete_harness", {"harnessId": harnessId}))
+        if self.harnesses.get(harnessId, {}).get("status") == "CREATING":
+            raise not_found("ConflictException")
         self.harnesses.pop(harnessId, None)
-        return {}
-
-    def list_harness_endpoints(self, harnessId: str) -> dict[str, Any]:  # noqa: N803
-        return {"endpoints": list(self.endpoints.get(harnessId, {}).values())}
-
-    def create_harness_endpoint(self, **kw: Any) -> dict[str, Any]:
-        self.calls.append(("create_harness_endpoint", kw))
-        self.endpoints[kw["harnessId"]][kw["endpointName"]] = {
-            "endpointName": kw["endpointName"],
-            "status": "READY",
-            "liveVersion": kw["targetVersion"],
-        }
-        return {"endpoint": {}}
-
-    def update_harness_endpoint(self, **kw: Any) -> dict[str, Any]:
-        self.calls.append(("update_harness_endpoint", kw))
-        self.endpoints[kw["harnessId"]][kw["endpointName"]]["liveVersion"] = kw["targetVersion"]
-        return {"endpoint": {}}
-
-    def get_harness_endpoint(self, harnessId: str, endpointName: str) -> dict[str, Any]:  # noqa: N803
-        return {"endpoint": dict(self.endpoints[harnessId][endpointName])}
-
-    def delete_harness_endpoint(self, harnessId: str, endpointName: str) -> dict[str, Any]:  # noqa: N803
-        self.calls.append(("delete_harness_endpoint", {"endpointName": endpointName}))
-        del self.endpoints[harnessId][endpointName]
         return {}
 
     def named(self, op: str) -> list[dict[str, Any]]:
@@ -206,7 +183,7 @@ def version(number: int = 1, instructions: str = "Be brief.") -> AgentVersion:
 
 def deployment(n: int = 1, **extra: Any) -> Deployment:
     return Deployment(
-        id=f"dep_{n:032x}",
+        id=f"dep_{n:08x}{0:024x}",  # harness names use the first 8 hex
         tenant_id="ws-x",
         agent_id=AGENT,
         version=n,
@@ -225,60 +202,63 @@ def test_first_build_creates_a_bounded_role_and_the_harness(
     aws: tuple[FakeControl, FakeIam, FakeLogs],
 ) -> None:
     control, iam, logs = aws
-    logs.groups[f"/aws/bedrock-agentcore/runtimes/harness_{NAME}-AbCdE00001-DEFAULT"] = None
+    group = f"/aws/bedrock-agentcore/runtimes/harness_{FAMILY}00000001-AbCdE00001-DEFAULT"
+    logs.groups[group] = None
 
-    manifest, record = builder(aws).build(deployment(), version(), None, frozenset(), noop)
+    manifest, record = builder(aws).build(deployment(), version(), frozenset(), noop)
 
     role = iam.roles[f"cordin-dev-agent-{'ab' * 12}"]
     assert role["PermissionsBoundary"] == CONFIG.boundary_arn
     assert role["Path"] == "/cordin/dev/agents/"
     [create] = control.named("create_harness")
-    assert create["harnessName"] == NAME
+    assert create["harnessName"] == f"{FAMILY}00000001"
     assert create["executionRoleArn"] == role["Arn"]
     assert create["allowedTools"] == []
     assert create["clientToken"].startswith("dep-")
+    assert f"harness_{FAMILY}*" in json.dumps(iam.policies[role["RoleName"]])
     assert record is not None
     assert (record.harness_name, record.role_arn) == (NAME, role["Arn"])
     assert (manifest.builder, manifest.harness_version) == ("agentcore_harness", "1")
-    assert manifest.harness_arn == record.harness_arn
+    assert manifest.harness_id in control.harnesses
+    assert manifest.harness_arn == control.harnesses[str(manifest.harness_id)]["arn"]
+    assert manifest.endpoint == "DEFAULT"
     assert manifest.model_lifecycle == "ACTIVE"
     assert manifest.request_sha256 is not None
     assert set(logs.groups.values()) == {7}
 
 
-def test_next_build_updates_the_harness_and_keeps_retained_models(
+def test_each_deployment_gets_its_own_harness_and_keeps_retained_models(
     aws: tuple[FakeControl, FakeIam, FakeLogs],
 ) -> None:
     control, iam, _ = aws
-    _, record = builder(aws).build(deployment(1), version(1), None, frozenset(), noop)
+    first, record = builder(aws).build(deployment(1), version(1), frozenset(), noop)
     assert record is not None
+    before = dict(control.harnesses[str(first.harness_id)])
 
-    manifest, again = builder(aws).build(
-        deployment(2), version(2), record, frozenset({"us.amazon.nova-micro-v1:0"}), noop
+    second, again = builder(aws).build(
+        deployment(2), version(2), frozenset({"us.amazon.nova-micro-v1:0"}), noop
     )
 
-    assert len(control.named("create_harness")) == 1
-    [update] = control.named("update_harness")
-    assert update["harnessId"] == record.harness_id
-    assert update["allowedTools"] == []
-    assert manifest.harness_version == "2"
+    names = [c["harnessName"] for c in control.named("create_harness")]
+    assert names == [f"{FAMILY}00000001", f"{FAMILY}00000002"]
+    assert second.harness_id != first.harness_id
+    assert control.harnesses[str(first.harness_id)] == before  # never updated
     assert again == record
     models = json.dumps(iam.policies[record.role_name])
     assert "nova-micro" in models
     assert "nova-2-lite" in models
 
 
-def test_a_resumed_build_finds_the_harness_by_name(
+def test_a_resumed_build_finds_its_harness_by_name(
     aws: tuple[FakeControl, FakeIam, FakeLogs],
 ) -> None:
     control, _, _ = aws
-    builder(aws).build(deployment(1), version(1), None, frozenset(), noop)
+    first, _ = builder(aws).build(deployment(), version(), frozenset(), noop)
 
-    _, record = builder(aws).build(deployment(2), version(2), None, frozenset(), noop)
+    again, _ = builder(aws).build(deployment(), version(), frozenset(), noop)
 
     assert len(control.named("create_harness")) == 1
-    assert len(control.named("update_harness")) == 1
-    assert record is not None
+    assert again.harness_id == first.harness_id
 
 
 def test_role_validation_failure_is_retried_after_deleting_the_failed_harness(
@@ -287,7 +267,7 @@ def test_role_validation_failure_is_retried_after_deleting_the_failed_harness(
     control, _, _ = aws
     control.fail_next_create = "Role validation failed for 'arn:...'"
 
-    manifest, _ = builder(aws).build(deployment(), version(), None, frozenset(), noop)
+    manifest, _ = builder(aws).build(deployment(), version(), frozenset(), noop)
 
     creates = control.named("create_harness")
     assert len(creates) == 2
@@ -303,7 +283,7 @@ def test_an_immediate_role_rejection_is_retried_too(
     control, _, _ = aws
     control.reject_creates = 2
 
-    manifest, _ = builder(aws).build(deployment(), version(), None, frozenset(), noop)
+    manifest, _ = builder(aws).build(deployment(), version(), frozenset(), noop)
 
     assert len(control.named("create_harness")) == 3
     assert manifest.harness_version == "1"
@@ -316,7 +296,7 @@ def test_role_rejections_stop_after_the_retries(
     control.reject_creates = 99
 
     with pytest.raises(ClientError):
-        builder(aws).build(deployment(), version(), None, frozenset(), noop)
+        builder(aws).build(deployment(), version(), frozenset(), noop)
     assert len(control.named("create_harness")) == 5
 
 
@@ -327,7 +307,7 @@ def test_other_validation_errors_are_not_retried(
     control.reject_creates, control.reject_message = 1, "maxTokens must be at least 1"
 
     with pytest.raises(ClientError):
-        builder(aws).build(deployment(), version(), None, frozenset(), noop)
+        builder(aws).build(deployment(), version(), frozenset(), noop)
     assert len(control.named("create_harness")) == 1
 
 
@@ -336,52 +316,119 @@ def test_other_build_failures_end_the_build(aws: tuple[FakeControl, FakeIam, Fak
     control.fail_next_create = "Invalid model configuration"
 
     with pytest.raises(BuildError, match="Invalid model configuration"):
-        builder(aws).build(deployment(), version(), None, frozenset(), noop)
+        builder(aws).build(deployment(), version(), frozenset(), noop)
     assert len(control.named("create_harness")) == 1
+    assert control.harnesses == {}  # nothing left to use up the harness quota
 
 
-def test_promotion_creates_then_updates_the_slot(
+def test_promotion_only_checks_that_the_harness_is_as_built(
     aws: tuple[FakeControl, FakeIam, FakeLogs],
 ) -> None:
     control, _, _ = aws
-    manifest, record = builder(aws).build(deployment(1), version(1), None, frozenset(), noop)
-    first = deployment(1, manifest=manifest, endpoint="slot_a")
+    manifest, _ = builder(aws).build(deployment(), version(), frozenset(), noop)
+    calls = len(control.calls)
 
-    promoted = builder(aws).promote(first, record, noop)
-    m2, _ = builder(aws).build(deployment(2), version(2), record, frozenset(), noop)
-    builder(aws).promote(deployment(2, manifest=m2, endpoint="slot_a"), record, noop)
+    promoted = builder(aws).promote(deployment(manifest=manifest), noop)
 
-    assert promoted.endpoint == "slot_a"
-    [created] = control.named("create_harness_endpoint")
-    assert (created["endpointName"], created["targetVersion"]) == ("slot_a", "1")
-    [updated] = control.named("update_harness_endpoint")
-    assert (updated["endpointName"], updated["targetVersion"]) == ("slot_a", "2")
-    assert record is not None
-    assert control.endpoints[record.harness_id]["slot_a"]["liveVersion"] == "2"
+    assert promoted == manifest
+    assert len(control.calls) == calls  # nothing is built or changed in AWS
+
+
+@pytest.mark.parametrize("change", ["edited", "updating", "deleted"])
+def test_a_harness_changed_after_the_build_is_not_promoted(
+    aws: tuple[FakeControl, FakeIam, FakeLogs], change: str
+) -> None:
+    """DEFAULT serves the newest version, so what was approved must still be it."""
+    control, _, _ = aws
+    manifest, _ = builder(aws).build(deployment(), version(), frozenset(), noop)
+    hid = str(manifest.harness_id)
+    if change == "edited":
+        control.edit(hid)
+    elif change == "updating":
+        control.harnesses[hid]["status"] = "UPDATING"
+    else:
+        del control.harnesses[hid]
+
+    with pytest.raises(BuildError, match="after it was built"):
+        builder(aws).promote(deployment(manifest=manifest), noop)
+
+
+def test_promote_without_a_built_harness_fails(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    with pytest.raises(BuildError):
+        builder(aws).promote(deployment(), noop)
+
+
+def names(control: FakeControl) -> list[str]:
+    return sorted(str(h["harnessName"]).removeprefix(FAMILY) for h in control.harnesses.values())
+
+
+def test_release_deletes_the_harnesses_nothing_retained_uses(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    control, _, _ = aws
+    b = builder(aws)
+    for n in (1, 2, 3):
+        _, record = b.build(deployment(n), version(n), frozenset(), noop)
+    control.create_harness(harnessName="cordin_dev_" + "cd" * 8 + "_00000001")  # another agent
+    keep = Retained(deployments=frozenset({deployment(2).id, deployment(3).id}))
+
+    b.release(record, lambda: keep, noop)
+
+    assert names(control) == ["00000002", "00000003", "cordin_dev_" + "cd" * 8 + "_00000001"]
+
+
+def test_release_never_deletes_a_harness_created_after_it_listed_them(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    """A new deployment can start while release runs: what is retained is read after
+    the harnesses are listed, and only listed ones are deleted."""
+    control, _, _ = aws
+    b = builder(aws)
+    _, record = b.build(deployment(1), version(1), frozenset(), noop)
+
+    def retained() -> Retained:
+        b.build(deployment(2), version(2), frozenset(), noop)
+        return Retained()
+
+    b.release(record, retained, noop)
+
+    assert names(control) == ["00000002"]
+
+
+def test_release_leaves_a_harness_still_being_created_or_deleted(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    control, _, _ = aws
+    b = builder(aws)
+    creating, record = b.build(deployment(1), version(1), frozenset(), noop)
+    deleting, _ = b.build(deployment(2), version(2), frozenset(), noop)
+    control.harnesses[str(creating.harness_id)]["status"] = "CREATING"
+    control.harnesses[str(deleting.harness_id)]["status"] = "DELETING"
+
+    b.release(record, Retained, noop)
+
+    assert names(control) == ["00000001", "00000002"]
+    assert [c["harnessId"] for c in control.named("delete_harness")] == [creating.harness_id]
 
 
 def test_cleanup_deletes_everything_and_is_safe_to_repeat(
     aws: tuple[FakeControl, FakeIam, FakeLogs],
 ) -> None:
     control, iam, logs = aws
-    manifest, record = builder(aws).build(deployment(), version(), None, frozenset(), noop)
+    b = builder(aws)
+    b.build(deployment(1), version(1), frozenset(), noop)
+    _, record = b.build(deployment(2), version(2), frozenset(), noop)
     assert record is not None
-    builder(aws).promote(deployment(manifest=manifest, endpoint="slot_a"), record, noop)
-    logs.groups[f"/aws/bedrock-agentcore/runtimes/harness_{NAME}-AbCdE00001-slot_a"] = 7
+    for n in (1, 2, 9):  # 9: a harness already retired, whose logs stayed
+        name = f"/aws/bedrock-agentcore/runtimes/harness_{FAMILY}{n:08x}-AbCdE-DEFAULT"
+        logs.groups[name] = 7
 
-    builder(aws).cleanup(record, noop)
-    builder(aws).cleanup(record, noop)  # a resumed cleanup finds nothing left
+    b.cleanup(record, noop)
+    b.cleanup(record, noop)  # a resumed cleanup finds nothing left
 
     assert control.harnesses == {}
-    assert [c["endpointName"] for c in control.named("delete_harness_endpoint")] == ["slot_a"]
     assert iam.roles == {}
     assert iam.policies == {}
     assert logs.groups == {}
-
-
-def test_promote_without_a_built_version_fails(aws: tuple[FakeControl, FakeIam, FakeLogs]) -> None:
-    record = HarnessRecord(
-        harness_name=NAME, harness_id="h", harness_arn="a", role_name="r", role_arn="ra"
-    )
-    with pytest.raises(BuildError):
-        builder(aws).promote(deployment(endpoint="slot_a"), record, noop)

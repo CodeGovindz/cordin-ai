@@ -62,14 +62,10 @@ class DeploymentState(StrEnum):
 IN_PROGRESS: Final = frozenset(
     {DeploymentState.BUILDING, DeploymentState.AWAITING_APPROVAL, DeploymentState.PROMOTING}
 )
-# The account allows DEFAULT plus two named endpoints per agent (R1; quota L-9B442722 is
-# 3 including DEFAULT). Live and previous take one slot each; a new version is built on
-# DEFAULT and, once approved, onto the slot that is not live (ADR-0009).
-ENDPOINT_SLOTS: Final = ("slot_a", "slot_b")
-
-
-def spare_slot(live_slot: str | None) -> str:
-    return ENDPOINT_SLOTS[1] if live_slot == ENDPOINT_SLOTS[0] else ENDPOINT_SLOTS[0]
+# Each deployment gets its own harness, never updated, and is called on the harness's
+# DEFAULT endpoint, so publishing costs one AWS build and going live costs none
+# (ADR-0009, amendment).
+DEFAULT_ENDPOINT: Final = "DEFAULT"
 
 
 def build_job_id(deployment_id: str) -> str:
@@ -81,9 +77,9 @@ def promote_job_id(deployment_id: str) -> str:
 
 
 class JobKind(StrEnum):
-    BUILD = "build"  # create or update the harness; then await approval
-    PROMOTE = "promote"  # point the deployment's slot at its version; then go live
-    CLEANUP = "cleanup"  # delete a deleted agent's harness, role and log groups
+    BUILD = "build"  # create the deployment's harness; then await approval
+    PROMOTE = "promote"  # check the harness is as built; then go live
+    CLEANUP = "cleanup"  # delete a deleted agent's harnesses, role and log groups
 
 
 class _Frozen(BaseModel):
@@ -148,7 +144,7 @@ class Manifest(_Frozen):
     harness_id: str | None = None
     harness_arn: str | None = None
     harness_version: str | None = None
-    endpoint: str | None = None  # the deployment's slot, set when it is promoted
+    endpoint: str | None = None  # the harness endpoint to call: DEFAULT
     request_sha256: str | None = None
     model_lifecycle: str | None = None
     execution_role_arn: str | None = None
@@ -175,16 +171,15 @@ class Deployment(_Frozen):
     self_approved: bool = False
     decided_at: datetime | None = None
     reason: str | None = Field(default=None, max_length=500)
-    endpoint: str | None = None  # slot chosen at approval
     live_at: datetime | None = None
 
 
 class HarnessRecord(_Frozen):
-    """The agent's AWS resources, created at its first publish (one harness per agent)."""
+    """What all of an agent's deployments share, created at its first publish: the name
+    its harnesses and tool policies start from, and its execution role. Each
+    deployment's own harness is in its manifest."""
 
     harness_name: str
-    harness_id: str
-    harness_arn: str
     role_name: str
     role_arn: str
 

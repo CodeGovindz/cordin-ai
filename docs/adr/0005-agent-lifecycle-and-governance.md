@@ -31,8 +31,8 @@ workspace starts with one owner (Task 5d).
   It is `active`, or `archived` once a dependency it pins has been deleted. An archived
   version can only be copied into a new draft.
 - **Deployment**: one AWS build of one version, with its manifest.
-  `building` → `awaiting_approval` (ready on `DEFAULT`) → `promoting` (Task 9, ADR-0009:
-  built onto its endpoint slot after approval) → `live` → `previous` →
+  `building` → `awaiting_approval` (its harness is ready) → `promoting` (Task 9,
+  ADR-0009: the harness is checked) → `live` → `previous` →
   `retired`, or it ends in `build_failed` or `rejected`.
 
 Publishing: snapshot the draft into a version → build on `candidate` → (evaluations,
@@ -113,7 +113,7 @@ Every run records its manifest ID.
 |---|---|
 | AgentVersion records and manifests | Kept while the agent exists |
 | Harness versions | Cannot be deleted. Warn at 900 of 1,000 per harness |
-| Endpoints | `live`, `previous`, `candidate` only (ADR-0002) |
+| Harnesses | One per `live`, `previous` and candidate deployment; others are deleted (ADR-0009, amendment) |
 | Connector revision targets and policies | Deleted (policies first) when no deployment that is `building`, `awaiting_approval`, `live` or `previous` uses them. Versions that pinned them become `archived` |
 | Run records | DynamoDB TTL, **90 days** |
 | Usage totals | Monthly, 13 months (Task 6) |

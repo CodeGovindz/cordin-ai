@@ -55,3 +55,33 @@ promotion. A group created later by a first run on an endpoint would keep AWS's 
 
 Five invokes and four builds. Builds are not billed as runtime; invokes cost about
 $0.001 each under the estimate. Cost Explorer confirmation is pending (it lags a day).
+
+## One harness per deployment (2026-12-26)
+
+Script: `backend/spikes/t9b_publish.py run`, after the change in ADR-0009's amendment.
+
+| Step | Result | Time |
+|---|---|---|
+| Publish v1 | `live` | 241.5 s |
+| Publish v2 with approval required | `awaiting_approval`, with its own harness | 235.3 s |
+| Try the candidate; invoke the live agent meanwhile | "VERSION-2"; "VERSION-1" | |
+| Approve v2 | `live` | **1.6 s** |
+| Drift check | no findings | |
+| Roll back | pointer flip in 0.03 s, then "VERSION-1" | 5.9 s for the answer |
+| Publish v3 | `live`; v2's harness `DELETING`, v1's and v3's kept | 236.3 s |
+| `UpdateHarness` on the live harness from outside Cordin | finding "harness: version 1, found version 2", not blocking | |
+| Log groups | 3, all 7-day retention | |
+| Delete the agent | no harness, role or log group left | 224 s |
+
+**F87. Publishing takes about 4 minutes instead of 8.** AWS builds a harness once, for
+its `DEFAULT` endpoint. A named endpoint is a second full build, even of a version
+`DEFAULT` already serves ([AWS: build time on platform version V2][v2]), and Cordin no
+longer creates one. A harness cannot be set to platform version V1 in the API.
+
+**F88. Going live costs no build.** After approval the pointer flipped in 1.6 s, against
+about 4 minutes for the endpoint build before (F35).
+
+**F89. Deleting an agent takes under 4 minutes,** down from about 8 (F36): there are no
+endpoints to delete first.
+
+[v2]: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-versioning.html
