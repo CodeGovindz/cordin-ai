@@ -10,6 +10,14 @@ stage's IAM user (`StageConfig.backend_user`), and the policy is attached to tha
 An explicit deny wins over any allow, including AdministratorAccess. It does not protect
 against someone who can edit IAM; it stops code paths, not administrators.
 
+It also denies updating a harness or its runtime. Cordin creates a harness per deployment,
+calls it on DEFAULT and never updates it (ADR-0009, amendment), so an update would reach
+users unapproved. AgentCore calls `UpdateAgentRuntime` with the caller's permissions when
+a harness is updated, and never when one is created.
+
+The policy's `Description` cannot change without replacing the policy, which its fixed
+name forbids, so it still mentions only the command APIs.
+
 Costs nothing.
 """
 
@@ -26,6 +34,11 @@ from cordin_infra.config import StageConfig
 COMMAND_ACTIONS: Final = (
     "bedrock-agentcore:InvokeAgentRuntimeCommand",
     "bedrock-agentcore:InvokeAgentRuntimeCommandShell",
+)
+# Changing what a published harness serves (ADR-0009, amendment).
+UPDATE_ACTIONS: Final = (
+    "bedrock-agentcore:UpdateHarness",
+    "bedrock-agentcore:UpdateAgentRuntime",
 )
 
 
@@ -48,7 +61,13 @@ class BackendStack(cdk.Stack):
                     effect=iam.Effect.DENY,
                     actions=list(COMMAND_ACTIONS),
                     resources=["*"],
-                )
+                ),
+                iam.PolicyStatement(
+                    sid="NeverUpdateHarness",
+                    effect=iam.Effect.DENY,
+                    actions=list(UPDATE_ACTIONS),
+                    resources=["*"],
+                ),
             ],
             users=users,
         )

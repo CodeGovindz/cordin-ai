@@ -1,4 +1,4 @@
-"""BackendStack template tests: the backend's own identity never gets the command APIs."""
+"""BackendStack template tests: what the backend's own identity may never do."""
 
 from dataclasses import replace
 from typing import Any
@@ -7,7 +7,7 @@ import aws_cdk as cdk
 import pytest
 from aws_cdk.assertions import Template
 
-from cordin_infra.backend_stack import COMMAND_ACTIONS, BackendStack
+from cordin_infra.backend_stack import COMMAND_ACTIONS, UPDATE_ACTIONS, BackendStack
 from cordin_infra.config import DEV, REGION, StageConfig
 
 
@@ -28,19 +28,31 @@ def policy(template: Template) -> dict[str, Any]:
     return props
 
 
-def test_the_policy_only_denies_both_command_apis(template: Template) -> None:
-    (statement,) = policy(template)["PolicyDocument"]["Statement"]
-    assert statement["Effect"] == "Deny"
+def test_the_policy_only_denies_commands_and_harness_updates(template: Template) -> None:
+    commands, updates = policy(template)["PolicyDocument"]["Statement"]
+    assert (commands["Effect"], updates["Effect"]) == ("Deny", "Deny")
     assert (
-        sorted(statement["Action"])
+        sorted(commands["Action"])
         == sorted(COMMAND_ACTIONS)
         == [
             "bedrock-agentcore:InvokeAgentRuntimeCommand",
             "bedrock-agentcore:InvokeAgentRuntimeCommandShell",
         ]
     )
-    assert statement["Resource"] == "*"
+    assert (
+        sorted(updates["Action"])
+        == sorted(UPDATE_ACTIONS)
+        == [
+            "bedrock-agentcore:UpdateAgentRuntime",
+            "bedrock-agentcore:UpdateHarness",
+        ]
+    )
+    assert commands["Resource"] == updates["Resource"] == "*"
     assert policy(template)["ManagedPolicyName"] == "cordin-dev-backend-denies"
+    # Changing it would replace the policy, which its fixed name forbids.
+    assert policy(template)["Description"] == (
+        "Cordin backend: never the AgentCore Runtime command APIs"
+    )
 
 
 def test_it_is_attached_to_the_stage_backend_user_and_nothing_else(template: Template) -> None:

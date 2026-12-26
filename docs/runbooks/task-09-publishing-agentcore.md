@@ -61,7 +61,9 @@ role and log groups, which takes about 4 minutes.
 | Log groups | `/aws/bedrock-agentcore/runtimes/harness_<harness name>-*`, 7-day retention |
 
 Idle harnesses cost nothing (ADR-0002). The account allows 100, so about 50 published
-agents. Do not edit a harness in AWS: users get the edit at once. Publish instead.
+agents. Do not edit a harness in AWS: users get the edit at once. Publish instead. The
+`cordin-dev` user is denied `UpdateHarness` and `UpdateAgentRuntime`
+(`cordin-dev-backend` stack).
 
 ## Live check
 

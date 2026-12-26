@@ -12,14 +12,15 @@ npx cdk diff cordin-dev-backend cordin-dev-tool-filter cordin-dev-user-tools --e
 npx cdk deploy cordin-dev-backend cordin-dev-tool-filter cordin-dev-user-tools --exclusively --profile cordin-dev
 ```
 
-Check the backend's identity is denied the command APIs:
+Check the backend's identity is denied the command APIs and harness updates:
 
 ```powershell
 $arn = aws iam get-user --user-name cordin-dev --profile cordin-dev --query User.Arn --output text
-aws iam simulate-principal-policy --policy-source-arn $arn --action-names bedrock-agentcore:InvokeAgentRuntimeCommand bedrock-agentcore:InvokeAgentRuntimeCommandShell bedrock-agentcore:InvokeHarness --profile cordin-dev --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output table
+aws iam simulate-principal-policy --policy-source-arn $arn --action-names bedrock-agentcore:InvokeAgentRuntimeCommand bedrock-agentcore:InvokeAgentRuntimeCommandShell bedrock-agentcore:UpdateHarness bedrock-agentcore:UpdateAgentRuntime bedrock-agentcore:InvokeHarness --profile cordin-dev --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output table
 ```
 
-Both command APIs must show `explicitDeny`, and `InvokeHarness` must show `allowed`.
+The command APIs and both updates must show `explicitDeny`, and `InvokeHarness` must show
+`allowed`.
 
 A change to the per-user gateway's Cedar policy can refuse valid GitHub calls for a few
 minutes after it is applied (F67). Wait about 4 minutes before testing.

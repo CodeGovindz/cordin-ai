@@ -27,8 +27,9 @@ decision:
    creates `cordin-<stage>-backend-denies` (deny `InvokeAgentRuntimeCommand` and
    `InvokeAgentRuntimeCommandShell` on `*`). Until Task 15 it is attached to
    `StageConfig.backend_user`; Task 15 attaches the same policy to the backend role.
-   The deny does not cover harness create and update: the builder needs them (ADR-0009),
-   which corrects ADR-0003 decision 3.
+   The deny does not cover harness create: the builder needs it (ADR-0009), which
+   corrects ADR-0003 decision 3. Since 2026-12-26 it also covers `UpdateHarness` and
+   `UpdateAgentRuntime`, which the builder no longer calls (ADR-0009, amendment).
 2. **Per-user tools need a member.** The per-user gateway's Cedar permit also requires
    `principal.hasTag("username")`. Exchanged tokens carry it; client-credentials tokens
    do not (measured, F67).

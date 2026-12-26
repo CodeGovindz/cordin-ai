@@ -138,7 +138,9 @@ already serves, and a harness offers no faster platform version (F87).
 
 - An `UpdateHarness` from outside Cordin now reaches users, until someone runs the drift
   check or publishes. Before, the live endpoint stayed on its pinned version. Cordin
-  never calls it.
+  never calls it, and `cordin-<stage>-backend-denies` denies it, with
+  `UpdateAgentRuntime`, to the backend's identity. Other AWS administrators can still
+  make such an edit.
 - An agent holds up to two harnesses, three while a version waits for approval, so the
   account's 100 harnesses serve about 50 published agents.
 

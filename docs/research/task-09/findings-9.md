@@ -84,4 +84,11 @@ about 4 minutes for the endpoint build before (F35).
 **F89. Deleting an agent takes under 4 minutes,** down from about 8 (F36): there are no
 endpoints to delete first.
 
+**F90. The backend's identity can no longer update a harness.** `cordin-dev-backend-denies`
+now denies `UpdateHarness` and `UpdateAgentRuntime`. IAM's policy simulator showed both as
+`explicitDeny`, with harness create, delete and invoke still `allowed`, and a real
+`UpdateHarness` call returned `AccessDeniedException`. CloudTrail from the run above shows
+that AgentCore calls `UpdateAgentRuntime` with the caller's permissions when a harness is
+updated, and not when one is created or deleted. No publish was run after the deny.
+
 [v2]: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-versioning.html

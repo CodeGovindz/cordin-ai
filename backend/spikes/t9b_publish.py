@@ -24,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from botocore.exceptions import ClientError
+
 from _common import REPO, Recorder, session, single_instance_lock, wait_for
 from t11_product import outputs
 
@@ -213,9 +215,15 @@ def run(cfg: Settings) -> None:
     live = life.deployment(ws, agent.id, str(live_id)).manifest
     if live is None or live.harness_id is None:
         raise RuntimeError("nothing is live")
-    control.update_harness(harnessId=live.harness_id, maxIterations=2)
-    wait_for(lambda: control.get_harness(harnessId=live.harness_id)["harness"], "harness update")
-    drift("t9b_drift_after_outside_update")
+    try:
+        control.update_harness(harnessId=live.harness_id, maxIterations=2)
+    except ClientError as exc:  # cordin-<stage>-backend-denies forbids it to this identity
+        if exc.response["Error"]["Code"] != "AccessDeniedException":
+            raise
+        record("t9b_outside_update_denied")
+    else:
+        wait_for(lambda: control.get_harness(harnessId=live.harness_id)["harness"], "update")
+        drift("t9b_drift_after_outside_update")
 
     groups = (
         session()
