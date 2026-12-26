@@ -61,6 +61,7 @@ class Permission(StrEnum):
     API_KEY_MANAGE = "apikey:manage"
     CONNECTOR_READ = "connector:read"  # see connectors and attach them to agents
     CONNECTOR_MANAGE = "connector:manage"  # create, revise, change keys, delete
+    DOCUMENT_WRITE = "document:write"  # upload and delete knowledge documents
 
 
 _VIEWER: Final = frozenset(
@@ -78,6 +79,7 @@ _BUILDER: Final = _VIEWER | {
     Permission.AGENT_PUBLISH,
     Permission.AGENT_ROLLBACK,
     Permission.CONNECTOR_READ,
+    Permission.DOCUMENT_WRITE,
 }
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
     Role.VIEWER: _VIEWER,

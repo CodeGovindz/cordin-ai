@@ -16,6 +16,10 @@ their next tool call of it gets `forceAuthentication`, so AgentCore drops the st
 token and returns a consent link. The member is the bearer token's `sub`; the token and
 headers are never logged.
 
+Knowledge connector targets (Task 12): a search returns only each passage, its file
+name, score and page. Any error is replaced, because AWS's messages name the account and
+the knowledge base (F83).
+
 Fails closed: if a result cannot be checked, the caller gets a tool error instead of the
 unchecked result. Tool arguments and results are never logged.
 """
@@ -39,6 +43,11 @@ MAX_DEPTH: Final = 12
 # owner's schema must not tie up the shared function (Task 10d).
 MAX_SHAPE_NODES: Final = 5000
 TOO_LARGE: Final = "too-large"  # an operation whose shape exceeded the budget: withheld
+KNOWLEDGE: Final = "knowledge"  # a knowledge search (Task 12)
+KNOWLEDGE_SOURCE: Final = "bedrock-knowledge-bases"
+SEARCH_FAILED: Final = "Cordin could not search this knowledge connector."
+# The gateway's own refusal (Cedar): safe to show, and says why.
+POLICY_DENIED: Final = -32002
 NON_TEXT: Final = "[Cordin: a non-text block was withheld]"
 MAX_RESULT_BYTES: Final = int(os.environ.get("MAX_RESULT_BYTES", "20000"))
 GATEWAY_NAMES: Final = frozenset(
@@ -205,13 +214,13 @@ class TargetShapes:
                 full = self._control.get_gateway_target(
                     gatewayIdentifier=gateway_id, targetId=target["targetId"]
                 )
-                payload = (
-                    full.get("targetConfiguration", {})
-                    .get("mcp", {})
-                    .get("openApiSchema", {})
-                    .get("inlinePayload")
-                )
-                shapes = operation_shapes(json.loads(payload)) if payload else {}
+                mcp = full.get("targetConfiguration", {}).get("mcp", {})
+                source = mcp.get("connector", {}).get("source", {}).get("connectorId")
+                payload = mcp.get("openApiSchema", {}).get("inlinePayload")
+                if source == KNOWLEDGE_SOURCE:
+                    shapes: dict[str, Shape | None] = {"Retrieve": KNOWLEDGE}
+                else:
+                    shapes = operation_shapes(json.loads(payload)) if payload else {}
                 self._cache[target_name] = shapes
                 return shapes
         return None
@@ -255,6 +264,27 @@ def filter_result(result: dict[str, Any], shape: Shape | None) -> dict[str, Any]
         else:
             out["structuredContent"] = trimmed
     return out
+
+
+def knowledge_result(result: dict[str, Any]) -> dict[str, Any]:
+    """A search's passages with their file names, and nothing else AWS put in them."""
+    meta = {"_meta": result["_meta"]} if "_meta" in result else {}
+    if result.get("isError"):
+        return {"content": [{"type": "text", "text": SEARCH_FAILED}], "isError": True} | meta
+    found: list[dict[str, Any]] = []
+    for block in result.get("content") or []:
+        for item in json.loads(block["text"])["retrievalResults"]:
+            entry = {
+                "document": item.get("location", {}).get("customDocumentLocation", {}).get("id"),
+                "text": item.get("content", {}).get("text"),
+                "score": round(float(item.get("score", 0)), 3),
+            }
+            page = item.get("metadata", {}).get("_excerpt_page_number")
+            if page is not None:
+                entry["page"] = int(page)
+            found.append(entry)
+    text = json.dumps({"results": found}, ensure_ascii=False, separators=(",", ":"))
+    return {"content": [{"type": "text", "text": cap(text)}], "isError": False} | meta
 
 
 def withheld(result: dict[str, Any]) -> dict[str, Any]:
@@ -369,6 +399,19 @@ def on_request(mcp: dict[str, Any], flags: ReconnectFlags | None = None) -> dict
     return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayRequest": {"body": body}}}
 
 
+def _is_search(request: dict[str, Any], shapes: TargetShapes) -> bool:
+    """Whether the call was a knowledge search; unknown counts as one."""
+    tool = str((request.get("params") or {}).get("name", ""))
+    target, _, operation = tool.partition("___")
+    if operation != "Retrieve":
+        return False
+    try:
+        by_operation = shapes.for_target(target)
+    except Exception:  # noqa: BLE001 (hide the message rather than guess)
+        return True
+    return by_operation is None or by_operation.get(operation) == KNOWLEDGE
+
+
 def on_response(mcp: dict[str, Any], shapes: TargetShapes) -> dict[str, Any]:
     response = mcp["gatewayResponse"]
     body = response.get("body")
@@ -390,7 +433,12 @@ def on_response(mcp: dict[str, Any], shapes: TargetShapes) -> dict[str, Any]:
             shape = by_operation.get(operation)
             if shape == TOO_LARGE:
                 raise LookupError("response schema too large to check")
-            body = {**body, "result": filter_result(result, shape)}
+            body = {
+                **body,
+                "result": knowledge_result(result)
+                if shape == KNOWLEDGE
+                else filter_result(result, shape),
+            }
         except Exception as exc:  # noqa: BLE001 (fail closed on anything, without logging the result)
             logger.error("tool result withheld", extra={"tool": tool, "error": type(exc).__name__})
             body = {**body, "result": withheld(result)}
@@ -398,7 +446,9 @@ def on_response(mcp: dict[str, Any], shapes: TargetShapes) -> dict[str, Any]:
         # Gateway errors keep their code and data (a consent request is -32042); only an
         # oversized message is cut (Task 10d).
         message = body["error"].get("message")
-        if isinstance(message, str):
+        if _is_search(request, shapes) and body["error"].get("code") != POLICY_DENIED:
+            body = {**body, "error": {"code": body["error"].get("code"), "message": SEARCH_FAILED}}
+        elif isinstance(message, str):
             body = {**body, "error": {**body["error"], "message": cap(message)}}
     elif is_call and isinstance(body, str):
         body = cap(body)

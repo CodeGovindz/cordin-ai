@@ -18,6 +18,14 @@ def template() -> Template:
     return Template.from_stack(stack)
 
 
+def gateway_role(template: Template) -> dict[str, Any]:
+    roles: list[dict[str, Any]] = [
+        r["Properties"] for r in template.find_resources("AWS::IAM::Role").values()
+    ]
+    (role,) = [r for r in roles if r["RoleName"] == "cordin-dev-tools-gateway"]
+    return role
+
+
 def only(template: Template, kind: str) -> dict[str, Any]:
     (resource,) = template.find_resources(kind).values()
     props: dict[str, Any] = resource["Properties"]
@@ -46,7 +54,7 @@ def test_no_policies_are_created_here(template: Template) -> None:
 
 
 def test_gateway_role_trusts_only_agentcore_for_this_gateway(template: Template) -> None:
-    role = only(template, "AWS::IAM::Role")
+    role = gateway_role(template)
     statement = role["AssumeRolePolicyDocument"]["Statement"][0]
     assert statement["Principal"] == {"Service": "bedrock-agentcore.amazonaws.com"}
     assert "aws:SourceAccount" in statement["Condition"]["StringEquals"]
@@ -60,6 +68,7 @@ def test_gateway_role_reads_only_connector_secrets_and_providers(template: Templ
         "ConnectorApiKeys",
         "ConnectorSecrets",
         "PolicyEngine",
+        "Knowledge",
     }
     secrets = json.dumps(statements["ConnectorSecrets"]["Resource"])
     assert "secret:cordin/dev/connectors/*" in secrets
@@ -68,6 +77,26 @@ def test_gateway_role_reads_only_connector_secrets_and_providers(template: Templ
     text = json.dumps(statements)
     for forbidden in ("iam:", "s3:", "dynamodb:", "lambda:", '"*"'):
         assert forbidden not in text
+
+
+def test_the_gateway_searches_only_knowledge_bases_cordin_tagged(template: Template) -> None:
+    statement = role_statements(template)["Knowledge"]
+    assert sorted(statement["Action"]) == ["bedrock:GetKnowledgeBase", "bedrock:Retrieve"]
+    assert "knowledge-base/*" in json.dumps(statement["Resource"])
+    assert statement["Condition"] == {"StringEquals": {"aws:ResourceTag/cordin:knowledge": "dev"}}
+
+
+def test_knowledge_bases_get_a_role_that_can_do_nothing(template: Template) -> None:
+    roles = [r["Properties"] for r in template.find_resources("AWS::IAM::Role").values()]
+    (role,) = [r for r in roles if r["RoleName"] == "cordin-dev-knowledge"]
+    statement = role["AssumeRolePolicyDocument"]["Statement"][0]
+    assert statement["Principal"] == {"Service": "bedrock.amazonaws.com"}
+    assert "knowledge-base/*" in json.dumps(statement["Condition"]["ArnLike"])
+    assert "aws:SourceAccount" in statement["Condition"]["StringEquals"]
+    assert "Policies" not in role
+    assert "ManagedPolicyArns" not in role
+    # The one policy of the stack belongs to the gateway role.
+    template.resource_count_is("AWS::IAM::Policy", 1)
 
 
 def test_outputs(template: Template) -> None:
@@ -79,5 +108,6 @@ def test_outputs(template: Template) -> None:
         "ToolsPolicyEngineId",
         "ConnectorSecretPrefix",
         "CredentialProviderPrefix",
+        "KnowledgeRoleArn",
     } <= set(outputs)
     assert outputs["ConnectorSecretPrefix"]["Value"] == "cordin/dev/connectors/"

@@ -155,6 +155,8 @@ class ConnectorRepository:
             blocked_operations=tuple(sorted(item.get("blocked_operations", {}).get("SS", []))),
             # Connectors from before Task 11b have no kind: they are OpenAPI ones.
             kind=ConnectorKind(_opt(item, "kind") or ConnectorKind.OPENAPI.value),
+            knowledge_base_id=_opt(item, "knowledge_base_id"),
+            data_source_id=_opt(item, "data_source_id"),
         )
 
     @staticmethod
@@ -521,6 +523,27 @@ class ConnectorRepository:
             UpdateExpression="SET #status = :failed",
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={":failed": _s(RevisionStatus.FAILED.value)},
+        )
+
+    def set_knowledge(
+        self, tenant_id: str, connector_id: str, knowledge_base_id: str, data_source_id: str
+    ) -> None:
+        self._transact(
+            [
+                {
+                    "Update": {
+                        "TableName": self._table,
+                        "Key": self._key(tenant_id, connector_id),
+                        "UpdateExpression": "SET knowledge_base_id = :kb, data_source_id = :ds",
+                        "ConditionExpression": "attribute_exists(#pk)",
+                        "ExpressionAttributeNames": {"#pk": PK},
+                        "ExpressionAttributeValues": {
+                            ":kb": _s(knowledge_base_id),
+                            ":ds": _s(data_source_id),
+                        },
+                    }
+                }
+            ]
         )
 
     def set_credential(

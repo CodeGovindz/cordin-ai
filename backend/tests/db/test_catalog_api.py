@@ -178,6 +178,7 @@ def test_a_version_pins_the_catalog_version(owner: SignedIn) -> None:
         "target_id": "U000000000",
         "schema_sha256": GITHUB.schema_sha256,
         "operations": ["getAuthenticatedUser"],
+        "knowledge": False,
     }
 
 

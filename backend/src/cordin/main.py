@@ -38,6 +38,7 @@ from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.agentcore import bearer_client_factory
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
+from cordin.integrations.agentcore_knowledge import AgentCoreKnowledge
 from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig, WebFetch
 from cordin.integrations.agentcore_user_tools import AgentCoreUserTools, UserToolsConfig
 from cordin.integrations.bedrock import create_runtime_client
@@ -59,6 +60,7 @@ from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
 from cordin.repositories.catalog import CatalogRepository
 from cordin.repositories.connectors import ConnectorRepository
+from cordin.repositories.documents import DocumentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
@@ -70,6 +72,7 @@ from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_facto
 from cordin.services.auth import AuthService
 from cordin.services.catalog import CatalogService, UserToolBackend
 from cordin.services.connectors import ConnectorService, ToolBackend
+from cordin.services.documents import DocumentService
 from cordin.services.publishing import (
     BackgroundJobRunner,
     Builder,
@@ -158,12 +161,23 @@ def create_app(
             tools if isinstance(tools, AgentCoreTools) else None,
             user_tools if isinstance(user_tools, AgentCoreUserTools) else None,
         )
+    connector_repository = ConnectorRepository(
+        dynamodb, settings.dynamodb_table, clock=app.state.clock
+    )
+    documents = DocumentRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
     app.state.connectors = ConnectorService(
-        ConnectorRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock),
+        connector_repository,
         app.state.lifecycle,
         tools,
         clock=app.state.clock,
+        documents=documents,
         resolve=connector_resolver,
+    )
+    app.state.documents = DocumentService(
+        connector_repository,
+        documents,
+        tools.knowledge if tools is not None else None,
+        clock=app.state.clock,
     )
     app.state.catalog = CatalogService(
         CatalogRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock),
@@ -280,11 +294,19 @@ def build_agentcore_tools(settings: Settings) -> AgentCoreTools:
     if settings.web_fetch_arn is not None and settings.web_hosts_table is not None:
         store = DynamoWebHosts(session.client("dynamodb"), settings.web_hosts_table)
         web = WebFetch(function_arn=settings.web_fetch_arn, hosts=store)
+    knowledge = None
+    if settings.knowledge_role_arn is not None:
+        knowledge = AgentCoreKnowledge(
+            agent=session.client("bedrock-agent"),
+            role_arn=settings.knowledge_role_arn,
+            stage=config.stage,
+        )
     return AgentCoreTools(
         config,
         control=session.client("bedrock-agentcore-control"),
         secrets=session.client("secretsmanager"),
         web=web,
+        knowledge=knowledge,
     )
 
 

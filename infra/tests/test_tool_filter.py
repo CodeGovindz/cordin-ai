@@ -503,3 +503,80 @@ def test_a_web_connector_result_is_capped_not_withheld() -> None:
     text = body_text(out)
     assert text.startswith("xxx")
     assert "response cut" in text
+
+
+# ----------------------------------------------------------------- knowledge searches (Task 12)
+
+
+class KnowledgeControl:
+    def list_gateways(self, **_: Any) -> dict[str, Any]:
+        return {"items": [{"gatewayId": "g1", "name": "cordin-dev-tools"}]}
+
+    def list_gateway_targets(self, **_: Any) -> dict[str, Any]:
+        return {"items": [{"name": "r0123456789", "targetId": "T1"}]}
+
+    def get_gateway_target(self, **_: Any) -> dict[str, Any]:
+        source = {"connectorId": "bedrock-knowledge-bases"}
+        return {"targetConfiguration": {"mcp": {"connector": {"source": source}}}}
+
+
+def knowledge_shapes() -> Any:
+    return handler.TargetShapes(KnowledgeControl(), frozenset({"cordin-dev-tools"}))
+
+
+LEAK = "arn:aws:bedrock:us-east-1:000000000000:knowledge-base/KB00000000"
+
+
+def test_a_search_returns_only_passages_and_file_names() -> None:
+    found = {
+        "retrievalResults": [
+            {
+                "content": {"type": "TEXT", "text": "20 days"},
+                "documentId": "x",
+                "location": {"type": "CUSTOM", "customDocumentLocation": {"id": "leave.pdf"}},
+                "score": 0.87654,
+                "metadata": {"_data_source_id": "DSSECRET", "_excerpt_page_number": 2.0},
+            }
+        ]
+    }
+    event = response_event("r0123456789___Retrieve", json.dumps(found))
+
+    out = handler.on_response(event["mcp"], knowledge_shapes())
+
+    assert json.loads(body_text(out)) == {
+        "results": [{"document": "leave.pdf", "text": "20 days", "score": 0.877, "page": 2}]
+    }
+    assert "DSSECRET" not in json.dumps(out)
+
+
+def test_a_failed_search_hides_what_aws_said() -> None:
+    event = response_event("r0123456789___Retrieve", f"not authorized on {LEAK}")
+    event["mcp"]["gatewayResponse"]["body"]["result"]["isError"] = True
+
+    out = handler.on_response(event["mcp"], knowledge_shapes())
+
+    assert body_text(out) == handler.SEARCH_FAILED
+    assert "000000000000" not in json.dumps(out)
+
+
+def test_a_gateway_error_for_a_search_is_replaced_but_a_policy_refusal_is_kept() -> None:
+    for code, expected in ((-32603, handler.SEARCH_FAILED), (-32002, f"denied: {LEAK}")):
+        event = response_event("r0123456789___Retrieve", "x")
+        event["mcp"]["gatewayResponse"]["body"] = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {"code": code, "message": expected if code == -32002 else LEAK},
+        }
+
+        out = handler.on_response(event["mcp"], knowledge_shapes())
+
+        error = out["mcp"]["transformedGatewayResponse"]["body"]["error"]
+        assert error["message"] == expected
+
+
+def test_a_search_result_that_is_not_understood_is_withheld() -> None:
+    event = response_event("r0123456789___Retrieve", f"unexpected {LEAK}")
+
+    out = handler.on_response(event["mcp"], knowledge_shapes())
+
+    assert body_text(out) == handler.WITHHELD

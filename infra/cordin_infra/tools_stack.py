@@ -8,6 +8,9 @@ with no policy (another agent, the backend, anyone) sees and calls nothing.
 - The policy engine runs in ENFORCE mode. Per-agent policies are written by the backend
   when it builds an agent (ADR-0009); this stack creates none.
 - Web connector targets call the fetch function (WebFetchStack, ADR-0012).
+- Knowledge connector targets search knowledge bases the backend creates (ADR-0013). The
+  gateway role may search only those tagged for this stage. The knowledge bases use a
+  role with no permissions: their documents are sent inline, and AWS hosts the model.
 - Gateway targets (one per connector revision) and API key credential providers (one per
   connector) are created by the backend. A connector's key lives in Secrets Manager
   under `cordin/<stage>/connectors/`, and the gateway role can read only those secrets.
@@ -128,6 +131,31 @@ class ToolsStack(cdk.Stack):
             )
         )
 
+        self.role.add_to_policy(
+            iam.PolicyStatement(
+                sid="Knowledge",
+                actions=["bedrock:Retrieve", "bedrock:GetKnowledgeBase"],
+                resources=[f"arn:aws:bedrock:{region}:{account}:knowledge-base/*"],
+                # Task 12 F84: only knowledge bases Cordin tagged for this stage.
+                conditions={"StringEquals": {"aws:ResourceTag/cordin:knowledge": stage.name}},
+            )
+        )
+        knowledge = iam.Role(
+            self,
+            "KnowledgeRole",
+            role_name=f"cordin-{stage.name}-knowledge",
+            description="Role of Cordin's managed knowledge bases (no permissions)",
+            assumed_by=iam.ServicePrincipal(
+                "bedrock.amazonaws.com",
+                conditions={
+                    "StringEquals": {"aws:SourceAccount": account},
+                    "ArnLike": {
+                        "aws:SourceArn": f"arn:aws:bedrock:{region}:{account}:knowledge-base/*"
+                    },
+                },
+            ),
+        )
+        cdk.CfnOutput(self, "KnowledgeRoleArn", value=knowledge.role_arn)
         self.gateway = agentcore.CfnGateway(
             self,
             "Gateway",
@@ -164,6 +192,7 @@ class ToolsStack(cdk.Stack):
                 id="AwsSolutions-IAM5",
                 reason="Wildcards name only Cordin's own resources by prefix: the gateway "
                 "(its ID has a random suffix), its workload identity, connector credential "
-                "providers and connector secrets, which the backend creates at run time.",
+                "providers, connector secrets and tagged knowledge bases, which the backend "
+                "creates at run time.",
             )
         )

@@ -3,8 +3,9 @@
 - **Size:** FastAPI reads and parses a JSON body before any dependency runs, so without a
   limit an anonymous caller could make the server buffer and parse a body of any size.
   This middleware reads the body first and refuses one over `MAX_BODY_BYTES` with 413,
-  before the application sees it. The largest legitimate body is a connector upload
-  (its canonical schema is capped at 100 KB; the upload itself may be indented).
+  before the application sees it. The largest JSON body is a connector upload (its
+  canonical schema is capped at 100 KB; the upload itself may be indented). Only a
+  knowledge document upload may be larger (Task 12).
 - **Headers:** the API serves JSON and Server-Sent Events only, so nothing may be framed,
   sniffed or loaded from it, and responses are not cached unless a route says so.
 
@@ -12,11 +13,14 @@ Pure ASGI, like `request_context`, so streamed responses pass through unbuffered
 """
 
 import json
+import re
 from typing import Final
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 MAX_BODY_BYTES: Final = 256 * 1024
+MAX_UPLOAD_BYTES: Final = 4 * 1024 * 1024  # domain/knowledge.MAX_DOCUMENT_BYTES
+_UPLOAD_PATH: Final = re.compile(r"^/v1/workspaces/[^/]+/connectors/[^/]+/documents/[^/]+$")
 
 SECURITY_HEADERS: Final[dict[str, str]] = {
     "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
@@ -45,7 +49,9 @@ def with_security_headers(
 
 
 class _TooLargeError(Exception):
-    pass
+    def __init__(self, limit: int) -> None:
+        super().__init__(limit)
+        self.limit = limit
 
 
 class HttpGuardMiddleware:
@@ -64,10 +70,12 @@ class HttpGuardMiddleware:
                 message["headers"] = with_security_headers(path, list(message.get("headers", [])))
             await send(message)
 
+        upload = scope.get("method") == "PUT" and _UPLOAD_PATH.fullmatch(path)
+        limit = max(self.max, MAX_UPLOAD_BYTES) if upload else self.max
         try:
-            body = await self._read_body(scope, receive)
-        except _TooLargeError:
-            await self._refuse(scope, send_guarded)
+            body = await self._read_body(scope, receive, limit)
+        except _TooLargeError as exc:
+            await self._refuse(scope, send_guarded, exc.limit)
             return
 
         replayed = False
@@ -81,12 +89,12 @@ class HttpGuardMiddleware:
 
         await self.app(scope, replay, send_guarded)
 
-    async def _read_body(self, scope: Scope, receive: Receive) -> bytes:
+    async def _read_body(self, scope: Scope, receive: Receive, limit: int) -> bytes:
         for name, value in scope.get("headers", []):
             if name == b"content-length":
                 try:
-                    if int(value) > self.max:
-                        raise _TooLargeError
+                    if int(value) > limit:
+                        raise _TooLargeError(limit)
                 except ValueError:
                     pass  # the server rejects a malformed length itself
         chunks: list[bytes] = []
@@ -97,20 +105,20 @@ class HttpGuardMiddleware:
                 break  # the client went away; the app sees an empty body
             chunk = message.get("body", b"")
             size += len(chunk)
-            if size > self.max:
-                raise _TooLargeError
+            if size > limit:
+                raise _TooLargeError(limit)
             chunks.append(chunk)
             if not message.get("more_body", False):
                 break
         return b"".join(chunks)
 
-    async def _refuse(self, scope: Scope, send: Send) -> None:
+    async def _refuse(self, scope: Scope, send: Send, limit: int) -> None:
         request_id = scope.get("state", {}).get("request_id")
         body = json.dumps(
             {
                 "error": {
                     "code": "request_too_large",
-                    "message": f"The request body is larger than {self.max} bytes.",
+                    "message": f"The request body is larger than {limit} bytes.",
                     "request_id": request_id,
                     "details": [],
                 }

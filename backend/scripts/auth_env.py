@@ -84,7 +84,11 @@ def main() -> None:
         emit(outputs(AGENTS_STACK), AGENTS_OUTPUTS)
         print("$env:CORDIN_PUBLISH_TARGET = 'agentcore'")
         # Connectors (Task 10) need the tool gateway; without it they are unavailable.
-        emit(outputs(TOOLS_STACK), TOOLS_OUTPUTS)
+        tools = outputs(TOOLS_STACK)
+        emit(tools, TOOLS_OUTPUTS)
+        # Knowledge connectors (Task 12), once the stack has their role.
+        if "KnowledgeRoleArn" in tools:
+            print(f"$env:CORDIN_KNOWLEDGE_ROLE_ARN = '{tools['KnowledgeRoleArn']}'")
         # Catalog connectors (Task 10b); GitHub only once its OAuth App is configured.
         user_tools = outputs(USER_TOOLS_STACK)
         emit(user_tools, USER_TOOLS_OUTPUTS)

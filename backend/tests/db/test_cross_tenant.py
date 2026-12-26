@@ -310,6 +310,22 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         via_path("PUT", "/v1/workspaces/{ws}/connectors/{connector}/block", json={}),
         connector_in_own_workspace("PUT", "/block", json={}),
     ),
+    ("GET", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/documents"): both(
+        via_path("GET", "/v1/workspaces/{ws}/connectors/{connector}/documents"),
+        connector_in_own_workspace("GET", "/documents"),
+    ),
+    ("PUT", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/documents/{name}"): both(
+        via_path(
+            "PUT",
+            "/v1/workspaces/{ws}/connectors/{connector}/documents/pwned.txt",
+            content=b"pwned",
+        ),
+        connector_in_own_workspace("PUT", "/documents/pwned.txt", content=b"pwned"),
+    ),
+    ("DELETE", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/documents/{name}"): both(
+        via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}/documents/pwned.txt"),
+        connector_in_own_workspace("DELETE", "/documents/pwned.txt"),
+    ),
     ("DELETE", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/block"): both(
         via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}/block"),
         connector_in_own_workspace("DELETE", "/block"),

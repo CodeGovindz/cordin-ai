@@ -112,6 +112,17 @@ Web connectors (the fetch Lambda behind the shared gateway):
 | I | URLs or page text in logs | Only host, status and size are logged | `test_urls_paths_and_pages_are_never_logged` |
 | D | A slow or huge page ties up the function | 15 s, 1 MB, 3 redirects; 20 s Lambda timeout | `test_web_fetch.py` |
 
+Knowledge connectors (a Managed Knowledge Base behind the shared gateway):
+
+| STRIDE | Threat | Control | Evidence |
+|---|---|---|---|
+| I | One workspace's documents are searched by another | One knowledge base per connector; the target fixes it; Cedar decides which agent may call which target | ADR-0013; Task 12 F81, F82 |
+| E | A caller widens a search to another knowledge base or other settings | Only the query text is open; other arguments are refused | Task 12 F82 |
+| E | The gateway role searches knowledge bases that are not Cordin's | Allowed only with the `cordin:knowledge` tag | `test_the_gateway_searches_only_knowledge_bases_cordin_tagged`; F84 |
+| I | Account and knowledge base IDs reach the model | The filter rewrites results and replaces errors | `test_tool_filter.py`; F92 |
+| T | A hostile upload | Type, content and size checked; AWS parses it outside Cordin | `test_knowledge_api.py` |
+| D | Uploads run up storage charges | 4 MB a file, 100 files a connector, 20 MB a workspace, held by DynamoDB conditions; each search charged | `test_knowledge_api.py` |
+
 ### B6. Consent
 
 | STRIDE | Threat | Control | Evidence |
@@ -139,6 +150,7 @@ Web connectors (the fetch Lambda behind the shared gateway):
 | Task 8 F31: revoked tokens live up to 15 minutes at the harness | A copied token outlives sign-out | Tokens never leave the backend | Accepted |
 | Task 10c F55: `Baggage` carries the account and runtime IDs to connector APIs | Connector owners learn AWS identifiers | Documented to owners | Accepted |
 | A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |
+| Anyone who can run an agent can get any text in its knowledge connectors | No per-document permissions | Owners choose which agents get which connector | Accepted |
 | Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch | Task 14: evaluation cases |
 | R2a F3: a token holder gets a root shell and the agent role | Per-agent blast radius | Per-agent least-privilege roles under a boundary | Accepted by design |
 | DNS rebinding after the connector check | The gateway may call a changed address | Public and AWS addresses only | Task 15: recheck at publish |

@@ -101,6 +101,7 @@ class PinnedTool(_Frozen):
     target_id: str
     schema_sha256: str
     operations: list[str]
+    knowledge: bool = False  # a knowledge connector: each search is charged
 
     @property
     def actions(self) -> list[str]:

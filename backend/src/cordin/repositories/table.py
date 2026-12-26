@@ -29,6 +29,8 @@
 | Connector count        | TENANT#<ws>             | CONNECTORS |
 | Connector revision     | TENANT#<ws>#CONNECTOR#<id> | REV#<6-digit number> |
 | Version pinning it     | TENANT#<ws>#CONNECTOR#<id> | PIN#<agent_id>#<6-digit version> |
+| Knowledge document     | TENANT#<ws>#CONNECTOR#<id> | DOC#<file name> |
+| Knowledge bytes stored | TENANT#<ws>             | KNOWLEDGE |
 | Catalog connector on   | TENANT#<ws>             | CATALOG#<catalog_id> |
 | Version pinning it     | TENANT#<ws>#CATALOG#<catalog_id> | PIN#<agent_id>#<6-digit version> |
 
@@ -136,6 +138,14 @@ def catalog_sk(catalog_id: str) -> str:
 
 def catalog_pins_pk(workspace_id: str, catalog_id: str) -> str:
     return f"TENANT#{workspace_id}#CATALOG#{catalog_id}"
+
+
+DOCUMENT_SK_PREFIX: Final = "DOC#"
+KNOWLEDGE_BYTES_SK: Final = "KNOWLEDGE"
+
+
+def document_sk(name: str) -> str:
+    return f"{DOCUMENT_SK_PREFIX}{name}"
 
 
 PIN_SK_PREFIX: Final = "PIN#"

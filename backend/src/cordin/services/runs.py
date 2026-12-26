@@ -25,10 +25,12 @@ import anyio
 from cordin.core.errors import ConflictError, ServiceBusyError
 from cordin.domain.agents import AgentSpec
 from cordin.domain.builtins import CODE_INTERPRETER_TOOL_NAME, BuiltinTool
+from cordin.domain.knowledge import KNOWLEDGE_OPERATION
 from cordin.domain.lifecycle import AgentVersion, Deployment, DeploymentState
 from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
 from cordin.domain.runtime import (
+    KNOWLEDGE_SEARCH_MICRO_USD,
     code_interpreter_call_micro_usd,
     code_interpreter_cost_micro_usd,
     runtime_cost_micro_usd,
@@ -64,6 +66,13 @@ def _worst_case_builtins_micro_usd(spec: AgentSpec, bills_runtime: bool) -> int:
     if not bills_runtime or BuiltinTool.CODE_INTERPRETER not in spec.builtin_tools:
         return 0
     return spec.limits.max_iterations * code_interpreter_call_micro_usd()
+
+
+def _knowledge_tools(version: AgentVersion) -> frozenset[str]:
+    """The names of the version's knowledge searches, each charged per call."""
+    return frozenset(
+        f"{t.target_name}___{KNOWLEDGE_OPERATION}" for t in version.tools if t.knowledge
+    )
 
 
 class AgentNotPublishedError(ConflictError):
@@ -104,6 +113,7 @@ class PreparedRun:
     reservation: Reservation
     model: ModelCapability
     runner: Runner
+    knowledge_tools: frozenset[str] = frozenset()
 
     @property
     def reservation_micro_usd(self) -> int:
@@ -195,6 +205,7 @@ class RunService:
             runner,
             deployment_id=deployment.id,
             version=version.number,
+            knowledge_tools=_knowledge_tools(version),
         )
 
     async def prepare_deployment_test(
@@ -232,6 +243,7 @@ class RunService:
             runner,
             deployment_id=deployment.id,
             version=version.number,
+            knowledge_tools=_knowledge_tools(version),
         )
 
     def _runner_for(self, deployment: Deployment, token: TokenProvider) -> Runner:
@@ -257,6 +269,7 @@ class RunService:
         *,
         deployment_id: str | None = None,
         version: int | None = None,
+        knowledge_tools: frozenset[str] = frozenset(),
     ) -> PreparedRun:
         """Reserve budget and record the run before streaming starts, so a missing agent
         or an exceeded budget is a normal error response rather than an error inside an
@@ -278,7 +291,13 @@ class RunService:
                 if runner.bills_runtime
                 else 0
             )
-            + _worst_case_builtins_micro_usd(spec, runner.bills_runtime),
+            + _worst_case_builtins_micro_usd(spec, runner.bills_runtime)
+            # One knowledge search per model step is assumed; more are charged too.
+            + (
+                spec.limits.max_iterations * KNOWLEDGE_SEARCH_MICRO_USD
+                if knowledge_tools and runner.bills_runtime
+                else 0
+            ),
             expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
         )
         await anyio.to_thread.run_sync(self._usage.acquire, reservation, self._limits, started)
@@ -301,7 +320,14 @@ class RunService:
             with anyio.CancelScope(shield=True):
                 await self._release(reservation)
             raise
-        return PreparedRun(spec=spec, run=run, reservation=reservation, model=model, runner=runner)
+        return PreparedRun(
+            spec=spec,
+            run=run,
+            reservation=reservation,
+            model=model,
+            runner=runner,
+            knowledge_tools=knowledge_tools,
+        )
 
     async def stream(self, prepared: PreparedRun, message: str) -> AsyncGenerator[RunEvent, None]:
         run = prepared.run
@@ -312,6 +338,7 @@ class RunService:
         error_code: str | None = None
         terminal_seen = False
         code_interpreter_calls = 0  # each is charged an estimate (Task 11)
+        knowledge_searches = 0  # each is charged its price (Task 12)
         try:
             yield RunStarted(
                 run_id=run.id,
@@ -325,6 +352,8 @@ class RunService:
                 async for event in events:
                     if isinstance(event, ToolCall) and event.name == CODE_INTERPRETER_TOOL_NAME:
                         code_interpreter_calls += 1
+                    if isinstance(event, ToolCall) and event.name in prepared.knowledge_tools:
+                        knowledge_searches += 1
                     if isinstance(event, Usage):
                         reported = event
                     elif isinstance(event, Done):
@@ -349,6 +378,7 @@ class RunService:
             bills = prepared.runner.bills_runtime
             runtime = runtime_cost_micro_usd(meter.runtime_seconds) if bills else 0
             runtime += code_interpreter_cost_micro_usd(code_interpreter_calls) if bills else 0
+            runtime += knowledge_searches * KNOWLEDGE_SEARCH_MICRO_USD if bills else 0
             if terminal_seen and reported is not None:
                 tokens, estimated = (reported.input_tokens, reported.output_tokens), False
                 cost = prepared.model.cost_micro_usd(*tokens) + runtime

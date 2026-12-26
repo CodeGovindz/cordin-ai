@@ -42,9 +42,35 @@ still attached finished in 237 s. Deleting the data source first took about 9 mi
 data source, before the knowledge base could even be deleted. Either way it has to run in
 the background.
 
+## Product test (2026-12-26)
+
+`backend/spikes/t12_product.py run`: the knowledge connector through Cordin itself.
+
+| Step | Result |
+|---|---|
+| Owner creates the connector | `ready` in 14 s |
+| Upload a Markdown and a PDF file | both `INDEXED` after 105 s |
+| Publish an agent with `Retrieve` | `live` in 263 s |
+| Two questions, one per file | answered with each file's codeword; one search each |
+| Drift | no findings |
+| Delete the Markdown file, ask again | only the PDF was found |
+| Kill switch on `Retrieve` | the agent made no tool call |
+| Delete the agent and the connector | no harness, target or knowledge base left after 237 s |
+
+**F91. A published agent searches through the gateway connector.** `allowedTools`, Cedar,
+the kill switch and drift work for it as for other connectors.
+
+**F92. Results reach the model without AWS identifiers.** Each was
+`{"results":[{"document","text","score"}]}`, with `page` for the PDF. No reply or result
+held the account ID, an ARN or the knowledge base ID.
+
+**F93. With its only tool blocked, Nova 2 Lite may answer oddly.** It was told to answer
+from the documents, had no tool, and replied with an unrelated refusal about security
+planning. No tool was called.
+
 ## Not tested here
 
 - Image extraction (it was turned off) and large PDF or DOCX files.
 - Retrieval quality on real documents.
 - Whether storage has a minimum charge: check Cost Explorer.
-- The connector inside a Cordin harness, and its results through the tool filter.
+- A failed search's replacement message, live. Offline tests cover it.

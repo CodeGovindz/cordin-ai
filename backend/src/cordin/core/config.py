@@ -136,6 +136,11 @@ class Settings(BaseSettings):
         pattern=r"^arn:aws:lambda:[a-z0-9-]+:\d{12}:function:cordin-[a-z0-9]+-web-fetch$",
     )
     web_hosts_table: str | None = Field(default=None, pattern=r"^cordin-[a-z0-9]+-web-hosts$")
+    # The role of knowledge connectors' knowledge bases (cordin-<stage>-tools output,
+    # Task 12). Without it, knowledge connectors cannot be created.
+    knowledge_role_arn: str | None = Field(
+        default=None, pattern=r"^arn:aws:iam::\d{12}:role/cordin-[a-z0-9]+-knowledge$"
+    )
 
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget

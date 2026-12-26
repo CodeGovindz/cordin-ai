@@ -7,6 +7,7 @@ from typing import Any
 from cordin.domain.catalog import CatalogConnector
 from cordin.domain.compiler import UserGateway
 from cordin.domain.connectors import Connector, ConnectorRevision
+from cordin.integrations.agentcore_knowledge import KnowledgeError
 from cordin.integrations.agentcore_tools import Credential, ToolBackendError
 
 PUBLIC_IP = "93.184.215.14"
@@ -90,6 +91,26 @@ class FakeUserTools:
         return self.targets.setdefault(connector.target_name, f"U{len(self.targets):09d}")
 
 
+class FakeKnowledge:
+    """Knowledge bases' documents in memory. `fail_with` makes the next upload fail."""
+
+    def __init__(self) -> None:
+        self.documents: dict[str, dict[str, tuple[bytes, str]]] = {}  # by knowledge base
+        self.fail_with: str | None = None
+
+    def ingest(self, kb_id: str, source_id: str, name: str, data: bytes, mime: str) -> None:
+        if self.fail_with is not None:
+            message, self.fail_with = self.fail_with, None
+            raise KnowledgeError(message)
+        self.documents.setdefault(kb_id, {})[name] = (data, mime)
+
+    def statuses(self, kb_id: str, source_id: str) -> dict[str, str]:
+        return dict.fromkeys(self.documents.get(kb_id, {}), "INDEXED")
+
+    def delete_document(self, kb_id: str, source_id: str, name: str) -> None:
+        self.documents.get(kb_id, {}).pop(name, None)
+
+
 class FakeTools:
     """Targets and credentials in memory. `fail_with` makes the next target fail."""
 
@@ -100,7 +121,21 @@ class FakeTools:
         self.deleted_targets: list[str] = []
         self.blocks: dict[str, str] = {}  # kill-switch policy name -> statement
         self.web_available = True  # the fetch function is configured (Task 11b)
+        self.knowledge_available = True  # the knowledge role is configured (Task 12)
+        self.knowledge = FakeKnowledge()
+        self.knowledge_bases: dict[str, str] = {}  # connector ID -> knowledge base ID
         self._ids = 0
+
+    def create_knowledge_base(self, tenant_id: str, connector_id: str) -> tuple[str, str]:
+        if self.fail_with is not None:
+            message, self.fail_with = self.fail_with, None
+            raise KnowledgeError(message)
+        kb_id = self.knowledge_bases.setdefault(connector_id, f"KB{len(self.knowledge_bases):08d}")
+        return kb_id, "DS00000001"
+
+    def delete_knowledge_base(self, connector_id: str) -> None:
+        kb_id = self.knowledge_bases.pop(connector_id, None)
+        self.knowledge.documents.pop(str(kb_id), None)
 
     def put_credential(self, tenant_id: str, connector_id: str, api_key: str) -> Credential:
         self.keys[(tenant_id, connector_id)] = api_key

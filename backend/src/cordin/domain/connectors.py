@@ -141,6 +141,7 @@ def declares_response_schema(operation: dict[str, Any]) -> bool:
 class ConnectorKind(StrEnum):
     OPENAPI = "openapi"  # an HTTP API described by an uploaded schema
     WEB = "web"  # pages from listed hosts, through Cordin's fetch Lambda (domain/web.py)
+    KNOWLEDGE = "knowledge"  # search over uploaded documents (domain/knowledge.py)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +163,9 @@ class Connector:
     blocked_all: bool = False
     blocked_operations: tuple[str, ...] = ()
     kind: ConnectorKind = ConnectorKind.OPENAPI
+    # Knowledge connectors only, set once their knowledge base exists. Never shown.
+    knowledge_base_id: str | None = None
+    data_source_id: str | None = None
 
     @property
     def blocked(self) -> bool:

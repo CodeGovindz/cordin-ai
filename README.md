@@ -55,6 +55,7 @@ speaks in product terms (agents, versions, deployments, connectors), not in AWS 
 | **Rollback** | A pointer flip: **v1 answered again 11.6 s after rolling back a bad v2** (measured live, [findings](docs/research/task-09/findings-9.md)) |
 | **Invoke** | Members of any role, or API keys (`ck_…`, hashed at rest, scoped to listed agents, expiring) |
 | **Shared-credential connectors** | Upload an OpenAPI 3 document plus an API key; each edit is a new immutable revision; versions pin revisions; SSRF checks on server addresses |
+| **Knowledge connectors** | Upload PDF, DOCX or text files; agents search them through Amazon Bedrock Managed Knowledge Bases, one per connector ([findings](docs/research/task-12/findings-12.md)) |
 | **Web connectors** | An owner lists hosts; agents read their pages through Cordin's own fetch function, which checks every redirect ([findings](docs/research/task-11/findings-11.md)) |
 | **Per-user connectors** | GitHub (read-only) through a token-exchange gateway and a managed consent page; **a consent link opened by another member is refused** ([findings](docs/research/task-10b/findings-10b.md)) |
 | **Tool permissions** | Exact tool selectors per version, plus a Cedar policy per version on the gateway (default deny) |
@@ -172,7 +173,7 @@ from [AWS access](docs/runbooks/task-02-aws-access.md) to
 | Publishing | `/v1/agents/{id}/versions`, `/deployments`, `approve`, `reject`, `rollback`, `drift` |
 | Running | `POST /v1/agents/{id}/invoke` (JSON or SSE), `GET /v1/runs/{id}` |
 | Access | `/v1/workspaces/{ws}/api-keys` |
-| Tools | `/v1/workspaces/{ws}/connectors` (revisions, key), `/v1/workspaces/{ws}/catalog` |
+| Tools | `/v1/workspaces/{ws}/connectors` (revisions, key, documents), `/v1/workspaces/{ws}/catalog` |
 
 ## Contributing
 

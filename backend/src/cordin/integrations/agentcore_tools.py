@@ -33,7 +33,9 @@ from cordin.domain.connectors import (
     ConnectorRevision,
     CredentialLocation,
 )
+from cordin.domain.knowledge import definition_of, target_configuration
 from cordin.domain.web import web_definition
+from cordin.integrations.agentcore_knowledge import AgentCoreKnowledge
 from cordin.integrations.web_hosts import WebHostsStore
 
 logger = logging.getLogger("cordin.integrations.agentcore_tools")
@@ -213,6 +215,7 @@ class AgentCoreTools:
         control: Any,
         secrets: Any,
         web: WebFetch | None = None,
+        knowledge: AgentCoreKnowledge | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -220,6 +223,7 @@ class AgentCoreTools:
         self._control = control
         self._secrets = secrets
         self._web = web
+        self._knowledge = knowledge
         self._sleep = sleep
         self._monotonic = monotonic
         self._targets = GatewayTargets(
@@ -238,6 +242,35 @@ class AgentCoreTools:
     @property
     def web_available(self) -> bool:
         return self._web is not None
+
+    @property
+    def knowledge_available(self) -> bool:
+        return self._knowledge is not None
+
+    @property
+    def knowledge(self) -> AgentCoreKnowledge | None:
+        return self._knowledge
+
+    def _need_knowledge(self) -> AgentCoreKnowledge:
+        if self._knowledge is None:
+            raise ToolBackendError("knowledge connectors are not configured")
+        return self._knowledge
+
+    def create_knowledge_base(self, tenant_id: str, connector_id: str) -> tuple[str, str]:
+        return self._need_knowledge().ensure(tenant_id, connector_id)
+
+    def delete_knowledge_base(self, connector_id: str) -> None:
+        self._need_knowledge().delete(connector_id)
+
+    def knowledge_definition_of(self, connector_id: str, target: dict[str, Any]) -> str | None:
+        """The definition a knowledge target describes now, for the drift check; None
+        if it is not the query-only search of the connector's own knowledge base."""
+        if self._knowledge is None:
+            return None
+        kb_id = self._knowledge.find(connector_id)
+        if kb_id is None:
+            return None
+        return definition_of(target.get("targetConfiguration", {}).get("mcp", {}), kb_id)
 
     # ------------------------------------------------------------------ names
 
@@ -335,6 +368,8 @@ class AgentCoreTools:
         and wait until it is ready. Returns the target ID."""
         if connector.kind is ConnectorKind.WEB:
             return self._create_web_target(connector, revision, schema)
+        if connector.kind is ConnectorKind.KNOWLEDGE:
+            return self._create_knowledge_target(connector, revision)
         credentials: list[dict[str, Any]] = []
         if connector.auth is not None:
             if credential is None:
@@ -345,6 +380,18 @@ class AgentCoreTools:
             f"{connector.name} (revision {revision.number})",
             {"openApiSchema": {"inlinePayload": schema}},
             credentials,
+        )
+
+    def _create_knowledge_target(self, connector: Connector, revision: ConnectorRevision) -> str:
+        kb_id = self._need_knowledge().find(connector.id)
+        if kb_id is None:
+            raise ToolBackendError("the knowledge base is missing")
+        description = f"Search the documents in '{connector.name}'. {connector.description}"
+        return self._targets.ensure(
+            revision.target_name,
+            f"{connector.name} (knowledge)",
+            target_configuration(kb_id, description.strip()),
+            [{"credentialProviderType": "GATEWAY_IAM_ROLE"}],
         )
 
     def _create_web_target(

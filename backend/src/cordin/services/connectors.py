@@ -38,11 +38,15 @@ from cordin.domain.connectors import (
     parse_openapi,
     tool_action,
 )
+from cordin.domain.knowledge import parse_knowledge
 from cordin.domain.lifecycle import PinnedTool
 from cordin.domain.web import parse_web
+from cordin.integrations.agentcore_knowledge import KnowledgeError
 from cordin.integrations.agentcore_tools import Credential, ToolBackendError
 from cordin.repositories.connectors import ConnectorNotFoundError, ConnectorRepository
+from cordin.repositories.documents import DocumentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
+from cordin.services.documents import Knowledge
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.type_defs import TransactWriteItemTypeDef
@@ -62,6 +66,13 @@ class WebConnectorsUnavailableError(ServiceBusyError):
 
     def __init__(self) -> None:
         super().__init__("Web connectors need the fetch function (cordin-<stage>-web-fetch).")
+
+
+class KnowledgeUnavailableError(ServiceBusyError):
+    code = "knowledge_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("Knowledge connectors need the knowledge role (cordin-<stage>-tools).")
 
 
 class InvalidConnectorError(AppError):
@@ -99,6 +110,20 @@ class ToolBackend(Protocol):
     @property
     def web_available(self) -> bool: ...
 
+    @property
+    def knowledge_available(self) -> bool: ...
+
+    @property
+    def knowledge(self) -> Knowledge | None:
+        """Documents of knowledge connectors, if configured."""
+        ...
+
+    def create_knowledge_base(self, tenant_id: str, connector_id: str) -> tuple[str, str]:
+        """(knowledge base ID, data source ID)."""
+        ...
+
+    def delete_knowledge_base(self, connector_id: str) -> None: ...
+
     def put_credential(self, tenant_id: str, connector_id: str, api_key: str) -> Credential: ...
 
     def delete_credential(self, tenant_id: str, connector_id: str) -> None: ...
@@ -129,12 +154,14 @@ class ConnectorService:
         backend: ToolBackend | None,
         *,
         clock: Callable[[], datetime],
+        documents: DocumentRepository,
         resolve: Resolver | None = None,
     ) -> None:
         self._repo = repo
         self._lifecycle = lifecycle
         self._backend = backend
         self._clock = clock
+        self._documents = documents
         self._resolve = resolve
 
     @property
@@ -184,6 +211,7 @@ class ConnectorService:
         description: str,
         document: Mapping[str, Any] | None = None,
         web_hosts: Sequence[str] | None = None,
+        knowledge: bool = False,
         auth: ApiKeyAuth | None,
         api_key: str | None,
         actor: str,
@@ -191,9 +219,16 @@ class ConnectorService:
         backend = self._need_backend()
         if (auth is None) != (api_key is None):
             raise InvalidConnectorError("send both auth and api_key, or neither")
-        if web_hosts is not None and auth is not None:
-            raise InvalidConnectorError("a web connector takes no API key")
-        parsed = self._parse(document, web_hosts)
+        if (web_hosts is not None or knowledge) and auth is not None:
+            raise InvalidConnectorError("only an openapi connector takes an API key")
+        if knowledge:
+            if document is not None or web_hosts is not None:
+                raise InvalidConnectorError("send one of openapi, web_hosts or knowledge")
+            if not backend.knowledge_available:
+                raise KnowledgeUnavailableError()  # before anything is recorded
+            parsed = parse_knowledge()
+        else:
+            parsed = self._parse(document, web_hosts)
         if parsed.web_hosts and not backend.web_available:
             raise WebConnectorsUnavailableError()  # before anything is recorded
         now = self._clock()
@@ -207,7 +242,13 @@ class ConnectorService:
             created_by=actor,
             created_at=now,
             updated_at=now,
-            kind=ConnectorKind.WEB if parsed.web_hosts else ConnectorKind.OPENAPI,
+            kind=(
+                ConnectorKind.KNOWLEDGE
+                if knowledge
+                else ConnectorKind.WEB
+                if parsed.web_hosts
+                else ConnectorKind.OPENAPI
+            ),
         )
         revision = self._new_revision(connector, 1, parsed, actor, now)
         self._repo.create(connector, revision, parsed.canonical, actor=actor)
@@ -222,8 +263,20 @@ class ConnectorService:
                 actor=actor,
                 rotated=False,
             )
+        if knowledge:
+            self._create_knowledge_base(backend, connector, revision)
         self._build(backend, connector, revision, parsed.canonical, credential)
         return self._repo.get(tenant_id, connector.id)
+
+    def _create_knowledge_base(
+        self, backend: ToolBackend, connector: Connector, revision: ConnectorRevision
+    ) -> None:
+        try:
+            ids = backend.create_knowledge_base(connector.tenant_id, connector.id)
+        except KnowledgeError as exc:
+            self._repo.revision_failed(connector.tenant_id, connector.id, revision.number)
+            raise ConnectorBuildError(str(exc)) from None
+        self._repo.set_knowledge(connector.tenant_id, connector.id, *ids)
 
     def revise(
         self,
@@ -238,6 +291,8 @@ class ConnectorService:
         target; published versions keep the revision they pinned (ADR-0005)."""
         backend = self._need_backend()
         connector = self._active(tenant_id, connector_id)
+        if connector.kind is ConnectorKind.KNOWLEDGE:
+            raise InvalidConnectorError("upload documents; this connector has no schema")
         if (web_hosts is not None) != (connector.kind is ConnectorKind.WEB):
             wanted = "web_hosts" if connector.kind is ConnectorKind.WEB else "openapi"
             raise InvalidConnectorError(f"revise this connector with {wanted}")
@@ -287,6 +342,13 @@ class ConnectorService:
             backend.delete_target(revision.target_name)
         if connector.auth is not None:
             backend.delete_credential(tenant_id, connector_id)
+        if connector.kind is ConnectorKind.KNOWLEDGE:
+            try:
+                backend.delete_knowledge_base(connector_id)
+            except KnowledgeError as exc:
+                raise ConnectorBuildError(f"{exc} Repeat DELETE to finish.") from None
+            for document in self._documents.list(tenant_id, connector_id):
+                self._documents.remove(tenant_id, connector_id, document, actor=actor)
         for pin in pins:
             self._repo.delete_pin(tenant_id, connector_id, pin.agent_id, pin.version)
         for revision in revisions:
@@ -435,6 +497,7 @@ class ConnectorService:
                     target_id=revision.target_id,
                     schema_sha256=revision.schema_sha256,
                     operations=sorted(ref.operations),
+                    knowledge=connector.kind is ConnectorKind.KNOWLEDGE,
                 )
             )
         return pinned

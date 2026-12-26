@@ -65,3 +65,11 @@ def code_interpreter_call_micro_usd() -> int:
 
 def code_interpreter_cost_micro_usd(calls: int) -> int:
     return max(calls, 0) * code_interpreter_call_micro_usd()
+
+
+# ---------------------------------------------------------------- knowledge search (Task 12)
+
+# Bedrock Managed Knowledge Base `Retrieve`: $1 per 1,000 calls (AWS Price List API,
+# AmazonBedrockAgentCore, USE1-Knowledge-Base:Consumption-based:Retrieval, read
+# 2026-12-25). Storage is not metered: the workspace cap bounds it at $0.10 a month.
+KNOWLEDGE_SEARCH_MICRO_USD: Final = 1_000

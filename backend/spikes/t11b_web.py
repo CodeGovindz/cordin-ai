@@ -53,6 +53,7 @@ from cordin.main import (
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.catalog import CatalogRepository
 from cordin.repositories.connectors import ConnectorRepository
+from cordin.repositories.documents import DocumentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.table import create_table
@@ -122,7 +123,11 @@ def run(cfg: Settings) -> None:
     workspaces = WorkspaceRepository(db, t)
     backend = build_agentcore_tools(cfg)
     connectors = ConnectorService(
-        ConnectorRepository(db, t, clock=clock), life, backend, clock=clock
+        ConnectorRepository(db, t, clock=clock),
+        life,
+        backend,
+        clock=clock,
+        documents=DocumentRepository(db, t, clock=clock),
     )
     catalog = CatalogService(CatalogRepository(db, t, clock=clock), life, None)
     publishing = PublishingService(

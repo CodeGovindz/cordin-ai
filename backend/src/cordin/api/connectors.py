@@ -13,6 +13,13 @@
 The schema is an OpenAPI 3.0 or 3.1 JSON document, uploaded in the request (never
 fetched). The API key is write-only: no response ever contains it.
 
+    GET    /v1/workspaces/{ws}/connectors/{id}/documents     builder+  knowledge documents
+    PUT    …/documents/{name}                                builder+  upload (raw bytes)
+    DELETE …/documents/{name}                                builder+  delete
+
+A **knowledge connector** (Task 12) is created with `knowledge: true`: agents get one
+`Retrieve` operation that searches the files uploaded to it.
+
 A **web connector** (Task 11b) is created with `web_hosts` instead of `openapi`: agents
 get one `fetch` operation that reads pages over https from those hosts only.
 """
@@ -37,14 +44,17 @@ from cordin.domain.connectors import (
     CredentialLocation,
     RevisionStatus,
 )
+from cordin.domain.knowledge import DOCUMENT_NAME_PATTERN, MAX_WORKSPACE_BYTES, Document
 from cordin.domain.web import MAX_WEB_HOSTS
 from cordin.domain.workspaces import Permission
 from cordin.services.connectors import ConnectorService, InvalidConnectorError
+from cordin.services.documents import DocumentService
 
 router = APIRouter(tags=["connectors"])
 
 Reader = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.CONNECTOR_READ))]
 Manager = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.CONNECTOR_MANAGE))]
+Writer = Annotated[WorkspaceAccess, Depends(path_workspace(Permission.DOCUMENT_WRITE))]
 ConnectorId = Annotated[str, Path(pattern=CONNECTOR_ID_PATTERN)]
 Schema = Annotated[dict[str, Any], Field(description="An OpenAPI 3.0 or 3.1 document")]
 ApiKey = Annotated[SecretStr, Field(min_length=1, max_length=4096)]
@@ -91,6 +101,9 @@ class CreateConnectorRequest(BaseModel):
     openapi: Schema | None = None
     web_hosts: WebHosts | None = Field(
         default=None, description="Makes a web connector; send instead of openapi"
+    )
+    knowledge: bool = Field(
+        default=False, description="Makes a knowledge connector; send instead of openapi"
     )
     auth: AuthSettings | None = Field(
         default=None, description="Where the API key goes. Omit for an API without a key."
@@ -223,6 +236,11 @@ class ConnectorList(BaseModel):
     items: list[ConnectorView]
 
 
+def _documents(request: Request) -> DocumentService:
+    service: DocumentService = request.app.state.documents
+    return service
+
+
 def _service(request: Request) -> ConnectorService:
     service: ConnectorService = request.app.state.connectors
     return service
@@ -258,6 +276,7 @@ async def create_connector(
             description=body.description,
             document=body.openapi,
             web_hosts=body.web_hosts,
+            knowledge=body.knowledge,
             auth=auth,
             api_key=body.api_key.get_secret_value() if body.api_key is not None else None,
             actor=access.session.user_sub,
@@ -352,3 +371,86 @@ async def unblock_connector(
         )
     )
     return ConnectorView.of(connector)
+
+
+# ---------------------------------------------------------------- knowledge documents
+
+
+class DocumentView(BaseModel):
+    name: str
+    size: int
+    status: str = Field(description="AWS's indexing status, e.g. INDEXED or FAILED")
+    uploaded_by: str
+    uploaded_at: datetime
+
+    @classmethod
+    def of(cls, document: Document, status: str) -> "DocumentView":
+        return cls(
+            name=document.name,
+            size=document.size,
+            status=status,
+            uploaded_by=document.uploaded_by,
+            uploaded_at=document.uploaded_at,
+        )
+
+
+class DocumentList(BaseModel):
+    documents: list[DocumentView]
+    workspace_bytes: int = Field(description="Bytes of documents the workspace stores")
+    workspace_limit_bytes: int
+
+
+@router.get("/v1/workspaces/{workspace_id}/connectors/{connector_id}/documents", responses=_errors)
+async def list_documents(
+    connector_id: ConnectorId, request: Request, access: Reader
+) -> DocumentList:
+    service = _documents(request)
+    found = await anyio.to_thread.run_sync(service.list, access.workspace_id, connector_id)
+    stored = await anyio.to_thread.run_sync(service.stored_bytes, access.workspace_id)
+    return DocumentList(
+        documents=[DocumentView.of(d, status) for d, status in found],
+        workspace_bytes=stored,
+        workspace_limit_bytes=MAX_WORKSPACE_BYTES,
+    )
+
+
+_DocumentName = Annotated[str, Path(pattern=DOCUMENT_NAME_PATTERN)]
+_RAW_BODY: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+    }
+}
+
+
+@router.put(
+    "/v1/workspaces/{workspace_id}/connectors/{connector_id}/documents/{name}",
+    responses=_errors,
+    openapi_extra=_RAW_BODY,
+)
+async def upload_document(
+    connector_id: ConnectorId, name: _DocumentName, request: Request, access: Writer
+) -> DocumentView:
+    """Upload or replace a document: PDF, DOCX, TXT, Markdown or HTML, at most 4 MB."""
+    data = await request.body()  # HttpGuardMiddleware limits it
+    document = await anyio.to_thread.run_sync(
+        lambda: _documents(request).upload(
+            access.workspace_id, connector_id, name, data, actor=access.session.user_sub
+        )
+    )
+    return DocumentView.of(document, "STARTING")
+
+
+@router.delete(
+    "/v1/workspaces/{workspace_id}/connectors/{connector_id}/documents/{name}",
+    status_code=HTTPStatus.NO_CONTENT,
+    responses=_errors,
+)
+async def delete_document(
+    connector_id: ConnectorId, name: _DocumentName, request: Request, access: Writer
+) -> None:
+    await anyio.to_thread.run_sync(
+        lambda: _documents(request).delete(
+            access.workspace_id, connector_id, name, actor=access.session.user_sub
+        )
+    )
