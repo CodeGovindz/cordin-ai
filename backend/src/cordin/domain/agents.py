@@ -104,6 +104,9 @@ class AgentSpec(BaseModel):
     tools: list[ToolRef] = Field(default_factory=list, max_length=5)
     # AgentCore's own tools (Task 11, ADR-0011), also only in published versions.
     builtin_tools: list[BuiltinTool] = Field(default_factory=list, max_length=len(BuiltinTool))
+    # Long-term memory (Task 13, ADR-0014): facts from a member's earlier conversations
+    # with this agent, used in published runs only.
+    memory: bool = False
 
     @field_validator("builtin_tools")
     @classmethod
@@ -114,11 +117,13 @@ class AgentSpec(BaseModel):
 
     @model_serializer(mode="wrap")
     def _without_empty_builtins(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Leave `builtin_tools` out when empty, so specs from before Task 11 keep their
+        """Leave `builtin_tools` and `memory` out when unset, so earlier specs keep their
         hashes (`spec_hash`) and their responses."""
         data: dict[str, Any] = handler(self)
         if not data.get("builtin_tools"):
             data.pop("builtin_tools", None)
+        if not data.get("memory"):
+            data.pop("memory", None)
         return data
 
     @field_validator("tools")

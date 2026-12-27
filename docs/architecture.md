@@ -28,6 +28,7 @@ flowchart TB
     GW --> WEB["web fetch Lambda: listed https hosts only (ADR-0012)"]
     GW --> KB["one Managed Knowledge Base per knowledge connector (ADR-0013)"]
     BFF --> DDB["DynamoDB single table"]
+    BFF --> MEM["AgentCore Memory: facts per member and agent (ADR-0014)"]
 ```
 
 ## Key design points
@@ -67,6 +68,7 @@ flowchart TB
 | Built-in tools: `todo_write`, `retrieve_context`, AWS's Code Interpreter (no internet, no role); never shell, files, subagent, Browser; never the harness's `web_fetch` (ADR-0012); Code Interpreter charged 13,064 micro-USD a call (ADR-0011) | **Validated** (offline; live product test: Code Interpreter under the narrow grant, hook allowed, drift clean) | Task 11 |
 | One shared Gateway and Consent Portal; workspace enablement compiled into exact `allowedTools` selectors; Cedar ENFORCE with member-sub policies for workspace-owned targets (ADR-0004) | **Validated** (R3 F22, F23: non-members denied and filtered from `tools/list`; removal applies in ~10–15 s) | R3 spike; Task 10 |
 | Teams' files are searched by knowledge connectors: one Managed Knowledge Base each, files sent inline, results rewritten by the tool filter, each search charged (ADR-0013) | **Validated** (offline; live product test, Task 12 F91-F92) | Task 12 |
+| Conversations are kept by Cordin and sent with each message; opt-in long-term memory is one AgentCore Memory that only the backend calls, filed per agent and member (ADR-0014) | **Validated** (offline; live product test, Task 13 F101-F104) | Task 13 |
 | Web pages are read by web connectors: an owner lists hosts, and Cordin's Lambda behind the shared gateway checks every redirect (ADR-0012) | **Validated** (offline; live redirect attacks refused, Task 11 F77) | Task 11b |
 | Runner sends no `InvokeHarness` overrides (`tools`, `allowedTools`, `model`, `systemPrompt`, `skills`) | Accepted design, required (R3 F24: an override widened tool access) | Task 8 |
 | Connector responses trimmed in our code; target response schemas do not trim | **Validated**: an interceptor Lambda on both gateways keeps only declared fields and caps results at 20 KB, failing closed (ADR-0004c; Task 10c live run 4) | Task 10c |

@@ -1,6 +1,6 @@
 """Code Interpreter calls are charged an estimate on top of tokens and runtime (Task 11)."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +10,7 @@ from fastapi import FastAPI
 
 from cordin.core.config import Settings
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.models import find_capability
 from cordin.domain.runtime import code_interpreter_call_micro_usd, worst_case_runtime_micro_usd
 from cordin.runners.base import RunnerEvent, UsageMeter
@@ -38,7 +39,11 @@ class CallingRunner:
         self.calls = calls
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         try:
             meter.record(1_000, 100)

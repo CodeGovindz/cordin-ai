@@ -26,6 +26,7 @@ from cordin.api import (
     workspaces,
 )
 from cordin.api import catalog as catalog_api
+from cordin.api import conversations as conversations_api
 from cordin.api import usage as usage_api
 from cordin.core.config import Settings, get_settings
 from cordin.core.errors import ErrorResponse, register_error_handlers
@@ -39,6 +40,7 @@ from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.agentcore import bearer_client_factory
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
 from cordin.integrations.agentcore_knowledge import AgentCoreKnowledge
+from cordin.integrations.agentcore_memory import AgentCoreMemory
 from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig, WebFetch
 from cordin.integrations.agentcore_user_tools import AgentCoreUserTools, UserToolsConfig
 from cordin.integrations.bedrock import create_runtime_client
@@ -60,6 +62,7 @@ from cordin.repositories.api_keys import ApiKeyRepository
 from cordin.repositories.audit import AuditRepository
 from cordin.repositories.catalog import CatalogRepository
 from cordin.repositories.connectors import ConnectorRepository
+from cordin.repositories.conversations import ConversationRepository
 from cordin.repositories.documents import DocumentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
@@ -72,6 +75,7 @@ from cordin.runners.local_strands import LocalStrandsRunner, bedrock_model_facto
 from cordin.services.auth import AuthService
 from cordin.services.catalog import CatalogService, UserToolBackend
 from cordin.services.connectors import ConnectorService, ToolBackend
+from cordin.services.conversations import ConversationService
 from cordin.services.documents import DocumentService
 from cordin.services.publishing import (
     BackgroundJobRunner,
@@ -104,6 +108,7 @@ def create_app(
     user_tools: UserToolBackend | None = None,
     connector_resolver: Resolver | None = None,
     reconnect: ReconnectRequests | None = None,
+    memory: AgentCoreMemory | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -190,12 +195,20 @@ def create_app(
             settings.reconnect_table, settings.aws_region, app.state.clock
         )
     app.state.reconnect = reconnect
+    if memory is None and settings.memory_id is not None:
+        memory = AgentCoreMemory(
+            data=boto3.session.Session(region_name=settings.aws_region).client("bedrock-agentcore"),
+            memory_id=settings.memory_id,
+        )
+    conversations = ConversationRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
+    app.state.conversations = ConversationService(app.state.agent_repository, conversations, memory)
     app.state.publishing = PublishingService(
         app.state.agent_repository,
         app.state.lifecycle,
         app.state.workspaces,
         builder or LocalBuilder(),
         app.state.tool_pinner,
+        memory=memory,
     )
     if settings.publish_target == "agentcore":
         # Builds take minutes: run them on worker threads, resumed after a restart.
@@ -218,6 +231,8 @@ def create_app(
         app.state.usage_limits,
         app.state.clock,
         harness_runners=harness_runners,
+        conversations=conversations,
+        memory=memory,
     )
 
     register_error_handlers(app)
@@ -232,6 +247,7 @@ def create_app(
     app.include_router(agents.router)
     app.include_router(lifecycle.router)
     app.include_router(runs.router)
+    app.include_router(conversations_api.router)
     app.include_router(usage_api.router)
     app.include_router(api_keys.router)
     app.include_router(connectors.router)

@@ -13,6 +13,7 @@ from cordin_infra.agents_stack import AgentsStack
 from cordin_infra.auth_stack import AuthStack
 from cordin_infra.backend_stack import BackendStack
 from cordin_infra.config import PROJECT_TAG, REGION, STAGES
+from cordin_infra.memory_stack import MemoryStack
 from cordin_infra.tool_filter_stack import ToolFilterStack
 from cordin_infra.tool_hook_stack import ToolHookStack
 from cordin_infra.tools_stack import ToolsStack
@@ -27,6 +28,7 @@ def build_app() -> cdk.App:
     auth = AuthStack(app, f"cordin-{stage.name}-auth", stage=stage, env=env)
     AgentsStack(app, f"cordin-{stage.name}-agents", stage=stage, env=env)
     BackendStack(app, f"cordin-{stage.name}-backend", stage=stage, env=env)
+    MemoryStack(app, f"cordin-{stage.name}-memory", stage=stage, env=env)
     tool_filter = ToolFilterStack(app, f"cordin-{stage.name}-tool-filter", stage=stage, env=env)
     ToolHookStack(app, f"cordin-{stage.name}-tool-hook", stage=stage, env=env)
     web_fetch = WebFetchStack(app, f"cordin-{stage.name}-web-fetch", stage=stage, env=env)

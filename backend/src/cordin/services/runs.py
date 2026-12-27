@@ -19,12 +19,22 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 import anyio
 
 from cordin.core.errors import ConflictError, ServiceBusyError
 from cordin.domain.agents import AgentSpec
 from cordin.domain.builtins import CODE_INTERPRETER_TOOL_NAME, BuiltinTool
+from cordin.domain.conversations import (
+    MAX_FACT_CHARS,
+    MAX_FACTS_PER_MESSAGE,
+    MEMORY_LOOKUP_MICRO_USD,
+    MEMORY_SAVE_MICRO_USD,
+    Exchange,
+    history_window,
+    with_facts,
+)
 from cordin.domain.knowledge import KNOWLEDGE_OPERATION
 from cordin.domain.lifecycle import AgentVersion, Deployment, DeploymentState
 from cordin.domain.models import ModelCapability, find_capability
@@ -37,12 +47,22 @@ from cordin.domain.runtime import (
     worst_case_runtime_micro_usd,
 )
 from cordin.domain.usage import LEASE_GRACE, Reservation, UsageLimits, month_of
+from cordin.integrations.agentcore_memory import actor_id
 from cordin.repositories.agents import AgentRepository
+from cordin.repositories.conversations import ConversationRepository
 from cordin.repositories.lifecycle import LifecycleRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.runners.base import Runner, UsageMeter
-from cordin.runners.events import Done, RunError, RunEvent, RunStarted, ToolCall, Usage
+from cordin.runners.events import (
+    Done,
+    RunError,
+    RunEvent,
+    RunStarted,
+    TextDelta,
+    ToolCall,
+    Usage,
+)
 from cordin.runners.harness import HarnessTarget
 
 logger = logging.getLogger("cordin.services.runs")
@@ -73,6 +93,29 @@ def _knowledge_tools(version: AgentVersion) -> frozenset[str]:
     return frozenset(
         f"{t.target_name}___{KNOWLEDGE_OPERATION}" for t in version.tools if t.knowledge
     )
+
+
+class Memory(Protocol):
+    """Long-term memory (integrations/agentcore_memory.py)."""
+
+    def recall(self, actor: str, query: str) -> list[str]: ...
+
+    def save(self, actor: str, session: str, user: str, assistant: str, at: datetime) -> None: ...
+
+
+def _input_estimate_micro_usd(
+    model: ModelCapability,
+    spec: AgentSpec,
+    history: tuple[Exchange, ...],
+    remembers: bool,
+) -> int:
+    """Reserved for what a conversation and memory add to the input of each model
+    call (about 3 bytes a token), and for the memory calls themselves."""
+    size = sum(e.size for e in history)
+    if remembers:
+        size += MAX_FACTS_PER_MESSAGE * MAX_FACT_CHARS
+    extra = model.cost_micro_usd(size // 3, 0) * spec.limits.max_iterations
+    return extra + (MEMORY_LOOKUP_MICRO_USD + MEMORY_SAVE_MICRO_USD if remembers else 0)
 
 
 class AgentNotPublishedError(ConflictError):
@@ -114,6 +157,9 @@ class PreparedRun:
     model: ModelCapability
     runner: Runner
     knowledge_tools: frozenset[str] = frozenset()
+    conversation_id: str | None = None
+    history: tuple[Exchange, ...] = ()
+    memory_actor: str | None = None  # set when long-term memory applies
 
     @property
     def reservation_micro_usd(self) -> int:
@@ -144,6 +190,9 @@ class RunService:
         limits: UsageLimits,
         clock: Clock = _utc_now,
         harness_runners: HarnessRunnerFactory | None = None,
+        *,
+        conversations: ConversationRepository | None = None,
+        memory: Memory | None = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
@@ -153,8 +202,16 @@ class RunService:
         self._usage = usage
         self._limits = limits
         self._clock = clock
+        self._conversations = conversations
+        self._memory = memory
 
-    async def prepare_test_chat(self, tenant_id: str, principal: str, agent_id: str) -> PreparedRun:
+    async def prepare_test_chat(
+        self,
+        tenant_id: str,
+        principal: str,
+        agent_id: str,
+        conversation_id: str | None = None,
+    ) -> PreparedRun:
         """Run the draft as it is now."""
         agent = await anyio.to_thread.run_sync(self._agents.get, tenant_id, agent_id)
         return await self._prepare(
@@ -165,6 +222,7 @@ class RunService:
             agent.revision,
             RunKind.TEST_CHAT,
             self._runner,
+            conversation_id=conversation_id,
         )
 
     async def prepare_invoke(
@@ -175,6 +233,7 @@ class RunService:
         token: TokenProvider,
         *,
         as_member: bool,
+        conversation_id: str | None = None,
     ) -> PreparedRun:
         """Run the live deployment's version, on the runtime it was built for. The run
         stays on the deployment read here, even if the pointer moves while it runs
@@ -203,6 +262,7 @@ class RunService:
             version.draft_revision,
             RunKind.INVOKE,
             runner,
+            conversation_id=conversation_id,
             deployment_id=deployment.id,
             version=version.number,
             knowledge_tools=_knowledge_tools(version),
@@ -246,6 +306,11 @@ class RunService:
             knowledge_tools=_knowledge_tools(version),
         )
 
+    def _chats(self) -> ConversationRepository:
+        if self._conversations is None:
+            raise LookupError("this run service was built without conversations")
+        return self._conversations
+
     def _runner_for(self, deployment: Deployment, token: TokenProvider) -> Runner:
         manifest = deployment.manifest
         if manifest is None or manifest.builder != HARNESS_BUILDER:
@@ -270,6 +335,7 @@ class RunService:
         deployment_id: str | None = None,
         version: int | None = None,
         knowledge_tools: frozenset[str] = frozenset(),
+        conversation_id: str | None = None,
     ) -> PreparedRun:
         """Reserve budget and record the run before streaming starts, so a missing agent
         or an exceeded budget is a normal error response rather than an error inside an
@@ -278,6 +344,25 @@ class RunService:
         if model is None:
             # AgentSpec validation admits only registry models, so this is a bug.
             raise LookupError(f"no capability entry for {spec.model.model_id}")
+        history: tuple[Exchange, ...] = ()
+        if conversation_id is not None:
+            cid = conversation_id
+
+            def earlier() -> tuple[Exchange, ...]:
+                # Refused unless the caller owns it, before anything is reserved.
+                self._chats().get(tenant_id, principal, agent_id, cid)
+                return history_window(self._chats().transcript(tenant_id, cid))
+
+            history = await anyio.to_thread.run_sync(earlier)
+        # Members only: an API key can stand for many people (ADR-0014).
+        memory_actor = (
+            actor_id(agent_id, principal)
+            if self._memory is not None
+            and spec.memory
+            and kind is RunKind.INVOKE
+            and not principal.startswith("apikey:")
+            else None
+        )
         started = self._clock()
         run_id = new_run_id()
         reservation = Reservation(
@@ -297,7 +382,8 @@ class RunService:
                 spec.limits.max_iterations * KNOWLEDGE_SEARCH_MICRO_USD
                 if knowledge_tools and runner.bills_runtime
                 else 0
-            ),
+            )
+            + _input_estimate_micro_usd(model, spec, history, memory_actor is not None),
             expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
         )
         await anyio.to_thread.run_sync(self._usage.acquire, reservation, self._limits, started)
@@ -315,6 +401,15 @@ class RunService:
             version=version,
         )
         try:
+            if conversation_id is not None:
+                await anyio.to_thread.run_sync(
+                    self._chats().lock,
+                    tenant_id,
+                    principal,
+                    conversation_id,
+                    run_id,
+                    reservation.expires_at,
+                )
             await anyio.to_thread.run_sync(self._runs.create, run)
         except BaseException:
             with anyio.CancelScope(shield=True):
@@ -327,6 +422,9 @@ class RunService:
             model=model,
             runner=runner,
             knowledge_tools=knowledge_tools,
+            conversation_id=conversation_id,
+            history=history,
+            memory_actor=memory_actor,
         )
 
     async def stream(self, prepared: PreparedRun, message: str) -> AsyncGenerator[RunEvent, None]:
@@ -339,6 +437,8 @@ class RunService:
         terminal_seen = False
         code_interpreter_calls = 0  # each is charged an estimate (Task 11)
         knowledge_searches = 0  # each is charged its price (Task 12)
+        said: list[str] = []  # the agent's answer, kept for the conversation
+        memory_micro_usd = 0
         try:
             yield RunStarted(
                 run_id=run.id,
@@ -348,8 +448,18 @@ class RunService:
             )
             # aclosing: if the client disconnects, the runner (and its model call) is
             # closed right away, not whenever the garbage collector gets to it.
-            async with aclosing(prepared.runner.run(prepared.spec, message, meter)) as events:
+            sent = message
+            if prepared.memory_actor is not None and self._memory is not None:
+                memory_micro_usd += MEMORY_LOOKUP_MICRO_USD
+                facts = await anyio.to_thread.run_sync(
+                    self._memory.recall, prepared.memory_actor, message
+                )
+                sent = with_facts(message, facts)
+            runner_events = prepared.runner.run(prepared.spec, sent, meter, prepared.history)
+            async with aclosing(runner_events) as events:
                 async for event in events:
+                    if isinstance(event, TextDelta):
+                        said.append(event.text)
                     if isinstance(event, ToolCall) and event.name == CODE_INTERPRETER_TOOL_NAME:
                         code_interpreter_calls += 1
                     if isinstance(event, ToolCall) and event.name in prepared.knowledge_tools:
@@ -379,6 +489,11 @@ class RunService:
             runtime = runtime_cost_micro_usd(meter.runtime_seconds) if bills else 0
             runtime += code_interpreter_cost_micro_usd(code_interpreter_calls) if bills else 0
             runtime += knowledge_searches * KNOWLEDGE_SEARCH_MICRO_USD if bills else 0
+            answer = "".join(said)
+            keep = status is RunStatus.SUCCEEDED and bool(answer.strip())
+            if keep and prepared.memory_actor is not None:
+                memory_micro_usd += MEMORY_SAVE_MICRO_USD
+            runtime += memory_micro_usd  # billed whichever runner answered
             if terminal_seen and reported is not None:
                 tokens, estimated = (reported.input_tokens, reported.output_tokens), False
                 cost = prepared.model.cost_micro_usd(*tokens) + runtime
@@ -398,7 +513,32 @@ class RunService:
                 error_code=error_code,
             )
             with anyio.CancelScope(shield=True):
+                await self._remember(prepared, message, answer if keep else None)
                 await self._finish(prepared, outcome)
+
+    async def _remember(self, prepared: PreparedRun, message: str, answer: str | None) -> None:
+        """Keep a finished exchange in its conversation and in long-term memory; a run
+        without an answer only releases the conversation. Failures are logged."""
+        run = prepared.run
+        principal = run.started_by or ""
+        cid = prepared.conversation_id
+
+        def keep() -> None:
+            at = self._clock()
+            if cid is not None:
+                if answer is None:
+                    self._chats().unlock(run.tenant_id, principal, cid, run.id)
+                elif not self._chats().append(
+                    run.tenant_id, principal, cid, run.id, Exchange(message, answer, at)
+                ):
+                    logger.warning("conversation changed during a run", extra={"run_id": run.id})
+            if answer is not None and prepared.memory_actor and self._memory is not None:
+                self._memory.save(prepared.memory_actor, cid or run.id, message, answer, at)
+
+        try:
+            await anyio.to_thread.run_sync(keep)
+        except Exception:
+            logger.exception("failed to keep the exchange", extra={"run_id": run.id})
 
     async def _finish(self, prepared: PreparedRun, outcome: _Outcome) -> None:
         run = prepared.run

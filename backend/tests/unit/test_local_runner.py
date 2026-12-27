@@ -1,5 +1,6 @@
 """LocalStrandsRunner with a scripted model: the real Strands loop, no Bedrock."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,6 +10,7 @@ from strands import ModelRetryStrategy
 from strands.types.exceptions import ModelThrottledException
 
 from cordin.domain.agents import AgentLimits, AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.models import ModelRef
 from cordin.runners.base import RunnerEvent, UsageMeter
 from cordin.runners.events import Done, RunError, StopReason, TextDelta, ToolCall, ToolResult, Usage
@@ -56,6 +58,18 @@ async def test_text_reply_streams_then_usage_then_done() -> None:
     ]
     assert model.calls[0]["system_prompt"] == "Be brief."
     assert model.calls[0]["messages"][-1]["content"] == [{"text": "Say hello"}]
+
+
+@pytest.mark.anyio
+async def test_a_long_history_does_not_use_up_the_token_budget() -> None:
+    # Strands counts input tokens and checks between model calls. Without tools there is
+    # one call, so what the history costs cannot stop a test chat.
+    model = ScriptedModel([Turn(input_tokens=15_000, output_tokens=4)])
+    history = [Exchange("q" * 1_000, "a" * 1_000, datetime.now(UTC)) for _ in range(20)]
+    spec = with_limits(make_spec(), max_tokens_per_run=1_000)
+    events = [e async for e in runner_for(model).run(spec, "hi", UsageMeter(), history)]
+    assert events[-1] == Done(stop_reason=StopReason.END_TURN)
+    assert len(model.calls[0]["messages"]) == 41
 
 
 @pytest.mark.anyio

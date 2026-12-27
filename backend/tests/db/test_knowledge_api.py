@@ -1,7 +1,7 @@
 """Knowledge connectors through the API (Task 12): creating one, uploading and deleting
 documents, the storage limits, roles, deletion and the charge per search."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -10,6 +10,7 @@ from fastapi import FastAPI
 
 from cordin.core.config import Settings
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.knowledge import MAX_DOCUMENT_BYTES
 from cordin.repositories import documents as documents_repository
 from cordin.runners.base import RunnerEvent, UsageMeter
@@ -38,7 +39,11 @@ class SearchingRunner:
         self._calls = calls
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         for i, name in enumerate(self._calls):
             yield ToolCall(tool_use_id=f"t{i}", name=name, input={})

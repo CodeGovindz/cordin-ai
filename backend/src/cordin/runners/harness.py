@@ -21,7 +21,7 @@ the abandoned read, and stops the session.
 import logging
 import secrets
 import time
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -29,6 +29,7 @@ import anyio
 from botocore.exceptions import BotoCoreError, ClientError
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.runtime import OVERHEAD_SECONDS
 from cordin.integrations.agentcore import BearerClientFactory
 from cordin.runners.base import RunnerEvent, UsageMeter
@@ -64,13 +65,25 @@ def new_session_id() -> str:
     return f"cordin-{secrets.token_hex(16)}"  # 39 characters; the API needs 33-100
 
 
-def invoke_request(target: HarnessTarget, session_id: str, message: str) -> dict[str, Any]:
+def invoke_request(
+    target: HarnessTarget,
+    session_id: str,
+    message: str,
+    history: Sequence[Exchange] = (),
+) -> dict[str, Any]:
     """The complete InvokeHarness request. Tested field by field: nothing else is sent."""
     return {
         "harnessArn": target.harness_arn,
         "qualifier": target.endpoint,
         "runtimeSessionId": session_id,
-        "messages": [{"role": "user", "content": [{"text": message}]}],
+        "messages": [
+            *(
+                {"role": role, "content": [{"text": text}]}
+                for e in history
+                for role, text in (("user", e.user), ("assistant", e.assistant))
+            ),
+            {"role": "user", "content": [{"text": message}]},
+        ],
     }
 
 
@@ -118,7 +131,11 @@ class HarnessRunner:
         self.session_id = new_session_id()
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         started = self._monotonic()
         client: Any = None
@@ -127,7 +144,7 @@ class HarnessRunner:
             try:
                 token = await anyio.to_thread.run_sync(self._token)
                 client = self._clients(token)
-                request = invoke_request(self._target, self.session_id, message)
+                request = invoke_request(self._target, self.session_id, message, history)
                 response = await anyio.to_thread.run_sync(lambda: client.invoke_harness(**request))
             except (TokenUnavailableError, ClientError, BotoCoreError) as exc:
                 logger.warning("harness invoke failed", exc_info=exc)

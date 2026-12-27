@@ -31,6 +31,8 @@
 | Version pinning it     | TENANT#<ws>#CONNECTOR#<id> | PIN#<agent_id>#<6-digit version> |
 | Knowledge document     | TENANT#<ws>#CONNECTOR#<id> | DOC#<file name> |
 | Knowledge bytes stored | TENANT#<ws>             | KNOWLEDGE |
+| Conversation           | TENANT#<ws>#CHATS#<principal> | CHAT#<conversation_id> |
+| Its exchanges          | TENANT#<ws>#CHAT#<conversation_id> | TRANSCRIPT |
 | Catalog connector on   | TENANT#<ws>             | CATALOG#<catalog_id> |
 | Version pinning it     | TENANT#<ws>#CATALOG#<catalog_id> | PIN#<agent_id>#<6-digit version> |
 
@@ -138,6 +140,22 @@ def catalog_sk(catalog_id: str) -> str:
 
 def catalog_pins_pk(workspace_id: str, catalog_id: str) -> str:
     return f"TENANT#{workspace_id}#CATALOG#{catalog_id}"
+
+
+CHAT_SK_PREFIX: Final = "CHAT#"
+TRANSCRIPT_SK: Final = "TRANSCRIPT"
+
+
+def chats_pk(workspace_id: str, principal: str) -> str:
+    return f"TENANT#{workspace_id}#CHATS#{principal}"
+
+
+def chat_pk(workspace_id: str, conversation_id: str) -> str:
+    return f"TENANT#{workspace_id}#CHAT#{conversation_id}"
+
+
+def chat_sk(conversation_id: str) -> str:
+    return f"{CHAT_SK_PREFIX}{conversation_id}"
 
 
 DOCUMENT_SK_PREFIX: Final = "DOC#"

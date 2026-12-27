@@ -123,6 +123,18 @@ Knowledge connectors (a Managed Knowledge Base behind the shared gateway):
 | T | A hostile upload | Type, content and size checked; AWS parses it outside Cordin | `test_knowledge_api.py` |
 | D | Uploads run up storage charges | 4 MB a file, 100 files a connector, 20 MB a workspace, held by DynamoDB conditions; each search charged | `test_knowledge_api.py` |
 
+Conversations and long-term memory:
+
+| STRIDE | Threat | Control | Evidence |
+|---|---|---|---|
+| I | A member or workspace owner reads another's conversation | The principal is part of the key; anyone else gets 404 before anything runs | `test_nobody_else_can_use_a_conversation_not_even_an_owner` |
+| I | One member's facts reach another member or agent | A namespace per agent and member, built from the session, never from the request | F98, F104; `test_members_see_and_delete_only_their_own_facts` |
+| I | An API key shared by many people accumulates memory | API keys get no memory | `test_an_api_key_has_its_own_conversations`; F104 |
+| E | An agent reads or writes memory itself | No memory permission in any agent role; only the backend calls it | ADR-0014 |
+| T | A planted "memory" steers later runs | Only that member is affected; facts are marked as information; tool permissions still apply | F99; `test_memory_is_recalled_saved_and_charged_for_members` |
+| I | Data outlives a member's deletion | Clearing memory and deleting an agent remove facts and raw exchanges | F104; `test_every_event_of_an_actor_is_deleted` |
+| D | Long histories run up cost | 20 exchanges or 40 KB sent; input reserved against the budget | `test_conversations.py` |
+
 ### B6. Consent
 
 | STRIDE | Threat | Control | Evidence |
@@ -151,6 +163,7 @@ Knowledge connectors (a Managed Knowledge Base behind the shared gateway):
 | Task 10c F55: `Baggage` carries the account and runtime IDs to connector APIs | Connector owners learn AWS identifiers | Documented to owners | Accepted |
 | A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |
 | Anyone who can run an agent can get any text in its knowledge connectors | No per-document permissions | Owners choose which agents get which connector | Accepted |
+| A removed member's facts stay until the agent is deleted | Data kept longer than a member expects | The member can no longer reach the workspace; conversations expire in 30 days | Task 15 |
 | Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch | Task 14: evaluation cases |
 | R2a F3: a token holder gets a root shell and the agent role | Per-agent blast radius | Per-agent least-privilege roles under a boundary | Accepted by design |
 | DNS rebinding after the connector check | The gateway may call a changed address | Public and AWS addresses only | Task 15: recheck at publish |

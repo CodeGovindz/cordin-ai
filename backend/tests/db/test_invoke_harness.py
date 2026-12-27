@@ -1,6 +1,6 @@
 """Invoke runs AgentCore deployments on the harness runner (Task 9, ADR-0008/0009)."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from cordin.core.config import Settings
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.drift import DriftClass, DriftFinding
 from cordin.runners.base import RunnerEvent, UsageMeter
 from cordin.runners.events import Done, StopReason, TextDelta, Usage
@@ -36,7 +37,11 @@ class FakeHarnessRunner:
         seen.append((target, token))
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         try:
             meter.record(1_000, 100)

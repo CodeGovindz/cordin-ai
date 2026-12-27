@@ -37,6 +37,7 @@ TOOLS_OUTPUTS = {
 TOOL_FILTER_STACK = "cordin-dev-tool-filter"
 TOOL_HOOK_STACK = "cordin-dev-tool-hook"
 WEB_FETCH_STACK = "cordin-dev-web-fetch"
+MEMORY_STACK = "cordin-dev-memory"
 USER_TOOLS_STACK = "cordin-dev-user-tools"
 USER_TOOLS_OUTPUTS = {
     "UserToolsGatewayArn": "CORDIN_USER_TOOLS_GATEWAY_ARN",
@@ -104,6 +105,10 @@ def main() -> None:
         if "WebFetchArn" in web and "WebHostsTableName" in web:
             print(f"$env:CORDIN_WEB_FETCH_ARN = '{web['WebFetchArn']}'")
             print(f"$env:CORDIN_WEB_HOSTS_TABLE = '{web['WebHostsTableName']}'")
+        # Long-term memory (Task 13).
+        memory = optional_outputs(MEMORY_STACK)
+        if "MemoryId" in memory:
+            print(f"$env:CORDIN_MEMORY_ID = '{memory['MemoryId']}'")
         hook = optional_outputs(TOOL_HOOK_STACK)
         if "ToolHookArn" in hook and "ToolRulesTableName" in hook:
             print(f"$env:CORDIN_TOOL_HOOK_ARN = '{hook['ToolHookArn']}'")

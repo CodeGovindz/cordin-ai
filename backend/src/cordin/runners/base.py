@@ -1,10 +1,11 @@
 """The engine-neutral runner interface."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.runners.events import (
     ConsentRequired,
     Done,
@@ -60,5 +61,11 @@ class Runner(Protocol):
         ...
 
     def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
-    ) -> AsyncGenerator[RunnerEvent, None]: ...
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
+    ) -> AsyncGenerator[RunnerEvent, None]:
+        """`history` is the earlier part of the conversation, oldest first."""
+        ...

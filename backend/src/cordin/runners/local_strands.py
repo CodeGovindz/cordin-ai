@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 import threading
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator, Sequence
 from typing import Any, Final, cast
 
 import boto3
@@ -22,6 +22,7 @@ from strands.types.agent import Limits
 from strands.types.exceptions import MaxTokensReachedException, ModelThrottledException
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.models import ModelRef
 from cordin.runners.base import RunnerEvent, UsageMeter
 from cordin.runners.events import (
@@ -151,12 +152,21 @@ class LocalStrandsRunner:
         return False  # runs in this process; only model tokens cost money
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         agent = Agent(
             model=self._model_factory(spec.model),
             system_prompt=spec.instructions,
             tools=[],
+            messages=[
+                {"role": role, "content": [{"text": text}]}  # type: ignore[typeddict-item]
+                for e in history
+                for role, text in (("user", e.user), ("assistant", e.assistant))
+            ],
             callback_handler=None,
             retry_strategy=self._retry_strategy(),
         )

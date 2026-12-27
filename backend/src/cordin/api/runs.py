@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from cordin.api.agents import AgentId
 from cordin.api.security import AgentInvoker, AgentTester, Invoker, RunReader, auth_service
 from cordin.core.errors import ErrorResponse, ServiceBusyError
+from cordin.domain.conversations import CONVERSATION_ID_PATTERN
 from cordin.domain.lifecycle import DEPLOYMENT_ID_PATTERN
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
 from cordin.integrations.cognito import IdentityProviderError, MachineTokens
@@ -50,6 +51,14 @@ class TestChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     message: str = Field(min_length=1, max_length=10_000)
+
+
+class ChatRequest(TestChatRequest):
+    conversation_id: str | None = Field(
+        default=None,
+        pattern=CONVERSATION_ID_PATTERN,
+        description="Continue one of your conversations with this agent",
+    )
 
 
 class RunResponse(BaseModel):
@@ -127,11 +136,11 @@ def _runs(request: Request) -> RunRepository:
     response_class=StreamingResponse,
 )
 async def test_chat(
-    agent_id: AgentId, body: TestChatRequest, access: AgentTester, request: Request
+    agent_id: AgentId, body: ChatRequest, access: AgentTester, request: Request
 ) -> StreamingResponse:
     service = _service(request)
     prepared = await service.prepare_test_chat(
-        access.workspace_id, access.session.user_sub, agent_id
+        access.workspace_id, access.session.user_sub, agent_id, body.conversation_id
     )
     return _event_stream(service, prepared, body.message)
 
@@ -211,7 +220,7 @@ async def test_deployment(
     response_model=InvokeResponse,
     responses={
         **_start_errors,
-        409: {"model": ErrorResponse, "description": "agent_not_published"},
+        409: {"model": ErrorResponse, "description": "agent_not_published or conversation_busy"},
         200: {
             "content": {"text/event-stream": {}},
             "description": "The run's result as JSON, or its events with "
@@ -221,7 +230,7 @@ async def test_deployment(
 )
 async def invoke(
     agent_id: AgentId,
-    body: TestChatRequest,
+    body: ChatRequest,
     invoker: AgentInvoker,
     request: Request,
     accept: Annotated[str | None, Header(max_length=200)] = None,
@@ -237,6 +246,7 @@ async def invoke(
         agent_id,
         _token_provider(request, invoker),
         as_member=invoker.session is not None,
+        conversation_id=body.conversation_id,
     )
     if accept is not None and "text/event-stream" in accept:
         return _event_stream(service, prepared, body.message)

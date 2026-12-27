@@ -326,6 +326,23 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}/documents/pwned.txt"),
         connector_in_own_workspace("DELETE", "/documents/pwned.txt"),
     ),
+    ("POST", "/v1/agents/{agent_id}/conversations"): both_ways(
+        "POST", "/v1/agents/{agent}/conversations"
+    ),
+    ("GET", "/v1/agents/{agent_id}/conversations"): both_ways(
+        "GET", "/v1/agents/{agent}/conversations"
+    ),
+    ("GET", "/v1/agents/{agent_id}/conversations/{conversation_id}"): both_ways(
+        "GET", "/v1/agents/{agent}/conversations/cnv_00000000000000000000000000000000"
+    ),
+    ("DELETE", "/v1/agents/{agent_id}/conversations/{conversation_id}"): both_ways(
+        "DELETE", "/v1/agents/{agent}/conversations/cnv_00000000000000000000000000000000"
+    ),
+    ("GET", "/v1/agents/{agent_id}/memory"): both_ways("GET", "/v1/agents/{agent}/memory"),
+    ("DELETE", "/v1/agents/{agent_id}/memory"): both_ways("DELETE", "/v1/agents/{agent}/memory"),
+    ("DELETE", "/v1/agents/{agent_id}/memory/{record_id}"): both_ways(
+        "DELETE", "/v1/agents/{agent}/memory/mem-1"
+    ),
     ("DELETE", "/v1/workspaces/{workspace_id}/connectors/{connector_id}/block"): both(
         via_path("DELETE", "/v1/workspaces/{ws}/connectors/{connector}/block"),
         connector_in_own_workspace("DELETE", "/block"),

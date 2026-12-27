@@ -85,6 +85,13 @@ class ToolsUnavailableError(ConflictError):
         super().__init__("This agent uses connectors, which need the AgentCore publish target.")
 
 
+class MemoryNotAvailableError(ConflictError):
+    code = "memory_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("This version uses long-term memory, which is not configured.")
+
+
 class LeaseLostError(Exception):
     """Another worker took the job over; stop without changing anything."""
 
@@ -99,6 +106,12 @@ class Retained:
 
     versions: frozenset[int] = frozenset()
     deployments: frozenset[str] = frozenset()
+
+
+class AgentMemory(Protocol):
+    """What deleting an agent must also remove (Task 13)."""
+
+    def forget_agent(self, agent_id: str) -> None: ...
 
 
 class Builder(Protocol):
@@ -206,12 +219,14 @@ class PublishingService:
         workspaces: WorkspaceRepository,
         builder: Builder,
         tools: "ToolPinner | None" = None,
+        memory: AgentMemory | None = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
         self._workspaces = workspaces
         self._builder = builder
         self._tools = tools
+        self._memory = memory
         self.runner: JobRunner = InlineJobRunner(self)
 
     @property
@@ -266,6 +281,11 @@ class PublishingService:
         blocking = [f for f in self.drift(tenant_id, agent_id) if f.blocking]
         if blocking:
             raise DriftDetectedError(blocking)
+        if (
+            self._memory is None
+            and self._lifecycle.version(tenant_id, agent_id, version).spec.memory
+        ):
+            raise MemoryNotAvailableError()
         deployment = self._lifecycle.start_deployment(tenant_id, agent_id, version, actor=actor)
         job = self._lifecycle.job(build_job_id(deployment.id))
         if job is not None:
@@ -314,6 +334,8 @@ class PublishingService:
         if job.kind is JobKind.CLEANUP:
             if job.harness is not None:
                 self._builder.cleanup(job.harness, heartbeat)
+            if self._memory is not None:
+                self._memory.forget_agent(job.agent_id)  # a failure keeps the job
             self._lifecycle.finish_job(job.id)
             return []
         if job.deployment_id is None:

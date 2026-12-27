@@ -142,6 +142,12 @@ class Settings(BaseSettings):
         default=None, pattern=r"^arn:aws:iam::\d{12}:role/cordin-[a-z0-9]+-knowledge$"
     )
 
+    # Long-term memory (cordin-<stage>-memory output, Task 13). Without it, versions
+    # that use memory cannot be published.
+    memory_id: str | None = Field(
+        default=None, pattern=r"^cordin_[a-z0-9]+_memory-[A-Za-z0-9]{10}$"
+    )
+
     # ---------------------------------------------------------------- usage (ADR-0006)
     # Estimated model spend per calendar month (UTC), in US dollars. The platform budget
     # protects the AWS bill; the user budget stops one person spreading runs over many

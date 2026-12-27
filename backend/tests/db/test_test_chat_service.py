@@ -1,13 +1,14 @@
 """RunService lifecycle edge cases, against DynamoDB Local."""
 
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from datetime import UTC, datetime
 
 import anyio
 import pytest
 
 from cordin.domain.agents import AgentSpec
+from cordin.domain.conversations import Exchange
 from cordin.domain.runs import RunStatus
 from cordin.domain.usage import Scope, UsageLimits, month_of
 from cordin.repositories.agents import AgentNotFoundError, AgentRepository
@@ -37,7 +38,11 @@ class SlowRunner:
         self.closed = False
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         try:
             meter.record(100, 10)  # an earlier model call that finished
@@ -54,7 +59,11 @@ class SilentRunner:
     bills_runtime = False
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         yield TextDelta(text="x")
 
@@ -64,7 +73,11 @@ class ReportingRunner:
     bills_runtime = False
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         meter.record(1_000, 100)
         yield Usage(input_tokens=1_000, output_tokens=100)
@@ -78,7 +91,11 @@ class RuntimeBillingRunner(ReportingRunner):
     bills_runtime = True
 
     async def run(
-        self, spec: AgentSpec, message: str, meter: UsageMeter
+        self,
+        spec: AgentSpec,
+        message: str,
+        meter: UsageMeter,
+        history: Sequence[Exchange] = (),
     ) -> AsyncGenerator[RunnerEvent, None]:
         try:
             async for event in super().run(spec, message, meter):
