@@ -78,7 +78,7 @@ def _utc_now() -> datetime:
 
 
 TokenProvider = Callable[[], str]  # blocking; raises an AppError if no token is available
-HarnessRunnerFactory = Callable[[HarnessTarget, str], Runner]
+HarnessRunnerFactory = Callable[[HarnessTarget, str | None], Runner]
 
 
 def _worst_case_builtins_micro_usd(spec: AgentSpec, bills_runtime: bool) -> int:
@@ -240,15 +240,15 @@ class RunService:
         tenant_id: str,
         principal: str,
         agent_id: str,
-        token: TokenProvider,
+        token: TokenProvider | None,
         *,
         as_member: bool,
         conversation_id: str | None = None,
     ) -> PreparedRun:
         """Run the live deployment's version, on the runtime it was built for. The run
         stays on the deployment read here, even if the pointer moves while it runs
-        (ADR-0002). `token` is called only for harness deployments, before anything is
-        reserved, so an ended session is an ordinary error response (ADR-0008)."""
+        (ADR-0002). `token` is called only for agents with per-user connectors, before
+        anything is reserved, so an ended session is an ordinary error response."""
 
         def live() -> tuple[Deployment, AgentVersion, Runner]:
             pointer = self._lifecycle.pointer(tenant_id, agent_id)
@@ -321,13 +321,12 @@ class RunService:
         principal: str,
         deployment: Deployment,
         version: AgentVersion,
-        token: TokenProvider,
         *,
         score: bool,
     ) -> PreparedRun:
         """Run one test case against a built deployment (Task 14), charged to the
         publisher. With `score`, the session is kept and the score's price reserved."""
-        runner = await anyio.to_thread.run_sync(self._runner_for, deployment, token)
+        runner = await anyio.to_thread.run_sync(self._runner_for, deployment, None)
         session_id: str | None = None
         if score and isinstance(runner, KeepsSession):
             session_id = runner.keep_session()
@@ -351,7 +350,7 @@ class RunService:
             raise LookupError("this run service was built without conversations")
         return self._conversations
 
-    def _runner_for(self, deployment: Deployment, token: TokenProvider) -> Runner:
+    def _runner_for(self, deployment: Deployment, token: TokenProvider | None) -> Runner:
         manifest = deployment.manifest
         if manifest is None or manifest.builder != HARNESS_BUILDER:
             return self._runner
@@ -360,6 +359,10 @@ class RunService:
         if self._harness_runners is None:
             raise DeploymentUnavailableError()
         target = HarnessTarget(harness_arn=manifest.harness_arn, endpoint=manifest.endpoint)
+        if not manifest.member_sign_in:
+            return self._harness_runners(target, None)
+        if token is None:
+            raise UserToolsNeedMemberError()
         return self._harness_runners(target, token())
 
     async def _prepare(

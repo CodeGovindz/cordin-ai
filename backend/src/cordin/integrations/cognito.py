@@ -11,7 +11,6 @@ Tokens never appear in exceptions, reprs or logs.
 
 import base64
 import hashlib
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,14 +19,24 @@ from urllib.parse import urlencode
 
 import httpx2
 import jwt
+from botocore.exceptions import BotoCoreError, ClientError
 from jwt import PyJWKClient, PyJWKSet
+
+from cordin.domain.compiler import WORKSPACE_CLAIM
 
 if TYPE_CHECKING:
     from mypy_boto3_cognito_idp import CognitoIdentityProviderClient
 
+if TYPE_CHECKING:
+    pass
+
 SCOPES: Final = ("openid", "email", "profile", "cordin-gateway/invoke")  # R2b F11
 _ALGORITHMS: Final = ["RS256"]
 _LEEWAY_SECONDS: Final = 10
+# GetTokensFromRefreshToken refusals that end the session.
+_REFUSED_REFRESH: Final = frozenset(
+    {"NotAuthorizedException", "RefreshTokenReuseException", "UserNotFoundException"}
+)
 _TIMEOUT: Final = httpx2.Timeout(10.0, connect=5.0)
 
 
@@ -77,9 +86,10 @@ def pkce_challenge(verifier: str) -> str:
 
 
 class CognitoOAuth:
-    def __init__(self, config: CognitoConfig, http: httpx2.Client) -> None:
+    def __init__(self, config: CognitoConfig, http: httpx2.Client, idp: Any = None) -> None:
         self._config = config
         self._http = http
+        self._idp = idp  # an unsigned `cognito-idp` client, for workspace refreshes
 
     @property
     def config(self) -> CognitoConfig:
@@ -127,6 +137,34 @@ class CognitoOAuth:
 
     def refresh(self, refresh_token: str) -> TokenSet:
         return self._token({"grant_type": "refresh_token", "refresh_token": refresh_token})
+
+    def refresh_for_workspace(self, refresh_token: str, workspace_id: str) -> TokenSet:
+        """A refresh that names a workspace to the pre token generation trigger. Only
+        this API passes client metadata to it; `/oauth2/token` does not (Task 15
+        F115)."""
+        if self._idp is None:
+            raise IdentityProviderError("no Cognito API client", rejected=False)
+        try:
+            result = self._idp.get_tokens_from_refresh_token(
+                RefreshToken=refresh_token,
+                ClientId=self._config.client_id,
+                ClientSecret=self._config.client_secret,
+                ClientMetadata={WORKSPACE_CLAIM: workspace_id},
+            )["AuthenticationResult"]
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code", ""))
+            raise IdentityProviderError(
+                f"GetTokensFromRefreshToken: {code}", rejected=code in _REFUSED_REFRESH
+            ) from None
+        except BotoCoreError as exc:
+            raise IdentityProviderError(
+                f"Cognito unreachable: {type(exc).__name__}", rejected=False
+            ) from None
+        return TokenSet(
+            access_token=str(result["AccessToken"]),
+            expires_in=int(result["ExpiresIn"]),
+            refresh_token=result.get("RefreshToken"),
+        )
 
     def revoke(self, refresh_token: str) -> None:
         """Revoking a refresh token also invalidates the access tokens issued from it."""
@@ -282,63 +320,6 @@ class TokenVerifier:
 
 RUNTIME_SCOPE: Final = "cordin-runtime/invoke"
 _MACHINE_TOKEN_MARGIN: Final = 120  # seconds of validity a cached token must still have
-
-
-class MachineTokens:
-    """Client-credentials access tokens from the `cordin-invoker` app client, for runs
-    started with an API key (Task 8 decision 1, ADR-0007): a key has no user token, and
-    harnesses accept only JWTs. Cognito bills each token request, so one token is cached
-    and shared until two minutes before it expires. Tokens never leave the backend."""
-
-    def __init__(
-        self,
-        *,
-        domain_url: str,
-        client_id: str,
-        client_secret: str,
-        http: httpx2.Client,
-        clock: Callable[[], float],
-    ) -> None:
-        self._url = f"{domain_url}/oauth2/token"
-        self._auth = httpx2.BasicAuth(client_id, client_secret)
-        self._http = http
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._token: str | None = None
-        self._expires_at = 0.0
-
-    def __repr__(self) -> str:
-        return "MachineTokens(...)"
-
-    def token(self) -> str:
-        with self._lock:  # one request at a time, so concurrent runs share one token
-            now = self._clock()
-            if self._token is not None and self._expires_at - now > _MACHINE_TOKEN_MARGIN:
-                return self._token
-            try:
-                response = self._http.post(
-                    self._url,
-                    data={"grant_type": "client_credentials", "scope": RUNTIME_SCOPE},
-                    auth=self._auth,
-                    timeout=_TIMEOUT,
-                )
-            except httpx2.HTTPError as exc:
-                raise IdentityProviderError(
-                    f"Cognito /oauth2/token unreachable: {type(exc).__name__}", rejected=False
-                ) from None
-            body = _json_object(response)
-            access, expires_in = body.get("access_token"), body.get("expires_in")
-            if response.status_code != 200 or not isinstance(access, str):
-                raise IdentityProviderError(
-                    f"machine token request returned {response.status_code} "
-                    f"{body.get('error', '')}".strip(),
-                    rejected=response.status_code == 400,
-                )
-            if not isinstance(expires_in, int) or expires_in <= _MACHINE_TOKEN_MARGIN:
-                raise IdentityProviderError("machine token lifetime too short", rejected=False)
-            self._token, self._expires_at = access, now + expires_in
-            return access
-
 
 # ---------------------------------------------------------------------- client secret
 

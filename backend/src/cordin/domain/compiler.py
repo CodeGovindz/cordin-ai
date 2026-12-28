@@ -7,7 +7,10 @@ manifest can record a hash of exactly what was sent (ADR-0005 decision 4). Rules
   agent the default built-in set, which includes `shell` (Task 8 F32).
 - Limits are always explicit (`maxIterations`, `maxTokens`, `timeoutSeconds`), never
   service defaults (75 iterations, 3600 s).
-- Memory is off until multi-turn sessions arrive (Task 13).
+- Harness memory is always off; Cordin keeps conversations itself (ADR-0014).
+- Sign-in (ADR-0016): an agent with per-user connectors takes the member's token and
+  requires its `cordin_workspace` claim. Every other agent has no JWT authorizer, so
+  only AWS sign-in (SigV4) reaches it.
 - Sessions idle out after 60 s; the runner also stops each one (ADR-0008).
 - Only typed model parameters are sent; never `additionalParams` (ADR-0002a).
 - Tools (Task 10, ADR-0004a): one `agentcore_gateway` entry for the shared gateway,
@@ -39,6 +42,9 @@ from cordin.domain.lifecycle import PinnedTool
 
 IDLE_SESSION_SECONDS: Final = 60
 MAX_SESSION_SECONDS: Final = 960  # longest run (900 s) plus room to stop it
+# The access token claim naming the workspace it was issued for (the pre token
+# generation trigger adds it; lambda/pre_token).
+WORKSPACE_CLAIM: Final = "cordin_workspace"
 _AGENT_HEX_RE: Final = re.compile(r"^agt_([0-9a-f]{32})$")
 
 
@@ -78,7 +84,8 @@ class HarnessContext:
     harness_name: str
     role_arn: str
     discovery_url: str
-    allowed_clients: tuple[str, ...]
+    member_client_id: str  # the app client of members' tokens
+    workspace_id: str
     tags: dict[str, str] = field(default_factory=dict)
     gateway_arn: str | None = None  # the shared tool gateway; needed only with tools
     user_gateway: "UserGateway | None" = None  # needed only with catalog connectors
@@ -230,10 +237,21 @@ def _common(spec: AgentSpec, ctx: HarnessContext, tools: Sequence[PinnedTool]) -
 
 
 def _authorizer(ctx: HarnessContext) -> dict[str, Any]:
+    """Members' tokens issued for this workspace only (Task 15 F116)."""
     return {
         "customJWTAuthorizer": {
             "discoveryUrl": ctx.discovery_url,
-            "allowedClients": list(ctx.allowed_clients),
+            "allowedClients": [ctx.member_client_id],
+            "customClaims": [
+                {
+                    "inboundTokenClaimName": WORKSPACE_CLAIM,
+                    "inboundTokenClaimValueType": "STRING",
+                    "authorizingClaimMatchValue": {
+                        "claimMatchOperator": "EQUALS",
+                        "claimMatchValue": {"matchValueString": ctx.workspace_id},
+                    },
+                }
+            ],
         }
     }
 
@@ -245,7 +263,11 @@ def create_request(
         "harnessName": ctx.harness_name,
         **_common(spec, ctx, tools),
         "memory": {"disabled": {}},
-        "authorizerConfiguration": _authorizer(ctx),
+        **(
+            {"authorizerConfiguration": _authorizer(ctx)}
+            if any(t.gateway == USER_GATEWAY_TOOL_NAME for t in tools)
+            else {}
+        ),
         "tags": dict(ctx.tags),
     }
 

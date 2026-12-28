@@ -1,6 +1,6 @@
 """Task 13 live test: conversations and long-term memory through the product.
 
-An agent with `memory: true` is published and run with the invoker's machine token under
+An agent with `memory: true` is published and run as an API key would under
 made-up member IDs, so memory applies without a browser sign-in. Cases: a conversation
 remembers earlier turns, also after a publish; facts are extracted and recalled in a new
 conversation; another member and an API key get nothing; the member can delete them;
@@ -38,7 +38,6 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.main import (
     build_agentcore_builder,
     build_agentcore_tools,
-    build_machine_tokens,
     harness_runner_factory,
     usage_limits,
 )
@@ -117,7 +116,6 @@ def run(cfg: Settings) -> None:
         conversations=chats,
         memory=memory,
     )
-    machine = build_machine_tokens(cfg)
     control = session().client("bedrock-agentcore-control")
     logs = session().client("logs")
     owner = str(uuid.uuid4())
@@ -162,7 +160,7 @@ def run(cfg: Settings) -> None:
             ws,
             principal,
             agent.id,
-            machine.token,
+            None,
             as_member=False,
             conversation_id=conversation,
         )

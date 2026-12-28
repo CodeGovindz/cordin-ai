@@ -12,6 +12,7 @@ A cancelled transaction is reported as a 409 the client can retry after reloadin
 """
 
 import json
+import secrets
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 from decimal import Decimal
@@ -950,6 +951,19 @@ class LifecycleRepository:
                 "ExpressionAttributeNames": {"#pk": PK},
             }
         }
+
+    def member_cleanup(
+        self, tenant_id: str, user_sub: str
+    ) -> "tuple[Job, TransactWriteItemTypeDef]":
+        """The job for a member being removed, and its item for the same transaction."""
+        job = Job(
+            id=f"forget-{secrets.token_hex(16)}",
+            kind=JobKind.FORGET_MEMBER,
+            tenant_id=tenant_id,
+            agent_id="",
+            member=user_sub,
+        )
+        return job, self._job_put(job)
 
     def _job_delete(self, job_id: str) -> "TransactWriteItemTypeDef":
         return {

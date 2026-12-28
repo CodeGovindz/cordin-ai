@@ -28,7 +28,7 @@ CONFIG = BuilderConfig(
     role_path="/cordin/dev/agents/",
     boundary_arn="arn:aws:iam::000000000000:policy/cordin-dev-agent-boundary",
     discovery_url="https://issuer/.well-known/openid-configuration",
-    allowed_clients=("bff", "invoker"),
+    member_client_id="bff",
     poll_seconds=0,
     role_retry_seconds=0,
 )
@@ -411,6 +411,28 @@ def test_release_leaves_a_harness_still_being_created_or_deleted(
 
     assert names(control) == ["00000001", "00000002"]
     assert [c["harnessId"] for c in control.named("delete_harness")] == [creating.harness_id]
+
+
+def test_the_record_known_before_a_build_is_the_one_the_build_makes(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    b = builder(aws)
+    _, built = b.build(deployment(1), version(1), frozenset(), noop)
+    assert b.record_for(deployment(1).agent_id) == built
+
+
+def test_cleanup_of_an_agent_that_never_got_a_role_touches_no_role(
+    aws: tuple[FakeControl, FakeIam, FakeLogs],
+) -> None:
+    _, iam, _ = aws
+
+    def refused(**_: Any) -> None:
+        raise AssertionError("IAM refuses deletes of a role that does not exist")
+
+    iam.delete_role = refused  # type: ignore[method-assign,assignment]
+    iam.delete_role_policy = refused  # type: ignore[method-assign,assignment]
+    b = builder(aws)
+    b.cleanup(b.record_for(deployment(1).agent_id), noop)
 
 
 def test_cleanup_deletes_everything_and_is_safe_to_repeat(

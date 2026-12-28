@@ -4,7 +4,6 @@ Each SSE message is `event: <type>` plus `data: <json>` with the same `type` ins
 clients can use either EventSource listeners or a single JSON parser.
 """
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime
@@ -17,18 +16,16 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cordin.api.agents import AgentId
 from cordin.api.security import AgentInvoker, AgentTester, Invoker, RunReader, auth_service
-from cordin.core.errors import ErrorResponse, ServiceBusyError
+from cordin.core.errors import ErrorResponse
 from cordin.domain.conversations import CONVERSATION_ID_PATTERN
 from cordin.domain.lifecycle import DEPLOYMENT_ID_PATTERN
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
-from cordin.integrations.cognito import IdentityProviderError, MachineTokens
 from cordin.repositories.agents import AgentNotFoundError
 from cordin.repositories.runs import RunRepository
 from cordin.runners.events import ConsentRequired, RunError, RunEvent, TextDelta
 from cordin.services.runs import PreparedRun, RunService, TokenProvider
 
 router = APIRouter(tags=["runs"])
-logger = logging.getLogger("cordin.api.runs")
 
 _event_adapter: TypeAdapter[RunEvent] = TypeAdapter(RunEvent)
 _errors: dict[int | str, dict[str, Any]] = {
@@ -145,32 +142,14 @@ async def test_chat(
     return _event_stream(service, prepared, body.message)
 
 
-class RuntimeAuthUnavailableError(ServiceBusyError):
-    code = "runtime_auth_unavailable"
-
-    def __init__(self) -> None:
-        super().__init__("The agent cannot be reached right now. Try again shortly.")
-
-
-def _token_provider(request: Request, invoker: Invoker) -> TokenProvider:
-    """The bearer token a harness run sends (ADR-0008): the member's own access token,
-    refreshed if needed, or the workspace machine token for API keys."""
-    if invoker.session is not None:
-        session = invoker.session
-        auth = auth_service(request)
-        return lambda: auth.fresh_access_token(session)
-    machine: MachineTokens | None = request.app.state.machine_tokens
-
-    def machine_token() -> str:
-        if machine is None:
-            raise RuntimeAuthUnavailableError()
-        try:
-            return machine.token()
-        except IdentityProviderError:
-            logger.warning("machine token unavailable", exc_info=True)
-            raise RuntimeAuthUnavailableError() from None
-
-    return machine_token
+def _token_provider(request: Request, invoker: Invoker) -> TokenProvider | None:
+    """The member's token for this workspace, which only agents with per-user
+    connectors are sent (ADR-0016). API keys have none."""
+    session = invoker.session
+    if session is None:
+        return None
+    auth = auth_service(request)
+    return lambda: auth.workspace_access_token(session, invoker.workspace_id)
 
 
 def _event_stream(service: RunService, prepared: PreparedRun, message: str) -> StreamingResponse:
@@ -210,7 +189,8 @@ async def test_deployment(
         session.user_sub,
         agent_id,
         deployment_id,
-        lambda: auth_service(request).fresh_access_token(session),  # harness builds only
+        # Asked for only if the agent has per-user connectors.
+        lambda: auth_service(request).workspace_access_token(session, access.workspace_id),
     )
     return _event_stream(service, prepared, body.message)
 

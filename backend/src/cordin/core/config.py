@@ -82,7 +82,6 @@ class Settings(BaseSettings):
     agent_role_path: str = Field(default="/cordin/dev/agents/", pattern=r"^/([A-Za-z0-9_-]+/)+$")
     harness_name_prefix: str = Field(default="cordin_dev_", pattern=r"^[a-z][a-z0-9_]{1,15}$")
     # The machine client for API key runs (ADR-0008). Its secret is read from Cognito.
-    auth_invoker_client_id: str | None = Field(default=None, pattern=r"^[a-z0-9]{1,128}$")
     # The shared tool gateway (cordin-<stage>-tools stack outputs, ADR-0004a). Without
     # both, connectors are unavailable and agents with tools cannot be versioned.
     tools_gateway_arn: str | None = Field(
@@ -187,7 +186,6 @@ class Settings(BaseSettings):
                 name
                 for name, value in (
                     ("auth_user_pool_id", self.auth_user_pool_id),
-                    ("auth_invoker_client_id", self.auth_invoker_client_id),
                     ("agent_boundary_arn", self.agent_boundary_arn),
                 )
                 if value is None

@@ -36,7 +36,7 @@ class Agent:
         self.tools: dict[str, list[str]] = {}
         self.errors: set[str] = set()
         self.sent: list[str] = []
-        self.tokens: list[str] = []
+        self.tokens: list[str | None] = []
         self.kept: list[str] = []  # sessions left open for scoring
 
 
@@ -117,11 +117,11 @@ def app(
     scorer: FakeScorer,
     builder: FakeBuilder,
 ) -> FastAPI:
-    def harness(target: HarnessTarget, token: str) -> AgentRunner:
+    def harness(target: HarnessTarget, token: str | None) -> AgentRunner:
         agent.tokens.append(token)
         return AgentRunner(agent)
 
-    app = make_auth_app(
+    return make_auth_app(
         settings,
         bedrock_stub[0],
         dynamodb_local,
@@ -130,8 +130,6 @@ def app(
         harness_runners=harness,
         scorer=scorer,
     )
-    app.state.machine_tokens = type("Tokens", (), {"token": lambda self: "machine"})()
-    return app
 
 
 @pytest.fixture
@@ -195,7 +193,7 @@ def test_passing_cases_let_the_version_go_live(
     assert all(c["cost_micro_usd"] > 0 and c["run_id"] for c in evaluation["cases"])
     assert "session_id" not in evaluation["cases"][0]
     assert sorted(agent.sent) == ["hi", "poem"]
-    assert agent.tokens == ["machine", "machine"]  # case runs act as no member
+    assert agent.tokens == [None, None]  # case runs act as no member
     assert builder.retained_logs != []
     assert body["runs"] == {"count": 0, "failed": 0, "cost_micro_usd": 0}
 

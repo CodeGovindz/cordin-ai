@@ -417,6 +417,9 @@ def test_audit_is_owner_only_and_pages(owner: SignedIn, join: Join) -> None:
 class BrokenBuilder:
     name = "broken"
 
+    def record_for(self, agent_id: str) -> None:
+        return None
+
     def build(self, deployment: Deployment, version: AgentVersion) -> Manifest:
         raise RuntimeError("no capacity")
 

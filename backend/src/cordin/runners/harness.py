@@ -10,9 +10,9 @@
 - When the run ends, however it ends, the session is stopped, so no idle microVM time
   is billed afterwards (ADR-0006). The one exception is a test case that will be
   scored: its session idles out, so that the message text is kept (ADR-0015).
-- The bearer token is fetched just before the call (a user's refreshed access token, or
-  a machine token for API keys) because an expired token makes the harness return 500
-  (R2b F16).
+- Only agents with per-user connectors get a member's token; it is fetched just before
+  the call, because an expired token makes the harness return 500 (R2b F16). Every
+  other harness is called with the backend's AWS sign-in (ADR-0016).
 
 The boto3 event stream blocks, so each read runs in a worker thread. A client that
 disconnects closes this generator; the cleanup then closes the HTTP stream, which ends
@@ -116,7 +116,7 @@ class HarnessRunner:
     def __init__(
         self,
         target: HarnessTarget,
-        token: TokenSource,
+        token: TokenSource | None,
         clients: BearerClientFactory,
         *,
         monotonic: Callable[[], float] = time.monotonic,
@@ -151,7 +151,7 @@ class HarnessRunner:
         stream: Any = None
         try:
             try:
-                token = await anyio.to_thread.run_sync(self._token)
+                token = None if self._token is None else await anyio.to_thread.run_sync(self._token)
                 client = self._clients(token)
                 request = invoke_request(self._target, self.session_id, message, history)
                 response = await anyio.to_thread.run_sync(lambda: client.invoke_harness(**request))

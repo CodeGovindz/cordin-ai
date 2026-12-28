@@ -1,6 +1,7 @@
 """An offline Cognito for tests.
 
-`FakeCognito` answers the token and revoke endpoints through httpx2's MockTransport and
+`FakeCognito` answers the token and revoke endpoints through httpx2's MockTransport, and
+`GetTokensFromRefreshToken` as the `cognito-idp` client does, and
 signs real RS256 JWTs with a throwaway key, so tests run the production HTTP client and
 token verification unchanged. It models what our code depends on: one-time codes bound
 to PKCE and the redirect URI, refresh-token rotation, revocation and disabled users.
@@ -18,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import jwt
+from botocore.exceptions import ClientError, EndpointConnectionError
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -195,6 +197,7 @@ class FakeCognito:
     calls: list[str] = field(default_factory=list)
     # Test switches.
     unavailable: bool = False
+    no_workspace_claim: bool = False  # a pool without the pre token generation trigger
     id_token_nonce: str | None = None  # overrides the nonce put in the next ID token
     wrong_signing_key: bool = False  # sign tokens with a key the pool does not publish
     issued: list[str] = field(default_factory=list)  # every token handed out
@@ -233,6 +236,48 @@ class FakeCognito:
         )
         return code
 
+    # ------------------------------------------------------------------ the API client
+
+    def get_tokens_from_refresh_token(
+        self,
+        *,
+        RefreshToken: str,  # noqa: N803
+        ClientId: str,  # noqa: N803
+        ClientSecret: str,  # noqa: N803
+        ClientMetadata: dict[str, str],  # noqa: N803
+    ) -> dict[str, Any]:
+        self.calls.append("GetTokensFromRefreshToken")
+        if self.unavailable:
+            raise EndpointConnectionError(endpoint_url="https://cognito-idp")
+        assert (ClientId, ClientSecret) == (CLIENT_ID, CLIENT_SECRET)
+        entry = self._take_refresh_token(RefreshToken)
+        if entry is None:
+            raise ClientError(
+                {"Error": {"Code": "NotAuthorizedException", "Message": "Invalid Refresh Token"}},
+                "GetTokensFromRefreshToken",
+            )
+        claims = {} if self.no_workspace_claim else dict(ClientMetadata)
+        body = self._issue(entry.sub, entry.family, nonce=None, with_id=False, extra=claims)
+        tokens = body.json()
+        return {
+            "AuthenticationResult": {
+                "AccessToken": tokens["access_token"],
+                "ExpiresIn": tokens["expires_in"],
+                "RefreshToken": tokens["refresh_token"],
+            }
+        }
+
+    def _take_refresh_token(self, token: str) -> _Refresh | None:
+        entry = self.refresh_tokens.pop(token, None)
+        if (
+            entry is None
+            or entry.family in self.revoked_families
+            or entry.sub in self.disabled_users
+            or self.directory.by_sub(entry.sub) is None  # deleted user
+        ):
+            return None
+        return entry
+
     # ------------------------------------------------------------------ endpoints
 
     def transport(self) -> httpx2.MockTransport:
@@ -268,18 +313,21 @@ class FakeCognito:
             family = uuid.uuid4().hex
             return self._issue(code.sub, family, nonce=code.nonce, with_id=True)
         if form.get("grant_type") == "refresh_token":
-            entry = self.refresh_tokens.pop(form.get("refresh_token", ""), None)
-            if (
-                entry is None
-                or entry.family in self.revoked_families
-                or entry.sub in self.disabled_users
-                or self.directory.by_sub(entry.sub) is None  # deleted user
-            ):
+            entry = self._take_refresh_token(form.get("refresh_token", ""))
+            if entry is None:
                 return invalid
             return self._issue(entry.sub, entry.family, nonce=None, with_id=False)
         return httpx2.Response(400, json={"error": "unsupported_grant_type"})
 
-    def _issue(self, sub: str, family: str, *, nonce: str | None, with_id: bool) -> httpx2.Response:
+    def _issue(
+        self,
+        sub: str,
+        family: str,
+        *,
+        nonce: str | None,
+        with_id: bool,
+        extra: dict[str, str] | None = None,
+    ) -> httpx2.Response:
         profile = self.directory.by_sub(sub)
         assert profile is not None
         now = int(self.clock().timestamp())
@@ -297,6 +345,7 @@ class FakeCognito:
                     "scope": "openid email profile cordin-gateway/invoke",
                     "iat": now,
                     "exp": exp,
+                    **(extra or {}),
                 },
                 other_key=bad,
             ),
@@ -351,7 +400,7 @@ def build_auth_service(
         post_logout_uri="http://localhost:8000/",
     )
     return AuthService(
-        CognitoOAuth(config, httpx2.Client(transport=fake.transport())),
+        CognitoOAuth(config, httpx2.Client(transport=fake.transport()), idp=fake),
         TokenVerifier(
             issuer=ISSUER, client_id=CLIENT_ID, keys=StaticSigningKeys(JWKS), clock=fake.clock
         ),

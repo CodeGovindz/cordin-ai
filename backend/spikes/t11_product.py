@@ -2,7 +2,7 @@
 
 One agent with `todo_write`, `retrieve_context` and Code Interpreter, published by
 `PublishingService` with the AgentCore builder, then run twice with the invoker's
-machine token (the API-key path, so no browser sign-in is needed):
+AWS sign-in (the API-key path, so no browser sign-in is needed):
 
   1. "compute 2**20 with the code interpreter": Code Interpreter must run under the
      agent's own narrow role (`aws.codeinterpreter.v1` only) and the run must be charged
@@ -43,7 +43,6 @@ from cordin.domain.workspaces import Role
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.main import (
     build_agentcore_builder,
-    build_machine_tokens,
     harness_runner_factory,
     usage_limits,
 )
@@ -86,7 +85,6 @@ def settings(dynamodb_url: str) -> Settings:
         auth_user_pool_id=auth["UserPoolId"],
         auth_client_id=auth["BffClientId"],
         auth_domain_url=auth["AuthBaseUrl"],
-        auth_invoker_client_id=auth["InvokerClientId"],
         agent_boundary_arn=agents["AgentBoundaryArn"],
         agent_role_path=agents["AgentRolePath"],
         harness_name_prefix=agents["HarnessNamePrefix"],
@@ -143,7 +141,6 @@ def run(cfg: Settings) -> None:
         usage_limits(cfg),
         harness_runners=harness_runner_factory(cfg),
     )
-    machine = build_machine_tokens(cfg)
     owner = str(uuid.uuid4())
     ws = workspaces.create(owner, None, "t11").id
     spec = AgentSpec.model_validate(
@@ -183,7 +180,7 @@ def run(cfg: Settings) -> None:
     async def ask(label: str, message: str) -> None:
         since = int(time.time() * 1000) - 5000
         prepared = await runs.prepare_invoke(
-            ws, f"apikey:t11-{uuid.uuid4().hex[:8]}", agent.id, machine.token, as_member=False
+            ws, f"apikey:t11-{uuid.uuid4().hex[:8]}", agent.id, None, as_member=False
         )
         text, calls, previews, error = "", [], [], None
         async for event in runs.stream(prepared, message):

@@ -57,7 +57,6 @@ AGENTCORE = {
     "auth_user_pool_id": "us-east-1_abc",
     "auth_client_id": "bff",
     "auth_domain_url": "https://cordin-dev-auth.auth.us-east-1.amazoncognito.com",
-    "auth_invoker_client_id": "invoker",
     "agent_boundary_arn": "arn:aws:iam::000000000000:policy/cordin-dev-agent-boundary",
 }
 

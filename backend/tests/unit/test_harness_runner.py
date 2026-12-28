@@ -80,8 +80,8 @@ def runner(
 ) -> tuple[HarnessRunner, list[str]]:
     tokens_seen: list[str] = []
 
-    def clients(token_value: str) -> FakeClient:
-        tokens_seen.append(token_value)
+    def clients(token_value: str | None) -> FakeClient:
+        tokens_seen.append(str(token_value))
         return client
 
     return HarnessRunner(
@@ -253,6 +253,16 @@ async def test_a_quiet_stream_times_out_and_is_closed() -> None:
     assert events[-2] == Usage(input_tokens=7, output_tokens=1)
     assert events[-1] == Done(stop_reason=StopReason.TIMEOUT)
     assert stream.closed.is_set()
+    assert len(client.stops) == 1
+
+
+@pytest.mark.anyio
+async def test_without_a_token_source_the_client_uses_aws_sign_in() -> None:
+    client = FakeClient(FakeStream(iter(recorded())))
+    r, tokens_seen = runner(client, token=None)
+    events, _ = await collect(r)
+    assert tokens_seen == ["None"]
+    assert isinstance(events[-1], Done)
     assert len(client.stops) == 1
 
 

@@ -20,7 +20,6 @@ AUTH_OUTPUTS = {
     "UserPoolId": "CORDIN_AUTH_USER_POOL_ID",
     "BffClientId": "CORDIN_AUTH_CLIENT_ID",
     "AuthBaseUrl": "CORDIN_AUTH_DOMAIN_URL",
-    "InvokerClientId": "CORDIN_AUTH_INVOKER_CLIENT_ID",
 }
 AGENTS_OUTPUTS = {
     "AgentBoundaryArn": "CORDIN_AGENT_BOUNDARY_ARN",

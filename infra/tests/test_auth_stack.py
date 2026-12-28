@@ -17,8 +17,6 @@ from app import build_app
 from cordin_infra.auth_stack import (
     BFF_CLIENT_NAME,
     GATEWAY_RESOURCE_SERVER,
-    INVOKER_CLIENT_NAME,
-    RUNTIME_RESOURCE_SERVER,
     AuthStack,
 )
 from cordin_infra.config import DEV, REGION
@@ -235,35 +233,28 @@ def test_no_provider_maps_any_attribute_onto_email(template: Template) -> None:
         assert "email" not in resource["Properties"].get("AttributeMapping", {})
 
 
-# ----------------------------------------------------------------- invoker client (Task 8)
+# ----------------------------------------------------------------- workspace claim (Task 15)
 
 
-def test_invoker_is_a_confidential_client_credentials_client(template: Template) -> None:
-    invoker = client_of(template, INVOKER_CLIENT_NAME)
-    assert invoker["GenerateSecret"] is True
-    assert invoker["AllowedOAuthFlows"] == ["client_credentials"]
-    assert invoker["AllowedOAuthFlowsUserPoolClient"] is True
-    assert invoker["SupportedIdentityProviders"] == ["COGNITO"]
-    assert invoker["EnableTokenRevocation"] is True
-    assert (invoker["AccessTokenValidity"], invoker["TokenValidityUnits"]["AccessToken"]) == (
-        60,
-        "minutes",
-    )
-    assert "CallbackURLs" not in invoker
+def test_there_is_no_machine_client(template: Template) -> None:
+    """Every client is for a signed-in user or the token exchange: no credential of
+    the pool alone reaches a harness."""
+    clients = template.find_resources("AWS::Cognito::UserPoolClient").values()
+    names = {c["Properties"]["ClientName"] for c in clients}
+    assert names == {BFF_CLIENT_NAME, "cordin-exchange", "cordin-consent-portal"}
+    assert "cordin-runtime" not in json.dumps(template.to_json())
 
 
-def test_invoker_gets_only_the_runtime_scope(template: Template) -> None:
-    """Machine tokens carry no user, so they must never get the gateway scope that
-    per-user tool calls rely on (Task 10)."""
-    scopes = json.dumps(client_of(template, INVOKER_CLIENT_NAME)["AllowedOAuthScopes"])
-    assert "/invoke" in scopes
-    assert GATEWAY_RESOURCE_SERVER not in scopes
-    server = named(
-        template, "AWS::Cognito::UserPoolResourceServer", "Identifier", RUNTIME_RESOURCE_SERVER
-    )["Properties"]
-    assert [s["ScopeName"] for s in server["Scopes"]] == ["invoke"]
-    bff_scopes = json.dumps(client_of(template)["AllowedOAuthScopes"])
-    assert RUNTIME_RESOURCE_SERVER not in bff_scopes
+def test_the_pool_adds_the_workspace_claim_to_access_tokens(template: Template) -> None:
+    pool = only(template, "AWS::Cognito::UserPool")
+    config = pool["LambdaConfig"]["PreTokenGenerationConfig"]
+    assert config["LambdaVersion"] == "V2_0"
+    function = only(template, "AWS::Lambda::Function")
+    assert function["FunctionName"] == "cordin-dev-pre-token"
+    assert function["Timeout"] == 5
+    permission = only(template, "AWS::Lambda::Permission")
+    assert permission["Principal"] == "cognito-idp.amazonaws.com"
+    assert "UserPool" in json.dumps(permission["SourceArn"])
 
 
 def test_stage_without_google_has_no_provider() -> None:

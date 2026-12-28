@@ -1,0 +1,267 @@
+{"at": "2026-12-28T10:40:24.964659+00:00", "kind": "auth_sign_in", "scope": "openid cordin-gateway/invoke profile email", "cordin_workspace": null}
+{"at": "2026-12-28T10:40:26.297509+00:00", "kind": "auth_refresh_endpoint", "asked": "ws-a", "seconds": 1.33, "rotated": true, "scope": "openid cordin-gateway/invoke profile email", "cordin_workspace": null}
+{"at": "2026-12-28T10:40:27.916572+00:00", "kind": "auth_refresh_api", "asked": "ws-b", "seconds": 1.62, "rotated": true, "scope": "openid cordin-gateway/invoke profile email", "cordin_workspace": "ws-b"}
+{"at": "2026-12-28T10:40:29.264894+00:00", "kind": "auth_refresh_without_metadata", "asked": null, "seconds": 1.34, "rotated": true, "scope": "openid cordin-gateway/invoke profile email", "cordin_workspace": null}
+{"at": "2026-12-28T10:40:30.819110+00:00", "kind": "auth_refresh_api_again", "asked": "ws-a", "seconds": 1.56, "rotated": true, "scope": "openid cordin-gateway/invoke profile email", "cordin_workspace": "ws-a"}
+{"at": "2026-12-28T10:44:55.277231+00:00", "kind": "auth_harness", "name": "cordin_t15_jwt", "status": "READY", "seconds": 228.8}
+{"at": "2026-12-28T10:48:35.613243+00:00", "kind": "auth_harness", "name": "cordin_t15_iam", "status": "READY", "seconds": 217.8}
+{"at": "2026-12-28T10:48:37.375209+00:00", "kind": "auth_jwt_harness_claim_none", "answered": false, "invoke_error": "500: Internal Server Error", "stop_error": null}
+{"at": "2026-12-28T10:48:45.970289+00:00", "kind": "auth_jwt_harness_claim_ws-a", "answered": true, "invoke_error": null, "stop_error": null}
+{"at": "2026-12-28T10:48:47.058565+00:00", "kind": "auth_jwt_harness_claim_ws-b", "answered": false, "invoke_error": "500: Internal Server Error", "stop_error": null}
+{"at": "2026-12-28T10:48:48.091133+00:00", "kind": "auth_jwt_harness_sigv4", "answered": false, "invoke_error": "AccessDeniedException: This harness requires OAuth Bearer token authentication.", "stop_error": null}
+{"at": "2026-12-28T10:48:53.773170+00:00", "kind": "auth_iam_harness_sigv4", "answered": true, "invoke_error": null, "stop_error": null}
+{"at": "2026-12-28T10:48:54.834725+00:00", "kind": "auth_iam_harness_bearer", "answered": false, "invoke_error": "AccessDeniedException: Bearer token authentication is not supported for this harness. Use SigV4 authentication.", "stop_error": null}
+{"at": "2026-12-28T10:49:16.657472+00:00", "kind": "auth_trigger_log", "calls": []}
+{"at": "2026-12-28T10:53:11.074958+00:00", "kind": "auth_left_over", "harnesses": 0, "pools": 0}
+{"at": "2026-12-28T12:57:35.134140+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798462653"}
+{"at": "2026-12-28T12:57:37.314089+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T12:57:37.314895+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T12:57:39.159529+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T12:57:43.537937+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": false, "error": "AccessDeniedException", "message": "An error occurred (AccessDeniedException) when calling the CreateApiKeyCredentialProvider operation: User: arn:aws:sts::<ACCOUNT_ID>:assumed-role/cordin-dev-backend/botocore-session-1798462649 is not authorized to perform: bedrock-agentcore:TagResource on resource: arn:aws:bedrock-agentcore:us-east-1:<ACCOUNT_ID>:token-vault/default/apikeycredentialprovider/cordin-dev-con-ce163edb38abc790a63322cf "}
+{"at": "2026-12-28T12:57:49.196199+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 5.7}
+{"at": "2026-12-28T12:58:02.817247+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 13.6}
+{"at": "2026-12-28T12:59:03.205962+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 60.4}
+{"at": "2026-12-28T12:59:04.096667+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 0.9}
+{"at": "2026-12-28T12:59:04.096667+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": false, "error": "CatalogUnavailableError", "message": "GitHub need the per-user tool gateway, which is not configured."}
+{"at": "2026-12-28T12:59:07.389661+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T12:59:07.390682+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T12:59:10.739129+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 3.3}
+{"at": "2026-12-28T12:59:10.773333+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "InvalidCatalogToolsError", "message": "GitHub is not turned on in this workspace; an owner can turn it on."}
+{"at": "2026-12-28T12:59:19.053645+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T12:59:19.057176+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 8.3}
+{"at": "2026-12-28T12:59:19.123745+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T12:59:19.167293+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T12:59:19.173675+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T12:59:20.600028+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.4}
+{"at": "2026-12-28T12:59:23.002788+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.4}
+{"at": "2026-12-28T12:59:23.012432+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T12:59:25.098102+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:16:33.430813+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798467391"}
+{"at": "2026-12-28T14:16:35.691675+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:16:35.692742+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:16:39.767039+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 4.1}
+{"at": "2026-12-28T14:16:48.138945+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 8.4}
+{"at": "2026-12-28T14:16:50.068483+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:16:56.307597+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.2}
+{"at": "2026-12-28T14:17:07.752852+00:00", "kind": "role_step", "step": "block", "ok": false, "error": "ConnectorBuildError", "message": "The gateway refused the block: Insufficient permissions to call gateway with ID cordin-dev-tools-imnxj7u3gr"}
+{"at": "2026-12-28T14:17:07.762188+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:17:12.678455+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 4.9}
+{"at": "2026-12-28T14:17:26.362901+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 13.7}
+{"at": "2026-12-28T14:18:34.957209+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 68.6}
+{"at": "2026-12-28T14:18:35.781819+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 0.8}
+{"at": "2026-12-28T14:18:38.419349+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 2.6}
+{"at": "2026-12-28T14:18:50.710832+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:18:50.711896+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:18:54.020604+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 3.3}
+{"at": "2026-12-28T14:18:57.134739+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:18:57.135741+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:19:04.247866+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T14:19:04.254608+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 7.1}
+{"at": "2026-12-28T14:19:04.337133+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:19:04.389969+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:19:04.398305+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:19:08.381151+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 4.0}
+{"at": "2026-12-28T14:19:09.702533+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T14:19:12.059484+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.4}
+{"at": "2026-12-28T14:19:12.092533+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:19:13.881505+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:27:57.480211+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798468075"}
+{"at": "2026-12-28T14:27:59.648792+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:27:59.648792+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:28:01.490275+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:28:09.880819+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 8.4}
+{"at": "2026-12-28T14:28:11.762961+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:28:18.044376+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.3}
+{"at": "2026-12-28T14:28:32.350998+00:00", "kind": "role_step", "step": "block", "ok": true, "seconds": 14.3}
+{"at": "2026-12-28T14:28:33.045124+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.7}
+{"at": "2026-12-28T14:28:38.003541+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 5.0}
+{"at": "2026-12-28T14:28:51.581488+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 13.6}
+{"at": "2026-12-28T14:29:51.378015+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 59.8}
+{"at": "2026-12-28T14:29:52.360179+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 1.0}
+{"at": "2026-12-28T14:29:55.017863+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 2.7}
+{"at": "2026-12-28T14:30:16.318685+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:30:16.323627+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:30:19.945426+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 3.6}
+{"at": "2026-12-28T14:30:23.055950+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:30:23.055950+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:30:29.584707+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T14:30:29.585719+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 6.5}
+{"at": "2026-12-28T14:30:29.653056+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:30:29.703357+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:30:29.712599+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:30:32.946081+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.2}
+{"at": "2026-12-28T14:30:34.268445+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T14:30:37.007840+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.8}
+{"at": "2026-12-28T14:30:37.036953+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:30:38.903405+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:32:13.619419+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798468331"}
+{"at": "2026-12-28T14:32:15.796683+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:32:15.796683+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:32:17.544784+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:32:25.312938+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 7.8}
+{"at": "2026-12-28T14:32:27.102545+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:32:33.301322+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.2}
+{"at": "2026-12-28T14:32:44.306306+00:00", "kind": "role_step", "step": "block", "ok": true, "seconds": 11.0}
+{"at": "2026-12-28T14:32:45.006562+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.7}
+{"at": "2026-12-28T14:32:49.896465+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 4.9}
+{"at": "2026-12-28T14:33:03.714923+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 13.8}
+{"at": "2026-12-28T14:34:03.731136+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 60.0}
+{"at": "2026-12-28T14:34:04.615109+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 0.9}
+{"at": "2026-12-28T14:34:07.223874+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 2.6}
+{"at": "2026-12-28T14:34:28.446457+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:34:28.447342+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:34:31.492116+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 3.0}
+{"at": "2026-12-28T14:34:34.584580+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:34:34.585580+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:34:42.054644+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T14:34:42.057506+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 7.5}
+{"at": "2026-12-28T14:34:42.130585+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:34:42.173789+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:34:42.182526+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:34:45.350915+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.2}
+{"at": "2026-12-28T14:34:46.637406+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T14:34:48.953221+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.3}
+{"at": "2026-12-28T14:34:48.983222+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:34:50.791039+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:37:47.245937+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798468665"}
+{"at": "2026-12-28T14:37:49.358922+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:37:49.361214+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:37:51.013963+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.7}
+{"at": "2026-12-28T14:37:58.839397+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 7.8}
+{"at": "2026-12-28T14:38:00.770405+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:38:07.244094+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.5}
+{"at": "2026-12-28T14:38:21.669809+00:00", "kind": "role_step", "step": "block", "ok": true, "seconds": 14.4}
+{"at": "2026-12-28T14:38:22.381001+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.7}
+{"at": "2026-12-28T14:38:27.433585+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 5.0}
+{"at": "2026-12-28T14:38:41.399371+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 14.0}
+{"at": "2026-12-28T14:39:39.780441+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 58.4}
+{"at": "2026-12-28T14:39:40.636680+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 0.8}
+{"at": "2026-12-28T14:39:43.233367+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 2.6}
+{"at": "2026-12-28T14:40:04.427815+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:40:04.427815+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:40:07.287742+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 2.9}
+{"at": "2026-12-28T14:40:10.375304+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:40:10.375304+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:40:16.876238+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T14:40:16.881908+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 6.5}
+{"at": "2026-12-28T14:40:16.959299+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:40:17.009667+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:40:17.010088+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:40:20.450953+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.4}
+{"at": "2026-12-28T14:40:21.764177+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T14:40:24.165265+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.4}
+{"at": "2026-12-28T14:40:24.187566+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:40:25.974565+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:43:24.616204+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798469002"}
+{"at": "2026-12-28T14:43:26.620867+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:43:26.620867+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:43:28.342445+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.7}
+{"at": "2026-12-28T14:43:36.303226+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 8.0}
+{"at": "2026-12-28T14:43:38.249150+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 2.0}
+{"at": "2026-12-28T14:43:44.803284+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.5}
+{"at": "2026-12-28T14:44:02.411001+00:00", "kind": "role_step", "step": "block", "ok": true, "seconds": 17.6}
+{"at": "2026-12-28T14:44:03.126513+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.7}
+{"at": "2026-12-28T14:44:08.047742+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 4.9}
+{"at": "2026-12-28T14:44:23.808927+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 15.8}
+{"at": "2026-12-28T14:45:24.011202+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 60.2}
+{"at": "2026-12-28T14:45:24.877340+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 0.9}
+{"at": "2026-12-28T14:45:27.422349+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 2.5}
+{"at": "2026-12-28T14:45:51.643705+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:45:51.643705+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:45:56.006280+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 4.4}
+{"at": "2026-12-28T14:45:59.101336+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:45:59.101336+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:46:05.666657+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T14:46:05.674127+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 6.6}
+{"at": "2026-12-28T14:46:05.737543+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:46:05.779631+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:46:05.783333+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:46:08.984876+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.2}
+{"at": "2026-12-28T14:46:10.314262+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T14:46:12.707634+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.4}
+{"at": "2026-12-28T14:46:12.732487+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:46:14.498747+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:49:06.208096+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798469344"}
+{"at": "2026-12-28T14:49:08.356722+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:49:08.356722+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:49:10.160102+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.8}
+{"at": "2026-12-28T14:49:18.097006+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 7.9}
+{"at": "2026-12-28T14:49:19.976347+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:49:26.255903+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.3}
+{"at": "2026-12-28T14:49:40.836902+00:00", "kind": "role_step", "step": "block", "ok": true, "seconds": 14.6}
+{"at": "2026-12-28T14:49:41.543671+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.7}
+{"at": "2026-12-28T14:49:46.498338+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 5.0}
+{"at": "2026-12-28T14:49:59.589457+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 13.1}
+{"at": "2026-12-28T14:51:03.094923+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 63.5}
+{"at": "2026-12-28T14:51:03.999570+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 0.9}
+{"at": "2026-12-28T14:51:06.529226+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 2.5}
+{"at": "2026-12-28T14:51:39.775522+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:51:39.779961+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:51:43.132794+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 3.3}
+{"at": "2026-12-28T14:52:13.241291+00:00", "kind": "role_published", "version": 1, "state": "build_failed", "reason": "agentcore_harness build failed"}
+{"at": "2026-12-28T14:52:13.242298+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": false, "error": "RuntimeError", "message": "not live: build_failed"}
+{"at": "2026-12-28T14:52:20.088767+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T14:52:20.098545+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 6.9}
+{"at": "2026-12-28T14:52:20.164384+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T14:52:20.206530+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:52:20.214631+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:52:23.408317+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.2}
+{"at": "2026-12-28T14:52:24.714543+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T14:52:27.082950+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 2.4}
+{"at": "2026-12-28T14:52:27.109696+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T14:52:28.880259+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T14:55:17.138685+00:00", "kind": "role_identity", "arn": "assumed-role/cordin-dev-backend/botocore-session-1798469715"}
+{"at": "2026-12-28T14:55:19.144874+00:00", "kind": "role_cognito", "get": "UserNotFoundException", "delete": "UserNotFoundException", "link": "UserNotFoundException", "unlink": "InvalidParameterException", "attributes": "UserNotFoundException"}
+{"at": "2026-12-28T14:55:19.145876+00:00", "kind": "role_step", "step": "cognito", "ok": true, "seconds": 1.7}
+{"at": "2026-12-28T14:55:20.849867+00:00", "kind": "role_step", "step": "reconnect table", "ok": true, "seconds": 1.7}
+{"at": "2026-12-28T14:55:28.751131+00:00", "kind": "role_step", "step": "create API connector with a key", "ok": true, "seconds": 7.9}
+{"at": "2026-12-28T14:55:30.615573+00:00", "kind": "role_step", "step": "change the key", "ok": true, "seconds": 1.9}
+{"at": "2026-12-28T14:55:37.092347+00:00", "kind": "role_step", "step": "revise the connector", "ok": true, "seconds": 6.5}
+{"at": "2026-12-28T14:55:54.752331+00:00", "kind": "role_step", "step": "block", "ok": true, "seconds": 17.7}
+{"at": "2026-12-28T14:55:55.484879+00:00", "kind": "role_step", "step": "unblock", "ok": true, "seconds": 0.7}
+{"at": "2026-12-28T14:56:00.630370+00:00", "kind": "role_step", "step": "create web connector", "ok": true, "seconds": 5.1}
+{"at": "2026-12-28T14:56:13.559812+00:00", "kind": "role_step", "step": "create knowledge connector", "ok": true, "seconds": 12.9}
+{"at": "2026-12-28T14:57:13.627798+00:00", "kind": "role_step", "step": "upload and index documents", "ok": true, "seconds": 60.1}
+{"at": "2026-12-28T14:57:14.674455+00:00", "kind": "role_step", "step": "delete a document", "ok": true, "seconds": 1.0}
+{"at": "2026-12-28T14:57:21.888904+00:00", "kind": "role_step", "step": "enable the GitHub catalog connector", "ok": true, "seconds": 7.2}
+{"at": "2026-12-28T15:02:25.561534+00:00", "kind": "role_published", "version": 1, "state": "live", "reason": null}
+{"at": "2026-12-28T15:02:25.561534+00:00", "kind": "role_step", "step": "publish with every tool and a test case", "ok": true, "seconds": 303.7}
+{"at": "2026-12-28T15:02:36.454356+00:00", "kind": "role_run", "tools": ["fetch"], "error": null, "reply": "The title of the fetched page is \"Example Domain\"."}
+{"at": "2026-12-28T15:02:43.578264+00:00", "kind": "role_run", "tools": ["getAnything"], "error": null, "reply": "It saw the URL `https://httpbin.dev/anything/getAnything`."}
+{"at": "2026-12-28T15:02:51.413551+00:00", "kind": "role_run", "tools": ["Retrieve"], "error": null, "reply": "According to the document, staff get **23 days of leave**."}
+{"at": "2026-12-28T15:03:01.590566+00:00", "kind": "role_run", "tools": ["code_interpreter"], "error": null, "reply": "The result of \\(37 \\times 91\\) is **3367**."}
+{"at": "2026-12-28T15:03:01.590566+00:00", "kind": "role_step", "step": "invoke as an API key (AWS sign-in)", "ok": true, "seconds": 36.0}
+{"at": "2026-12-28T15:03:11.446958+00:00", "kind": "role_run", "tools": [], "error": null, "reply": "Thanks for sharing that you're working from the Pune office! Is there anything specific you need help with related to your work there? If you have questions about tools, tasks, or anything else, I'm h"}
+{"at": "2026-12-28T15:03:17.219500+00:00", "kind": "role_run", "tools": [], "error": null, "reply": "You mentioned that you work from the Pune office. If you have any questions about office resources, protocols, or need assistance with work-related tasks, feel free to ask!"}
+{"at": "2026-12-28T15:03:17.221508+00:00", "kind": "role_step", "step": "a conversation with memory", "ok": true, "seconds": 15.6}
+{"at": "2026-12-28T15:04:21.991660+00:00", "kind": "role_memory", "facts": 1}
+{"at": "2026-12-28T15:04:24.421251+00:00", "kind": "role_step", "step": "see and delete memory", "ok": true, "seconds": 67.2}
+{"at": "2026-12-28T15:04:25.444322+00:00", "kind": "role_step", "step": "forget a removed member", "ok": true, "seconds": 1.0}
+{"at": "2026-12-28T15:04:25.458247+00:00", "kind": "role_step", "step": "report", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T15:04:31.022754+00:00", "kind": "role_drift", "findings": []}
+{"at": "2026-12-28T15:04:31.022754+00:00", "kind": "role_step", "step": "drift check", "ok": true, "seconds": 5.6}
+{"at": "2026-12-28T15:08:34.459987+00:00", "kind": "role_published", "version": 2, "state": "live", "reason": null}
+{"at": "2026-12-28T15:08:34.460982+00:00", "kind": "role_step", "step": "publish a second version", "ok": true, "seconds": 243.5}
+{"at": "2026-12-28T15:08:38.668704+00:00", "kind": "role_step", "step": "local test chat (InvokeModel)", "ok": true, "seconds": 4.2}
+{"at": "2026-12-28T15:12:50.978906+00:00", "kind": "role_published", "version": 1, "state": "live", "reason": null}
+{"at": "2026-12-28T15:12:51.935380+00:00", "kind": "role_per_user_harness", "member_sign_in": true, "claim": "cordin_workspace", "is_this_workspace": true, "clients": 1}
+{"at": "2026-12-28T15:12:54.132212+00:00", "kind": "role_per_user_harness_sigv4", "answer": "AccessDeniedException"}
+{"at": "2026-12-28T15:12:54.132212+00:00", "kind": "role_step", "step": "publish an agent with a per-user connector", "ok": true, "seconds": 255.5}
+{"at": "2026-12-28T15:13:01.186332+00:00", "kind": "role_denials", "update_harness": "AccessDeniedException", "command": "AccessDeniedException", "role_without_boundary": "AccessDenied", "role_elsewhere": "AccessDenied", "list_users": "AccessDenied"}
+{"at": "2026-12-28T15:13:01.191293+00:00", "kind": "role_step", "step": "what the role is refused", "ok": true, "seconds": 7.0}
+{"at": "2026-12-28T15:13:01.266039+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T15:13:01.340903+00:00", "kind": "role_step", "step": "delete an agent", "ok": true, "seconds": 0.1}
+{"at": "2026-12-28T15:16:46.578892+00:00", "kind": "role_step", "step": "clean up after deleted agents", "ok": true, "seconds": 225.2}
+{"at": "2026-12-28T15:16:49.847993+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.3}
+{"at": "2026-12-28T15:16:51.195063+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 1.3}
+{"at": "2026-12-28T15:16:54.963482+00:00", "kind": "role_step", "step": "delete a connector", "ok": true, "seconds": 3.8}
+{"at": "2026-12-28T15:16:54.988035+00:00", "kind": "role_step", "step": "disable the catalog connector", "ok": true, "seconds": 0.0}
+{"at": "2026-12-28T15:16:56.884892+00:00", "kind": "role_left_over", "harnesses": 0, "log_groups": 0}
+{"at": "2026-12-28T15:25:05.334545+00:00", "kind": "role_score", "state": "live", "score": {"value": 1.0, "label": "Yes", "note": null}}
+{"at": "2026-12-28T15:28:30.621696+00:00", "kind": "role_left_over", "harnesses": 0}
+{"at": "2026-12-28T16:03:03.374536+00:00", "kind": "member_sign_in", "google": false, "plain_token_has_claim": false}
+{"at": "2026-12-28T16:07:28.982250+00:00", "kind": "member_published", "state": "live"}
+{"at": "2026-12-28T16:07:48.691194+00:00", "kind": "member_run", "claim_is_this_workspace": true, "tools": ["getAuthenticatedUser"], "tool_results": ["success"], "answer_characters": 42, "consent_required": false, "error": null, "seconds": 18.4}
+{"at": "2026-12-28T16:07:50.436128+00:00", "kind": "member_token_other_workspace", "answered": false, "error": "500"}
+{"at": "2026-12-28T16:07:51.568245+00:00", "kind": "member_token_without_claim", "answered": false, "error": "500"}
+{"at": "2026-12-28T16:07:58.471137+00:00", "kind": "member_token_this_workspace", "answered": true, "error": null}

@@ -85,10 +85,14 @@ flowchart LR
 
 - **The browser never holds a token.** The backend is a backend-for-frontend: Cognito
   tokens stay on the server, and the browser gets an opaque session cookie.
+- **A leaked token does not cross workspaces.** Most agents accept no token at all, only
+  the backend's AWS sign-in; agents with personal tools require a claim naming their
+  workspace. The backend runs under its own role
+  ([ADR-0016](docs/adr/0016-backend-role-and-harness-sign-in.md)).
 - **Each published agent has its own least-privilege IAM role**, created inside a
   permissions boundary.
 - **Every decision is recorded** with its alternatives, evidence and acceptance test.
-  [ADR-0001](docs/adr) to ADR-0009 cover the stack, versioning, identity, gateways,
+  [ADR-0001](docs/adr) to ADR-0016 cover the stack, versioning, identity, gateways,
   governance, budgets, API keys, the runner and publishing.
 
 ## Security by design

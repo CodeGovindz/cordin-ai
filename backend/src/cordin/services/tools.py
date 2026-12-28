@@ -37,6 +37,11 @@ class ToolPinner:
             for r in refs
         ]
 
+    def check_addresses(self, tenant_id: str, pinned: Sequence[PinnedTool]) -> None:
+        """Before publishing: the servers of pinned API connectors still resolve to
+        public addresses only (they were checked when the connector was saved)."""
+        self.connectors.check_addresses(tenant_id, pinned)
+
     def pin_items(
         self, tenant_id: str, agent_id: str, pinned: Sequence[PinnedTool]
     ) -> "Callable[[int], list[TransactWriteItemTypeDef]]":

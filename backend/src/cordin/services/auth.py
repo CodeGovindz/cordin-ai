@@ -24,12 +24,13 @@ import logging
 import re
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import Final
 
 from cordin.core.errors import AppError, UnauthenticatedError
+from cordin.domain.compiler import WORKSPACE_CLAIM
 from cordin.domain.identity import is_cognito_sub
 from cordin.integrations.cognito import (
     CognitoOAuth,
@@ -417,6 +418,28 @@ class AuthService:
             session = self._refresh(session, now)
         return session.access_token
 
+    def workspace_access_token(self, session: Session, workspace_id: str) -> str:
+        """An access token whose `cordin_workspace` claim names the workspace, which
+        a harness with per-user tools requires (ADR-0016). Refreshes if the stored
+        token was issued for another one."""
+        now = self._clock()
+        fresh = session.access_expires_at - now > REFRESH_MARGIN
+        if fresh and self._claimed_workspace(session.access_token) == workspace_id:
+            return session.access_token
+        token = self._refresh(session, now, workspace_id=workspace_id).access_token
+        if self._claimed_workspace(token) != workspace_id:
+            # The pool's pre token generation trigger did not add it.
+            logger.error("refreshed token lacks the workspace claim")
+            raise AuthUnavailableError("Sign-in could not be verified.")
+        return token
+
+    def _claimed_workspace(self, access_token: str) -> str | None:
+        try:
+            claim = self._verifier.verify_access_token(access_token).get(WORKSPACE_CLAIM)
+        except InvalidTokenError:
+            return None
+        return str(claim) if claim is not None else None
+
     @staticmethod
     def csrf_matches(session: Session, supplied: str | None) -> bool:
         return supplied is not None and hmac.compare_digest(session.csrf_token, supplied)
@@ -441,9 +464,17 @@ class AuthService:
             raise SessionEndedError("Your session has ended. Sign in again.")
         return latest
 
-    def _refresh(self, session: Session, now: datetime) -> Session:
+    def _refresh(
+        self, session: Session, now: datetime, *, workspace_id: str | None = None
+    ) -> Session:
+        """With `workspace_id`, the new access token names that workspace, and the
+        returned session holds it even if another request stored a different one."""
         try:
-            tokens = self._oauth.refresh(session.refresh_token)
+            tokens = (
+                self._oauth.refresh(session.refresh_token)
+                if workspace_id is None
+                else self._oauth.refresh_for_workspace(session.refresh_token, workspace_id)
+            )
         except IdentityProviderError as exc:
             if not exc.rejected:
                 logger.warning("token refresh failed", extra={"reason": str(exc)})
@@ -451,7 +482,12 @@ class AuthService:
             # Another request may have rotated the token first; use its result if so.
             latest = self._sessions.get(session.session_hash)
             if latest is not None and latest.version != session.version:
-                return latest
+                if (
+                    workspace_id is None
+                    or self._claimed_workspace(latest.access_token) == workspace_id
+                ):
+                    return latest
+                return self._refresh(latest, now, workspace_id=workspace_id)
             self._sessions.delete(session.session_hash)
             logger.info("session ended by Cognito", extra={"user_sub": session.user_sub})
             raise SessionEndedError("Your session has ended. Sign in again.") from None
@@ -477,4 +513,9 @@ class AuthService:
             access_expires_at=datetime.fromtimestamp(int(claims["exp"]), UTC),
             last_seen_at=now,
         )
-        return updated or self._reload(session)
+        if updated is not None:
+            return updated
+        latest = self._reload(session)
+        if workspace_id is None:
+            return latest
+        return replace(latest, access_token=tokens.access_token)

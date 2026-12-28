@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from cordin.core.config import Settings
 from cordin.domain.catalog import GITHUB
 from tests.conftest import make_auth_app
-from tests.db.test_invoke_harness import FakeHarnessRunner, FakeMachineTokens
+from tests.db.test_invoke_harness import FakeHarnessRunner
 from tests.db.test_publish_worker import FakeBuilder
 from tests.db.test_publishing_api import audit, new_agent, publish, snapshot
 from tests.db.test_workspaces_api import invite_and_join
@@ -41,7 +41,6 @@ def app(
         cognito,
         builder=FakeBuilder(),
         harness_runners=lambda target, token: FakeHarnessRunner(target, token, []),
-        machine_tokens=FakeMachineTokens(),
     )
 
 

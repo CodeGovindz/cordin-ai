@@ -163,6 +163,12 @@ class AgentCoreMemory:
             logger.warning("deleting memory events failed", exc_info=True)
             raise MemoryUnavailableError() from None
 
+    def forget_member(self, agent_id: str, member: str) -> None:
+        """Delete a removed member's raw exchanges and facts for one agent."""
+        actor = actor_id(agent_id, member)
+        self.forget_events(actor)  # first, so that no more facts come from them
+        self.forget([f.id for f in self.facts(actor)])
+
     def forget_agent(self, agent_id: str) -> None:
         """Delete every member's raw exchanges and facts for a deleted agent. Exchanges
         go first, so none is left to extract a fact from."""

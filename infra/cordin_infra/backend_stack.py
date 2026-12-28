@@ -5,9 +5,9 @@ session (R2a F3). Members and API keys never hold one: the backend keeps every t
 server-side. This policy also denies the two command APIs to the backend's own identity,
 so neither a backend bug nor a harness switched to IAM sign-in opens that path.
 
-Until Task 15 gives the backend its own least-privilege role, it runs locally as the
-stage's IAM user (`StageConfig.backend_user`), and the policy is attached to that user.
-An explicit deny wins over any allow, including AdministratorAccess. It does not protect
+The backend has its own role (backend_role.py, Task 15), which the stage's IAM user
+(`StageConfig.backend_user`) assumes to run it locally. The deny is attached to both,
+because an explicit deny wins over any allow, including AdministratorAccess. It does not protect
 against someone who can edit IAM; it stops code paths, not administrators.
 
 It also denies updating a harness or its runtime. Cordin creates a harness per deployment,
@@ -27,6 +27,7 @@ import aws_cdk as cdk
 from aws_cdk import aws_iam as iam
 from constructs import Construct
 
+from cordin_infra.backend_role import BackendRole
 from cordin_infra.config import StageConfig
 
 # The AgentCore Runtime command APIs (InvokeAgentRuntimeCommand runs a command;
@@ -43,7 +44,15 @@ UPDATE_ACTIONS: Final = (
 
 
 class BackendStack(cdk.Stack):
-    def __init__(self, scope: Construct, cid: str, *, stage: StageConfig, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        scope: Construct,
+        cid: str,
+        *,
+        stage: StageConfig,
+        user_pool_arn: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(scope, cid, **kwargs)
         users = (
             [iam.User.from_user_name(self, "BackendUser", stage.backend_user)]
@@ -72,3 +81,8 @@ class BackendStack(cdk.Stack):
             users=users,
         )
         cdk.CfnOutput(self, "BackendDeniesArn", value=self.denies.managed_policy_arn)
+        if stage.backend_user and user_pool_arn:
+            backend = BackendRole(
+                self, "Backend", stage=stage, user_pool_arn=user_pool_arn, denies=self.denies
+            )
+            cdk.CfnOutput(self, "BackendRoleArn", value=backend.role.role_arn)

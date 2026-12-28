@@ -53,6 +53,7 @@ class FakeBuilder:
         self.retained_builtins: list[frozenset[BuiltinTool]] = []
         self.findings: list[DriftFinding] = []
         self.fail_promotion = False
+        self.fail_build = False
         self.hold_promotion: threading.Event | None = None
         self.promoting = threading.Event()
 
@@ -69,6 +70,8 @@ class FakeBuilder:
         self.builds.append(version.number)
         self.retained_user_tools.append(retained_user_tools)
         self.retained_builtins.append(retained_builtins)
+        if self.fail_build:
+            raise RuntimeError("part way")
         record = HarnessRecord(
             harness_name="cordin_dev_x",
             role_name="r",
@@ -81,9 +84,17 @@ class FakeBuilder:
                 "harness_arn": f"{_HARNESS_ARN}{number}",
                 "harness_version": "1",
                 "endpoint": "DEFAULT",
+                "member_sign_in": version.uses_user_tools,
             }
         )
         return manifest, record
+
+    def record_for(self, agent_id: str) -> HarnessRecord:
+        return HarnessRecord(
+            harness_name="cordin_dev_x",
+            role_name="r",
+            role_arn="arn:aws:iam::000000000000:role/r",
+        )
 
     def retain_logs(self, manifest: Manifest) -> None:
         self.retained_logs.append(manifest.harness_id)
@@ -267,6 +278,18 @@ def test_deleting_a_published_agent_cleans_up_its_harness(setup: Setup, owner: s
 
     assert builder.cleanups == [harness.harness_name]
     assert life.harness(ws, agent) is None
+    assert life.pending_jobs() == []
+
+
+def test_deleting_an_agent_whose_only_build_failed_still_cleans_up(
+    setup: Setup, owner: str
+) -> None:
+    """The build made a role before it failed; only the record names it."""
+    service, life, builder, ws, agent = setup
+    builder.fail_build = True
+    assert service.publish(ws, agent, 1, actor=owner).state is DeploymentState.BUILD_FAILED
+    service.delete_agent(ws, agent, actor=owner, role=Role.OWNER)
+    assert builder.cleanups == ["cordin_dev_x"]
     assert life.pending_jobs() == []
 
 

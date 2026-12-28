@@ -77,6 +77,7 @@ class FakeMemory:
         self.asked: list[tuple[str, str]] = []
         self.forgotten_agents: list[str] = []
         self.forgotten_events: list[str] = []
+        self.forgotten_members: list[tuple[str, str]] = []
 
     def recall(self, actor: str, query: str) -> list[str]:
         self.asked.append((actor, query))
@@ -94,6 +95,9 @@ class FakeMemory:
 
     def forget_events(self, actor: str) -> None:
         self.forgotten_events.append(actor)
+
+    def forget_member(self, agent_id: str, member: str) -> None:
+        self.forgotten_members.append((agent_id, member))
 
     def forget_agent(self, agent_id: str) -> None:
         self.forgotten_agents.append(agent_id)
@@ -280,7 +284,6 @@ def test_an_api_key_has_its_own_conversations(owner: SignedIn, app: FastAPI) -> 
     auth = {"Authorization": f"Bearer {key}"}
 
     with TestClient(app) as bot:
-        app.state.machine_tokens = type("T", (), {"token": lambda self: "machine"})()
         created = bot.post(f"/v1/agents/{agent_id}/conversations", headers=auth)
         chat = created.json()["id"]
         listed = bot.get(f"/v1/agents/{agent_id}/conversations", headers=auth).json()["items"]
@@ -437,6 +440,17 @@ def test_deleting_an_agent_forgets_what_it_remembered(owner: SignedIn, memory: F
     assert owner.client.delete(f"/v1/agents/{agent_id}").status_code == 204
 
     assert memory.forgotten_agents == [agent_id]
+
+
+def test_removing_a_member_forgets_them_in_every_agent(
+    owner: SignedIn, app: FastAPI, cognito: FakeCognito, memory: FakeMemory
+) -> None:
+    agents = {published(owner), published(owner, memory=True)}
+    leaving = invite_and_join(owner, app, cognito, "viewer")
+    removed = owner.client.delete(f"/v1/workspaces/{owner.tenant_id}/members/{leaving.sub}")
+    assert removed.status_code == 204, removed.text
+    assert sorted(memory.forgotten_members) == sorted((a, leaving.sub) for a in agents)
+    assert not [j for j in app.state.lifecycle.pending_jobs() if j.member == leaving.sub]
 
 
 def test_without_the_memory_resource_such_a_version_cannot_be_published(

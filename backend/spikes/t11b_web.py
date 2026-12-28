@@ -2,7 +2,7 @@
 
 An owner creates a web connector for `httpbin.org` and `httpbin.dev`, and an agent with
 its `fetch` operation is published by `PublishingService` with the AgentCore builder, then
-run with the invoker's machine token (the API-key path, so no browser sign-in). Cases,
+run as an API key would (no browser sign-in). Cases,
 including the redirects that got through the harness's `web_fetch` (F76):
 
   allowed page; host not listed; plain http; loopback directly; a listed host redirecting
@@ -46,7 +46,6 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.main import (
     build_agentcore_builder,
     build_agentcore_tools,
-    build_machine_tokens,
     harness_runner_factory,
     usage_limits,
 )
@@ -96,7 +95,6 @@ def settings(dynamodb_url: str) -> Settings:
         auth_user_pool_id=auth["UserPoolId"],
         auth_client_id=auth["BffClientId"],
         auth_domain_url=auth["AuthBaseUrl"],
-        auth_invoker_client_id=auth["InvokerClientId"],
         agent_boundary_arn=agents["AgentBoundaryArn"],
         agent_role_path=agents["AgentRolePath"],
         harness_name_prefix=agents["HarnessNamePrefix"],
@@ -146,7 +144,6 @@ def run(cfg: Settings) -> None:
         usage_limits(cfg),
         harness_runners=harness_runner_factory(cfg),
     )
-    machine = build_machine_tokens(cfg)
     owner = str(uuid.uuid4())
     ws = workspaces.create(owner, None, "t11b").id
 
@@ -195,7 +192,7 @@ def run(cfg: Settings) -> None:
 
     async def ask(label: str, url: str) -> list[str]:
         prepared = await runs.prepare_invoke(
-            ws, f"apikey:t11b-{uuid.uuid4().hex[:8]}", agent.id, machine.token, as_member=False
+            ws, f"apikey:t11b-{uuid.uuid4().hex[:8]}", agent.id, None, as_member=False
         )
         calls: list[str] = []
         inputs: list[dict[str, Any]] = []

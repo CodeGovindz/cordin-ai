@@ -1,7 +1,7 @@
 """Task 12 live test: knowledge connectors through the product.
 
 An owner creates a knowledge connector, uploads a Markdown and a PDF file, and publishes an
-agent with its `Retrieve` operation. The agent is run with the invoker's machine token (the
+agent with its `Retrieve` operation. The agent is run as an API key would (the
 API-key path, so no browser sign-in). Cases: it answers from each file; results carry only
 passages and file names; a search is charged; drift is clean; a deleted document is no
 longer found; the kill switch removes the tool; deleting the agent and connector removes
@@ -38,7 +38,6 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.main import (
     build_agentcore_builder,
     build_agentcore_tools,
-    build_machine_tokens,
     harness_runner_factory,
     usage_limits,
 )
@@ -78,7 +77,6 @@ def settings(dynamodb_url: str) -> Settings:
         auth_user_pool_id=auth["UserPoolId"],
         auth_client_id=auth["BffClientId"],
         auth_domain_url=auth["AuthBaseUrl"],
-        auth_invoker_client_id=auth["InvokerClientId"],
         agent_boundary_arn=agents["AgentBoundaryArn"],
         agent_role_path=agents["AgentRolePath"],
         harness_name_prefix=agents["HarnessNamePrefix"],
@@ -124,7 +122,6 @@ def run(cfg: Settings) -> None:
         usage_limits(cfg),
         harness_runners=harness_runner_factory(cfg),
     )
-    machine = build_machine_tokens(cfg)
     control = session().client("bedrock-agentcore-control")
     owner = str(uuid.uuid4())
     ws = workspaces.create(owner, None, "t12").id
@@ -192,7 +189,7 @@ def run(cfg: Settings) -> None:
 
     async def ask(label: str, question: str) -> None:
         prepared = await runs.prepare_invoke(
-            ws, f"apikey:t12-{uuid.uuid4().hex[:8]}", agent.id, machine.token, as_member=False
+            ws, f"apikey:t12-{uuid.uuid4().hex[:8]}", agent.id, None, as_member=False
         )
         calls: list[str] = []
         previews: list[str] = []

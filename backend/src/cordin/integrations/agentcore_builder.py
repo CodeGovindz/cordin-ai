@@ -95,7 +95,7 @@ class BuilderConfig:
     role_path: str  # /cordin/<stage>/agents/
     boundary_arn: str
     discovery_url: str
-    allowed_clients: tuple[str, ...]
+    member_client_id: str
     poll_seconds: float = 10.0
     timeout_seconds: float = 20 * 60
     role_retry_seconds: float = 15.0
@@ -145,7 +145,7 @@ class AgentCoreBuilder:
     ) -> tuple[Manifest, HarnessRecord | None]:
         name = harness_name(self._c.harness_prefix, deployment.agent_id)  # the agent's name
         this = deployment_harness_name(name, deployment.id)
-        role_name = f"cordin-{self._c.stage}-agent-{name.removeprefix(self._c.harness_prefix)}"
+        role_name = self._role_name(name)
         models = frozenset({version.spec.model.model_id}) | retained_models
         shared = [t for t in version.tools if t.gateway == "tools"]
         own = [t for t in version.tools if t.gateway == "user"]
@@ -191,7 +191,8 @@ class AgentCoreBuilder:
             harness_name=this,
             role_arn=role_arn,
             discovery_url=self._c.discovery_url,
-            allowed_clients=self._c.allowed_clients,
+            member_client_id=self._c.member_client_id,
+            workspace_id=deployment.tenant_id,
             tags={
                 "project": "cordin-ai",
                 "stage": self._c.stage,
@@ -219,6 +220,7 @@ class AgentCoreBuilder:
                 "harness_arn": str(result["arn"]),
                 "harness_version": str(result["harnessVersion"]),
                 "endpoint": DEFAULT_ENDPOINT,
+                "member_sign_in": version.uses_user_tools,
                 "request_sha256": request_sha256(request),
                 "model_lifecycle": self._model_lifecycle(version.spec.model.model_id),
                 "execution_role_arn": role_arn,
@@ -327,6 +329,18 @@ class AgentCoreBuilder:
             raise BuildError("the harness was changed after it was built")
         self._set_log_retention(f"harness_{found['harnessName']}-")
         return manifest
+
+    def _role_name(self, name: str) -> str:
+        return f"cordin-{self._c.stage}-agent-{name.removeprefix(self._c.harness_prefix)}"
+
+    def record_for(self, agent_id: str) -> HarnessRecord:
+        name = harness_name(self._c.harness_prefix, agent_id)
+        role_name = self._role_name(name)
+        return HarnessRecord(
+            harness_name=name,
+            role_name=role_name,
+            role_arn=f"arn:aws:iam::{self._c.account}:role{self._c.role_path}{role_name}",
+        )
 
     def retain_logs(self, manifest: Manifest) -> None:
         """A harness's log group appears at its first run, which may be after the
@@ -534,20 +548,31 @@ class AgentCoreBuilder:
             return not left
 
         self._poll(gone, heartbeat, "harnesses deleted")
-        try:
-            self._iam.delete_role_policy(RoleName=harness.role_name, PolicyName=_ROLE_POLICY_NAME)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] != "NoSuchEntity":
-                raise
-        try:
-            self._iam.delete_role(RoleName=harness.role_name)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] != "NoSuchEntity":
-                raise
+        self._delete_role(harness.role_name)
         for group in self._log_groups(f"harness_{harness_family(harness.harness_name)}"):
             self._logs.delete_log_group(logGroupName=group["logGroupName"])
 
     # ------------------------------------------------------------------ IAM
+
+    def _delete_role(self, role_name: str) -> None:
+        """Look first: a build can fail before making the role, and IAM refuses a
+        delete of a role that does not exist, since it has no path to match."""
+        try:
+            self._iam.get_role(RoleName=role_name)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+            return
+        try:
+            self._iam.delete_role_policy(RoleName=role_name, PolicyName=_ROLE_POLICY_NAME)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+        try:
+            self._iam.delete_role(RoleName=role_name)
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "NoSuchEntity":
+                raise
 
     def _ensure_role(
         self,

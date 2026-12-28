@@ -2,12 +2,14 @@
 
 import json
 import re
+from dataclasses import replace
 
 import pytest
 
 from cordin.domain.agents import AgentSpec
 from cordin.domain.compiler import (
     HarnessContext,
+    UserGateway,
     client_token,
     create_request,
     deployment_harness_name,
@@ -17,13 +19,15 @@ from cordin.domain.compiler import (
     role_policy,
     trust_policy,
 )
+from cordin.domain.lifecycle import PinnedTool
 from tests.support.agents import make_spec
 
 CTX = HarnessContext(
     harness_name="cordin_dev_0123456789abcdef01234567",
     role_arn="arn:aws:iam::000000000000:role/cordin/dev/agents/cordin-dev-agent-x",
     discovery_url="https://cognito-idp.us-east-1.amazonaws.com/us-east-1_x/.well-known/openid-configuration",
-    allowed_clients=("bff", "invoker"),
+    member_client_id="bff",
+    workspace_id="ws-aaaaaaaaaaaaaaaaaaaaaaaa",
     tags={"project": "cordin-ai", "agent": "agt_x"},
 )
 
@@ -67,15 +71,48 @@ def test_create_request_is_explicit_about_everything() -> None:
             }
         },
         "memory": {"disabled": {}},
-        "authorizerConfiguration": {
-            "customJWTAuthorizer": {
-                "discoveryUrl": CTX.discovery_url,
-                "allowedClients": ["bff", "invoker"],
-            }
-        },
         "tags": {"project": "cordin-ai", "agent": "agt_x"},
     }
     assert "additionalParams" not in json.dumps(request)
+
+
+def test_per_user_connectors_require_the_members_token_for_this_workspace() -> None:
+    """Every other agent has no authorizer, so only AWS sign-in reaches it (F64)."""
+    github = PinnedTool(
+        gateway="user",
+        connector_id="github",
+        revision=1,
+        target_name="githubv2",
+        target_id="T1",
+        schema_sha256="0" * 64,
+        operations=["getAuthenticatedUser"],
+    )
+    ctx = replace(
+        CTX,
+        user_gateway=UserGateway(
+            gateway_arn="arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/u",
+            exchange_provider_arn="arn:provider",
+            exchange_secret_arn="arn:secret",
+            audience="https://gateway.example/mcp",
+        ),
+    )
+    request = create_request(spec(), ctx, [github])
+    assert request["authorizerConfiguration"] == {
+        "customJWTAuthorizer": {
+            "discoveryUrl": CTX.discovery_url,
+            "allowedClients": ["bff"],
+            "customClaims": [
+                {
+                    "inboundTokenClaimName": "cordin_workspace",
+                    "inboundTokenClaimValueType": "STRING",
+                    "authorizingClaimMatchValue": {
+                        "claimMatchOperator": "EQUALS",
+                        "claimMatchValue": {"matchValueString": CTX.workspace_id},
+                    },
+                }
+            ],
+        }
+    }
 
 
 def test_request_hash_is_stable_and_ignores_the_idempotency_token() -> None:

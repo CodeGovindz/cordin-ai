@@ -14,7 +14,7 @@ Every change also writes its audit entry in the same transaction (ADR-0005).
 """
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
@@ -296,7 +296,15 @@ class WorkspaceRepository:
         self._transact_or_explain(items, workspace_id, user_sub, current, owner_delta)
         return replace(current, role=role)
 
-    def remove(self, workspace_id: str, user_sub: str, *, actor: str) -> None:
+    def remove(
+        self,
+        workspace_id: str,
+        user_sub: str,
+        *,
+        actor: str,
+        also: "Sequence[TransactWriteItemTypeDef]" = (),
+    ) -> None:
+        """`also` is written in the same transaction (the member's cleanup job)."""
         current = self.membership(workspace_id, user_sub)
         if current is None:
             raise MemberNotFoundError()
@@ -326,6 +334,7 @@ class WorkspaceRepository:
                 {"role": current.role.value, "left": actor == user_sub},
             )
         )
+        items += also
         self._transact_or_explain(items, workspace_id, user_sub, current, owner_delta)
 
     def _count_update(

@@ -1,7 +1,7 @@
 """Task 14 spike: can AgentCore Evaluations score a Cordin harness, and how soon?
 
 Publishes a temporary agent through the product, runs three cases on its harness with the
-invoker's machine token (as a publish worker would), then reads each session's telemetry
+AWS sign-in (as a publish worker would), then reads each session's telemetry
 from CloudWatch and calls `Evaluate`. Measures:
 
   Q1  Do spans and message text arrive when Cordin stops the session after each run?
@@ -44,7 +44,6 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.main import (
     build_agentcore_builder,
     build_agentcore_tools,
-    build_machine_tokens,
     harness_runner_factory,
 )
 from cordin.repositories.agents import AgentRepository
@@ -221,7 +220,6 @@ def run(cfg: Settings) -> None:
         agents, life, workspaces, build_agentcore_builder(cfg, build_agentcore_tools(cfg))
     )
     runners = harness_runner_factory(cfg)
-    machine = build_machine_tokens(cfg)
     control = session().client("bedrock-agentcore-control")
     owner = str(uuid.uuid4())
     ws = workspaces.create(owner, None, "t14").id
@@ -229,7 +227,7 @@ def run(cfg: Settings) -> None:
     agent = agents.create(ws, spec)
 
     async def ask(target: HarnessTarget, message: str) -> tuple[str, str, str | None]:
-        runner = runners(target, machine.token())
+        runner = runners(target, None)
         assert isinstance(runner, HarnessRunner)  # noqa: S101 (narrows the type)
         text, error = "", None
         async for event in runner.run(spec, message, UsageMeter()):
@@ -321,7 +319,6 @@ def flush(cfg: Settings) -> None:
     publishing = PublishingService(
         agents, life, workspaces, build_agentcore_builder(cfg, build_agentcore_tools(cfg))
     )
-    machine = build_machine_tokens(cfg)
     clients = bearer_client_factory(cfg.aws_region)
     control = session().client("bedrock-agentcore-control")
     owner = str(uuid.uuid4())
@@ -352,7 +349,7 @@ def flush(cfg: Settings) -> None:
         for turn in range(6):
             label, message, _, _ = CASES[turn % len(CASES)]
             for kind, cls in kinds.items():
-                runner = cls(target, machine.token, clients)
+                runner = cls(target, None, clients)
                 asyncio.run(ask(runner, message))
                 sessions.append((kind, label, runner.session_id))
         time.sleep(240)

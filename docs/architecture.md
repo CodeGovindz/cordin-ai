@@ -18,7 +18,7 @@ flowchart TB
         OWN["Session ownership + deployment manifests"]
     end
     COG["Cognito (federated IdPs)"] <-->|"auth code + PKCE, confidential client"| BFF
-    BFF -->|"user's Cognito JWT, server-side only"| H["Harness per deployment, called on DEFAULT; pointer: live / previous / candidate"]
+    BFF -->|"SigV4, or the member's token for per-user tools"| H["Harness per deployment, called on DEFAULT; pointer: live / previous / candidate"]
     H --> HOOK["before_tool_call Lambda: rules named by the hook -> allow/deny (ADR-0011)"]
     HOOK --> OWN
     H -->|"user identity via Cognito token exchange (R2b)"| GW["Gateway (JWT inbound) + Cedar"]
@@ -77,7 +77,7 @@ flowchart TB
 | Typed `ModelRef` + tested capability registry | Accepted design | R1, Task 3 |
 | Usage in estimated micro-USD from registry prices; platform $5, user $2, workspace $1 monthly budgets; reserve-then-settle with expiring leases; unknown usage charged the full reservation; 2/5 active runs, 10 starts a minute (ADR-0006) | Validated offline (`tests/db/test_usage_repository.py`, `test_usage_api.py`, `test_test_chat_service.py`) | Task 6 |
 | Runners keep a `UsageMeter` current outside the event stream, so a closed stream still reports usage | Validated for both runners | Task 6, Task 8 |
-| Harness runner: four-field request (no overrides), server-generated session IDs, session stopped after each run by harness ARN, runtime charged at 128 micro-USD a second; API key runs use the `cordin-invoker` client-credentials token; compiler always sends `allowedTools` (ADR-0008) | **Validated** (offline tests, live findings F29-F33) | Task 8 |
+| Harness runner: four-field request (no overrides), server-generated session IDs, session stopped after each run by harness ARN, runtime charged at 128 micro-USD a second; API key runs use the backend's AWS sign-in (ADR-0016); compiler always sends `allowedTools` (ADR-0008) | **Validated** (offline tests, live findings F29-F33) | Task 8 |
 | Local DynamoDB testing: official DynamoDB Local JAR on Java 17, no Docker (ADR-0002a) | Validated | Task 3 tests |
 | Tenant-scoped single-table storage; ETag/If-Match concurrency (ADR-0002a) | Validated | Task 3 tests |
 | Normalized run events shared by both runners; local Strands runner; SSE test chat (ADR-0002b) | Validated | Task 4 tests, live test |
@@ -101,6 +101,7 @@ flowchart TB
 | Harness session pinning on Runtime V2 | **Validated** (R2a F1) | R2a experiments 3, 12 |
 | Harness JWT inbound: `allowedClients`, issuer, expiry, signature checks | **Validated** (R2a F2) | R2a experiments 5–10 |
 | Users never hold a harness-accepted token; no command/shell path in the backend; the backend's own identity is denied both command APIs; per-agent least-privilege execution roles | **Validated** (R2a F3; Task 10d F62, F63: `cordin-dev-backend-denies`). Harness tokens are pool-wide, not per workspace: the largest remaining risk (F64) | Task 5, Task 8, Task 10d, Task 15 |
+| Only per-user agents take a token, and require their workspace's claim; every other harness takes only AWS sign-in; the backend runs under its own role (ADR-0016) | **Validated** (offline; live, Task 15 F115-F121) | Task 15 |
 | User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Validated** via Cognito token exchange, `TOKEN_EXCHANGE` outbound auth (R2b F9); AUTHORIZATION_CODE is unsupported for harness to Gateway (F8) | R2b browser test |
 | User logins request the `cordin-gateway/invoke` scope; tool-load failures end the run (R2b F11) | Accepted design, required | Task 5, Task 8 |
 | Gateway `allowedClients` = exchange client + Consent Portal client, no audience check; tokens the backend holds for users are rejected | **Validated** (R2b F14) | R2b hardening test |
@@ -110,7 +111,7 @@ flowchart TB
 | BFF refreshes access tokens before invoke; harness returns 500 for an expired token | Accepted design, required (R2a F4, R2b F16) | Task 5 |
 | Publishing on AgentCore: pure compiler; durable BUILD/PROMOTE/CLEANUP jobs with leases and resume; one harness per deployment, going live by a pointer flip after approval (about 4 minutes to publish, seconds to go live); per-agent roles inside a CDK permissions boundary (ADR-0009) | **Validated** (offline tests; live publish, rollback and delete, findings F34-F37) | Task 9 |
 | Acceptance gate 3: a bad v2 rolled back to v1 | **Met**: pointer flip 0.02 s, v1 answered 11.6 s after the rollback (Task 9 live) | Task 9 |
-| Acceptance gate 2: direct harness access, cross-tenant access, session replay and both command APIs blocked | **Met** (Task 10d F62, F63; `test_cross_tenant.py`); remaining risk F64 | Task 10d |
+| Acceptance gate 2: direct harness access, cross-tenant access, session replay and both command APIs blocked | **Met** (Task 10d F62, F63; `test_cross_tenant.py`); F64 closed in Task 15 | Task 10d |
 | Acceptance gate 4: published versions stable despite connector, schema and policy edits; drift detected | **Met** (immutable targets and pins, ADR-0005; live drift F43; Task 10d review) | Task 10, 10d |
 | HTTP edge: 256 KB body limit before the app reads, security headers on every response, no ARNs in API responses; stricter SSRF checks; tool filter node budget and stricter fail-closed; dependency audits in CI (ADR-0010) | **Validated** (offline tests; Task 10d F68, F69) | Task 10d |
 | Harness versions, pre-built endpoints and pointer-based rollback (ADR-0002); retained versions and endpoints cost nothing idle | **Validated** (R1; Cost Explorer: $0.00 AgentCore on idle days 2026-12-10/11) | ADR-0002 |

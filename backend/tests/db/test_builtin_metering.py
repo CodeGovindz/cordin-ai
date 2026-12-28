@@ -16,7 +16,6 @@ from cordin.domain.runtime import code_interpreter_call_micro_usd, worst_case_ru
 from cordin.runners.base import RunnerEvent, UsageMeter
 from cordin.runners.events import Done, StopReason, TextDelta, ToolCall, ToolResult, Usage
 from tests.conftest import make_auth_app
-from tests.db.test_invoke_harness import FakeMachineTokens
 from tests.db.test_publish_worker import FakeBuilder
 from tests.db.test_publishing_api import new_agent, publish, snapshot
 from tests.support.agents import make_spec
@@ -72,7 +71,6 @@ def app_with(
         cognito,
         builder=FakeBuilder(),
         harness_runners=lambda target, token: CallingRunner(calls),
-        machine_tokens=FakeMachineTokens(),
     )
 
 

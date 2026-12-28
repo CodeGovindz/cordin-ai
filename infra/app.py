@@ -27,7 +27,13 @@ def build_app() -> cdk.App:
     env = cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=REGION)
     auth = AuthStack(app, f"cordin-{stage.name}-auth", stage=stage, env=env)
     AgentsStack(app, f"cordin-{stage.name}-agents", stage=stage, env=env)
-    BackendStack(app, f"cordin-{stage.name}-backend", stage=stage, env=env)
+    BackendStack(
+        app,
+        f"cordin-{stage.name}-backend",
+        stage=stage,
+        user_pool_arn=auth.user_pool.user_pool_arn,
+        env=env,
+    )
     MemoryStack(app, f"cordin-{stage.name}-memory", stage=stage, env=env)
     tool_filter = ToolFilterStack(app, f"cordin-{stage.name}-tool-filter", stage=stage, env=env)
     ToolHookStack(app, f"cordin-{stage.name}-tool-hook", stage=stage, env=env)

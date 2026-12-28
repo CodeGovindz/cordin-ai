@@ -226,6 +226,16 @@ def test_forgetting_an_agent_deletes_only_its_own_members_events() -> None:
     assert [d["actorId"] for d in data.named("delete_event")] == ["agt_1/a", "agt_1/b"]
 
 
+def test_forgetting_a_member_deletes_their_events_and_facts_for_the_agent() -> None:
+    data = FakeData()
+    data.events = {("agt_1/a", "s"): ["e1"], ("agt_1/b", "s"): ["theirs"]}
+    data.pages = [[{"memoryRecordId": "mem-1", "createdAt": NOW}]]
+    memory(data).forget_member("agt_1", "a")
+    assert [d["eventId"] for d in data.named("delete_event")] == ["e1"]
+    assert data.named("list")[0]["namespace"] == "/facts/agt_1/a/"
+    assert data.named("delete")[0]["records"] == [{"memoryRecordId": "mem-1"}]
+
+
 def test_a_record_that_could_not_be_deleted_is_an_error() -> None:
     data = FakeData()
     data.failed_records = [{"memoryRecordId": "mem-1"}]

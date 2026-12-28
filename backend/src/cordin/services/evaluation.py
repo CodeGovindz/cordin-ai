@@ -1,8 +1,8 @@
 """Runs a version's test cases against its built deployment (Task 14, ADR-0015).
 
 Each case is an ordinary run: budgeted, rate limited, charged to the publisher and
-recorded. It uses the agent's real tools, with the machine token, so a case that calls a
-write operation writes. Runs happen on the publish worker's thread.
+recorded. It uses the agent's real tools, so a case that calls a write operation writes.
+Runs happen on the publish worker's thread.
 """
 
 import asyncio
@@ -18,7 +18,7 @@ from cordin.domain.lifecycle import AgentVersion, Deployment
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import RunStartRateError, TooManyActiveRunsError, UsageBusyError
 from cordin.runners.events import RunError, TextDelta, ToolCall
-from cordin.services.runs import PreparedRun, RunService, TokenProvider
+from cordin.services.runs import PreparedRun, RunService
 
 logger = logging.getLogger("cordin.services.evaluation")
 
@@ -34,13 +34,11 @@ class CaseRunner:
         self,
         runs: RunService,
         records: RunRepository,
-        token: TokenProvider,
         *,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._runs = runs
         self._records = records
-        self._token = token
         self._sleep = sleep
 
     def run(
@@ -75,7 +73,6 @@ class CaseRunner:
                     deployment.publisher,
                     deployment,
                     version,
-                    self._token,
                     score=case.expect is not None,
                 )
             except (TooManyActiveRunsError, RunStartRateError, UsageBusyError) as exc:

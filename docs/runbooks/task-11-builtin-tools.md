@@ -61,4 +61,4 @@ $env:AWS_PROFILE = "cordin-dev"
 uv run python spikes/t11_product.py run   # about 15 minutes; deletes its agent
 ```
 
-No browser sign-in is needed: it runs with the invoker's machine token.
+No browser sign-in is needed: it runs as an API key would.

@@ -18,10 +18,14 @@ What is here and why:
   maps onto `email` from any provider. Linking is explicit and done by the backend.
 """
 
+from pathlib import Path
 from typing import Any
 
 import aws_cdk as cdk
 from aws_cdk import aws_cognito as cognito
+from aws_cdk import aws_iam as iam
+from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_logs as logs
 from constructs import Construct
 
 from cordin_infra.config import REGION, StageConfig
@@ -30,9 +34,7 @@ GATEWAY_RESOURCE_SERVER = "cordin-gateway"
 GOOGLE_EMAIL_ATTRIBUTE = "google_email"  # custom:google_email
 GATEWAY_SCOPE_NAME = "invoke"
 BFF_CLIENT_NAME = "cordin-bff"
-RUNTIME_RESOURCE_SERVER = "cordin-runtime"
-RUNTIME_SCOPE_NAME = "invoke"
-INVOKER_CLIENT_NAME = "cordin-invoker"
+PRE_TOKEN_CODE = Path(__file__).resolve().parents[1] / "lambda" / "pre_token"
 EXCHANGE_CLIENT_NAME = "cordin-exchange"
 PORTAL_CLIENT_NAME = "cordin-consent-portal"
 
@@ -215,38 +217,7 @@ class AuthStack(cdk.Stack):
         cdk.CfnOutput(self, "IssuerUrl", value=self.user_pool.user_pool_provider_url)
         cdk.CfnOutput(self, "GoogleSignIn", value="enabled" if google else "disabled")
 
-        # Machine client for runs started with an API key (Task 8 decision 1, ADR-0007).
-        # A key has no user token and harnesses accept only JWTs, so the backend gets a
-        # client-credentials token for the `cordin-runtime/invoke` scope. That scope is
-        # separate from the gateway one: these tokens carry no user, so they must never
-        # be accepted where a user's identity is needed (per-user tools, Task 10).
-        runtime_scope = cognito.ResourceServerScope(
-            scope_name=RUNTIME_SCOPE_NAME,
-            scope_description="Invoke published agents on behalf of a workspace API key",
-        )
-        runtime_server = self.user_pool.add_resource_server(
-            "RuntimeResourceServer",
-            identifier=RUNTIME_RESOURCE_SERVER,
-            user_pool_resource_server_name="Cordin agent runtime",
-            scopes=[runtime_scope],
-        )
-        self.invoker_client = self.user_pool.add_client(
-            "InvokerClient",
-            user_pool_client_name=INVOKER_CLIENT_NAME,
-            generate_secret=True,
-            auth_flows=cognito.AuthFlow(),
-            o_auth=cognito.OAuthSettings(
-                flows=cognito.OAuthFlows(client_credentials=True),
-                scopes=[cognito.OAuthScope.resource_server(runtime_server, runtime_scope)],
-            ),
-            supported_identity_providers=[cognito.UserPoolClientIdentityProvider.COGNITO],
-            # Cognito bills each token request; the backend caches one token per hour.
-            access_token_validity=cdk.Duration.hours(1),
-            enable_token_revocation=True,
-            prevent_user_existence_errors=True,
-        )
-        self.invoker_client.node.add_dependency(runtime_server)
-        cdk.CfnOutput(self, "InvokerClientId", value=self.invoker_client.user_pool_client_id)
+        self._add_workspace_claim_trigger(stage)
 
         # Per-user tools (Task 10b, ADR-0003 decisions 4 and 5).
         # The harness exchanges the member's access token at this client for a token for
@@ -339,4 +310,63 @@ class AuthStack(cdk.Stack):
                 )
                 for rule in ("AwsSolutions-COG3", "AwsSolutions-COG8")
             ),
+        )
+
+    def _add_workspace_claim_trigger(self, stage: StageConfig) -> None:
+        """Before each token is issued, add the workspace the backend names, if any
+        (lambda/pre_token, ADR-0016). Access token changes need trigger version 2, which
+        the Essentials plan includes."""
+        name = f"cordin-{stage.name}-pre-token"
+        log_group = logs.LogGroup(
+            self,
+            "PreTokenLogs",
+            log_group_name=f"/aws/lambda/{name}",
+            retention=logs.RetentionDays.ONE_WEEK,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+        role = iam.Role(
+            self,
+            "PreTokenRole",
+            role_name=name,
+            description="Cordin pre token generation trigger: own logs only",
+            assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"),
+        )
+        role.add_to_policy(
+            iam.PolicyStatement(
+                sid="OwnLogs",
+                actions=["logs:CreateLogStream", "logs:PutLogEvents"],
+                resources=[f"{log_group.log_group_arn}:*"],
+            )
+        )
+        trigger = lambda_.Function(
+            self,
+            "PreToken",
+            function_name=name,
+            description="Adds the workspace claim to access tokens (Cordin)",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="handler.lambda_handler",
+            code=lambda_.Code.from_asset(str(PRE_TOKEN_CODE), exclude=["__pycache__", "*.pyc"]),
+            memory_size=256,
+            timeout=cdk.Duration.seconds(5),  # Cognito's own limit
+            role=role,
+            log_group=log_group,
+        )
+        self.user_pool.add_trigger(
+            cognito.UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG,
+            trigger,
+            cognito.LambdaVersion.V2_0,
+        )
+        cdk.Validations.of(role).acknowledge(
+            cdk.Acknowledgment(
+                id="AwsSolutions-IAM5",
+                reason="Log streams of the function's own log group only; their names are "
+                "chosen by Lambda at run time.",
+            )
+        )
+        cdk.Validations.of(trigger).acknowledge(
+            cdk.Acknowledgment(
+                id="AwsSolutions-L1",
+                reason="Python 3.12 is the backend's runtime; moved with it.",
+            )
         )

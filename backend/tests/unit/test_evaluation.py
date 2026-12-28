@@ -59,7 +59,7 @@ async def test_a_case_waits_for_the_start_limit_then_gives_up() -> None:
         waits.append(seconds)
 
     def cases(refusals: int) -> Any:
-        return CaseRunner(Busy(refusals), None, lambda: "t", sleep=sleep)  # type: ignore[arg-type]
+        return CaseRunner(Busy(refusals), None, sleep=sleep)  # type: ignore[arg-type]
 
     version: Any = None
     deployment: Any = type("D", (), {"publisher": "p"})()

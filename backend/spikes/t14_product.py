@@ -171,7 +171,7 @@ def run(cfg: Settings) -> None:
     async def invoke(message: str) -> tuple[str, str]:
         try:
             prepared = await runs.prepare_invoke(
-                ws, str(uuid.uuid4()), agent.id, app.state.machine_tokens.token, as_member=False
+                ws, str(uuid.uuid4()), agent.id, None, as_member=False
             )
         except AppError as exc:
             return "", exc.code

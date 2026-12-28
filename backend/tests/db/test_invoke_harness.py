@@ -33,7 +33,12 @@ class FakeHarnessRunner:
     name = "agentcore_harness"
     bills_runtime = True
 
-    def __init__(self, target: HarnessTarget, token: str, seen: list[tuple[HarnessTarget, str]]):
+    def __init__(
+        self,
+        target: HarnessTarget,
+        token: str | None,
+        seen: list[tuple[HarnessTarget, str | None]],
+    ):
         seen.append((target, token))
 
     async def run(
@@ -52,13 +57,8 @@ class FakeHarnessRunner:
             meter.record_runtime(5)
 
 
-class FakeMachineTokens:
-    def token(self) -> str:
-        return "machine-token"
-
-
 @pytest.fixture
-def seen() -> list[tuple[HarnessTarget, str]]:
+def seen() -> list[tuple[HarnessTarget, str | None]]:
     return []
 
 
@@ -68,7 +68,7 @@ def app(
     bedrock_stub: tuple["BedrockRuntimeClient", Stubber],
     dynamodb_local: LocalDynamo,
     cognito: FakeCognito,
-    seen: list[tuple[HarnessTarget, str]],
+    seen: list[tuple[HarnessTarget, str | None]],
 ) -> FastAPI:
     return make_auth_app(
         settings,
@@ -77,7 +77,6 @@ def app(
         cognito,
         builder=FakeBuilder(),
         harness_runners=lambda target, token: FakeHarnessRunner(target, token, seen),
-        machine_tokens=FakeMachineTokens(),
     )
 
 
@@ -96,8 +95,8 @@ def published(owner: SignedIn, versions: int = 1) -> tuple[str, list[dict[str, A
     return agent_id, deployments
 
 
-def test_member_invoke_runs_on_the_live_harness_with_their_token(
-    owner: SignedIn, seen: list[tuple[HarnessTarget, str]]
+def test_member_invoke_runs_on_the_live_harness_with_aws_sign_in(
+    owner: SignedIn, seen: list[tuple[HarnessTarget, str | None]]
 ) -> None:
     agent_id, [deployment] = published(owner)
 
@@ -105,7 +104,7 @@ def test_member_invoke_runs_on_the_live_harness_with_their_token(
 
     [(target, token)] = seen
     assert (target.endpoint, target.harness_arn) == ("DEFAULT", f"{HARNESS_ARN}1")
-    assert token.count(".") == 2  # the member's own Cognito access token (a JWT)
+    assert token is None  # no per-user tools: the harness takes no token (ADR-0016)
     assert body["text"] == "from the harness"
     # 605 for the tokens plus 5 s of runtime at 128 micro-USD a second.
     assert body["cost_micro_usd"] == 605 + 640
@@ -114,7 +113,7 @@ def test_member_invoke_runs_on_the_live_harness_with_their_token(
 
 
 def test_rollback_moves_invoke_to_the_previous_harness(
-    owner: SignedIn, seen: list[tuple[HarnessTarget, str]]
+    owner: SignedIn, seen: list[tuple[HarnessTarget, str | None]]
 ) -> None:
     agent_id, _ = published(owner, versions=2)
     owner.client.post(f"/v1/agents/{agent_id}/invoke", json={"message": "hi"})
@@ -124,8 +123,8 @@ def test_rollback_moves_invoke_to_the_previous_harness(
     assert [t.harness_arn for t, _ in seen] == [f"{HARNESS_ARN}2", f"{HARNESS_ARN}1"]
 
 
-def test_api_key_invoke_uses_the_machine_token(
-    owner: SignedIn, app: FastAPI, seen: list[tuple[HarnessTarget, str]]
+def test_api_key_invoke_uses_aws_sign_in_too(
+    owner: SignedIn, app: FastAPI, seen: list[tuple[HarnessTarget, str | None]]
 ) -> None:
     agent_id, _ = published(owner)
     key = owner.client.post(
@@ -141,7 +140,7 @@ def test_api_key_invoke_uses_the_machine_token(
         )
 
     assert resp.status_code == 200, resp.text
-    assert [token for _, token in seen] == ["machine-token"]
+    assert [token for _, token in seen] == [None]
 
 
 # ----------------------------------------------------------------- testing a candidate
@@ -163,7 +162,10 @@ def events(resp: Any) -> list[str]:
 
 
 def test_a_candidate_awaiting_approval_is_tested_on_its_own_harness(
-    owner: SignedIn, app: FastAPI, cognito: FakeCognito, seen: list[tuple[HarnessTarget, str]]
+    owner: SignedIn,
+    app: FastAPI,
+    cognito: FakeCognito,
+    seen: list[tuple[HarnessTarget, str | None]],
 ) -> None:
     agent_id, [first] = published(owner)
     approver = require_approval(owner, app, cognito)
@@ -179,7 +181,7 @@ def test_a_candidate_awaiting_approval_is_tested_on_its_own_harness(
     assert events(resp)[-1] == "done"
     [(target, token)] = seen
     assert (target.endpoint, target.harness_arn) == ("DEFAULT", f"{HARNESS_ARN}2")
-    assert token.count(".") == 2
+    assert token is None
     runs = [line for line in resp.text.splitlines() if '"run_started"' in line]
     assert '"version":2' in runs[0]
 

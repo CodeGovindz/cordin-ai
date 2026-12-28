@@ -72,4 +72,4 @@ $env:AWS_PROFILE = "cordin-dev"
 uv run python spikes/t13_product.py run   # about 20 minutes; deletes what it creates
 ```
 
-No browser sign-in is needed: it runs with the invoker's machine token.
+No browser sign-in is needed: it runs as an API key would.

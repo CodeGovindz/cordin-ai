@@ -44,6 +44,7 @@ from cordin.domain.workspaces import (
 )
 from cordin.repositories.audit import AuditRepository
 from cordin.repositories.workspaces import InviteNotFoundError, WorkspaceNotFoundError
+from cordin.services.publishing import PublishingService
 
 router = APIRouter(tags=["workspaces"])
 
@@ -275,9 +276,21 @@ def remove_member(user_id: UserId, request: Request, access: MemberReader) -> No
     leaving = user_id == access.session.user_sub
     if not leaving and not allows(access.role, Permission.MEMBER_MANAGE):
         raise ForbiddenError(f"Your role ({access.role.value}) cannot remove members.")
-    workspace_repository(request).remove(
-        access.workspace_id, user_id, actor=access.session.user_sub
+    # What agents remember about them goes too, by a job written with the removal.
+    publishing: PublishingService = request.app.state.publishing
+    cleanup = (
+        request.app.state.lifecycle.member_cleanup(access.workspace_id, user_id)
+        if publishing.remembers
+        else None
     )
+    workspace_repository(request).remove(
+        access.workspace_id,
+        user_id,
+        actor=access.session.user_sub,
+        also=[cleanup[1]] if cleanup else [],
+    )
+    if cleanup:
+        publishing.runner.submit(cleanup[0])
 
 
 # ----------------------------------------------------------------- invites

@@ -32,7 +32,6 @@ from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.main import (
     build_agentcore_builder,
     build_agentcore_tools,
-    build_machine_tokens,
     harness_runner_factory,
     usage_limits,
 )
@@ -87,7 +86,6 @@ def run(cfg: Settings) -> None:
         harness_runners=harness_runner_factory(cfg),
         conversations=chats,
     )
-    machine = build_machine_tokens(cfg)
     owner = str(uuid.uuid4())
     ws = workspaces.create(owner, None, "t13").id
     agent = agents.create(
@@ -111,7 +109,7 @@ def run(cfg: Settings) -> None:
 
     async def ask(conversation: str) -> None:
         prepared = await runs.prepare_invoke(
-            ws, member, agent.id, machine.token, as_member=False, conversation_id=conversation
+            ws, member, agent.id, None, as_member=False, conversation_id=conversation
         )
         text, error, tokens, stop = "", None, None, None
         async for event in runs.stream(

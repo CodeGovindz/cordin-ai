@@ -36,7 +36,8 @@ def ctx(hook: str | None = HOOK_ARN) -> HarnessContext:
         harness_name="cordin_dev_0123456789abcdef01234567",
         role_arn="arn:aws:iam::000000000000:role/r",
         discovery_url="https://issuer/.well-known/openid-configuration",
-        allowed_clients=("bff",),
+        member_client_id="bff",
+        workspace_id="ws-1",
         tool_hook_arn=hook,
     )
 

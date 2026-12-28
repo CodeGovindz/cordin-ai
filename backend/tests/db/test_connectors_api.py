@@ -82,6 +82,19 @@ def tool_agent(who: SignedIn, connector_id: str, operations: list[str]) -> str:
     return new_agent(who, tools=[{"connector_id": connector_id, "operations": operations}])
 
 
+def test_a_server_that_now_resolves_privately_cannot_be_published(
+    owner: SignedIn, auth_app: FastAPI
+) -> None:
+    connector_id = create(owner)["id"]
+    agent_id = tool_agent(owner, connector_id, ["getAnything"])
+    snapshot(owner, agent_id)
+    auth_app.state.connectors._resolve = lambda host: ["10.0.0.5"]
+    refused = owner.client.post(f"/v1/agents/{agent_id}/deployments", json={"version": 1})
+    assert (refused.status_code, refused.json()["error"]["code"]) == (400, "invalid_connector")
+    assert "non-public" in refused.json()["error"]["message"]
+    assert pointer(owner, agent_id) == (None, None, None)
+
+
 # ----------------------------------------------------------------- create and read
 
 

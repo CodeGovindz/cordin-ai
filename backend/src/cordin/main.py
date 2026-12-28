@@ -3,7 +3,6 @@
 Run locally:  uv run uvicorn cordin.main:create_app --factory --no-access-log
 """
 
-import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -11,6 +10,8 @@ from typing import TYPE_CHECKING
 
 import boto3
 import httpx2
+from botocore import UNSIGNED
+from botocore.config import Config as BotoConfig
 from fastapi import FastAPI
 
 from cordin import __version__
@@ -49,7 +50,6 @@ from cordin.integrations.cognito import (
     CognitoConfig,
     CognitoOAuth,
     JwksSigningKeys,
-    MachineTokens,
     TokenVerifier,
     load_client_secret,
 )
@@ -106,7 +106,6 @@ def create_app(
     clock: Clock | None = None,
     builder: Builder | None = None,
     harness_runners: HarnessRunnerFactory | None = None,
-    machine_tokens: MachineTokens | None = None,
     tools: ToolBackend | None = None,
     user_tools: UserToolBackend | None = None,
     connector_resolver: Resolver | None = None,
@@ -220,9 +219,6 @@ def create_app(
             app.state.publishing, app.state.lifecycle, clock=app.state.clock
         )
         app.state.publishing.runner = app.state.job_runner
-    if machine_tokens is None and settings.auth_invoker_client_id:
-        machine_tokens = build_machine_tokens(settings)
-    app.state.machine_tokens = machine_tokens
     if harness_runners is None and settings.auth_enabled:
         harness_runners = harness_runner_factory(settings)
     app.state.api_keys = ApiKeyRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
@@ -238,10 +234,8 @@ def create_app(
         conversations=conversations,
         memory=memory,
     )
-    # Test cases run through the run service, with the machine token (Task 14).
-    app.state.publishing.evaluator = CaseRunner(
-        app.state.run_service, app.state.run_repository, _machine_token_provider(app)
-    )
+    # Test cases run through the run service (Task 14).
+    app.state.publishing.evaluator = CaseRunner(app.state.run_service, app.state.run_repository)
     if scorer is None and settings.publish_target == "agentcore":
         aws = boto3.session.Session(region_name=settings.aws_region)
         scorer = AgentCoreScorer(logs=aws.client("logs"), data=aws.client("bedrock-agentcore"))
@@ -268,16 +262,6 @@ def create_app(
     return app
 
 
-def _machine_token_provider(app: FastAPI) -> Callable[[], str]:
-    def token() -> str:
-        machine: MachineTokens | None = app.state.machine_tokens
-        if machine is None:
-            raise runs.RuntimeAuthUnavailableError()
-        return machine.token()
-
-    return token
-
-
 def _cognito(settings: Settings) -> "CognitoIdentityProviderClient":
     return boto3.session.Session(region_name=settings.aws_region).client("cognito-idp")
 
@@ -286,30 +270,13 @@ def _issuer(settings: Settings) -> str:
     return f"https://cognito-idp.{settings.aws_region}.amazonaws.com/{settings.auth_user_pool_id}"
 
 
-def build_machine_tokens(settings: Settings) -> MachineTokens:
-    """Client-credentials tokens for API key runs (ADR-0008); secret read once."""
-    pool, client, domain = (
-        settings.auth_user_pool_id,
-        settings.auth_invoker_client_id,
-        settings.auth_domain_url,
-    )
-    if pool is None or client is None or domain is None:
-        raise ValueError("machine tokens need the user pool, domain and invoker client")
-    return MachineTokens(
-        domain_url=domain,
-        client_id=client,
-        client_secret=load_client_secret(_cognito(settings), pool, client),
-        http=httpx2.Client(follow_redirects=False),
-        clock=time.time,
-    )
-
-
 def harness_runner_factory(settings: Settings) -> HarnessRunnerFactory:
     clients = bearer_client_factory(settings.aws_region)
     portal = settings.consent_portal_url
 
-    def build(target: HarnessTarget, token: str) -> Runner:
-        return HarnessRunner(target, lambda: token, clients, portal_url=portal)
+    def build(target: HarnessTarget, token: str | None) -> Runner:
+        source = None if token is None else (lambda: token)
+        return HarnessRunner(target, source, clients, portal_url=portal)
 
     return build
 
@@ -374,12 +341,8 @@ def build_agentcore_builder(
     user_tools: AgentCoreUserTools | None = None,
 ) -> AgentCoreBuilder:
     """One harness and execution role per published agent (ADR-0009)."""
-    if (
-        settings.auth_client_id is None
-        or settings.auth_invoker_client_id is None
-        or settings.agent_boundary_arn is None
-    ):
-        raise ValueError("the AgentCore builder needs the BFF and invoker clients and boundary")
+    if settings.auth_client_id is None or settings.agent_boundary_arn is None:
+        raise ValueError("the AgentCore builder needs the BFF client and boundary")
     session = boto3.session.Session(region_name=settings.aws_region)
     account = str(session.client("sts").get_caller_identity()["Account"])
     stage = settings.agent_role_path.strip("/").split("/")[1]
@@ -391,8 +354,7 @@ def build_agentcore_builder(
         role_path=settings.agent_role_path,
         boundary_arn=settings.agent_boundary_arn,
         discovery_url=f"{_issuer(settings)}/.well-known/openid-configuration",
-        # Members' runs carry BFF access tokens; API key runs the invoker's (ADR-0008).
-        allowed_clients=(settings.auth_client_id, settings.auth_invoker_client_id),
+        member_client_id=settings.auth_client_id,
     )
     return AgentCoreBuilder(
         config,
@@ -455,7 +417,14 @@ def build_auth_service(
         post_logout_uri=settings.auth_post_logout_uri,
     )
     return AuthService(
-        CognitoOAuth(config, httpx2.Client(follow_redirects=False)),
+        CognitoOAuth(
+            config,
+            httpx2.Client(follow_redirects=False),
+            # Unsigned: a public user pool API, authorized by the client secret.
+            boto3.session.Session(region_name=settings.aws_region).client(
+                "cognito-idp", config=BotoConfig(signature_version=UNSIGNED)
+            ),
+        ),
         TokenVerifier(
             issuer=config.issuer, client_id=client_id, keys=JwksSigningKeys(config.jwks_url)
         ),

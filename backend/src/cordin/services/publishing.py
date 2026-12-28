@@ -38,6 +38,7 @@ from cordin.domain.lifecycle import (
     JobKind,
     Manifest,
     Pointer,
+    VersionStatus,
     build_job_id,
     evaluate_job_id,
     promote_job_id,
@@ -133,9 +134,11 @@ class Retained:
 
 
 class AgentMemory(Protocol):
-    """What deleting an agent must also remove (Task 13)."""
+    """What deleting an agent or removing a member must also remove (Tasks 13, 15)."""
 
     def forget_agent(self, agent_id: str) -> None: ...
+
+    def forget_member(self, agent_id: str, member: str) -> None: ...
 
 
 class Evaluator(Protocol):
@@ -189,6 +192,10 @@ class Builder(Protocol):
     ) -> tuple[Manifest, HarnessRecord | None]: ...
 
     def promote(self, deployment: Deployment, heartbeat: Heartbeat) -> Manifest: ...
+
+    def record_for(self, agent_id: str) -> HarnessRecord | None:
+        """The names `build` will use, before anything exists in AWS."""
+        ...
 
     def retain_logs(self, manifest: Manifest) -> None:
         """Limit how long logs written since the build are kept."""
@@ -249,6 +256,9 @@ class LocalBuilder:
         if deployment.manifest is None:
             raise LookupError("promoting a deployment that was never built")
         return deployment.manifest
+
+    def record_for(self, agent_id: str) -> HarnessRecord | None:
+        return None
 
     def retain_logs(self, manifest: Manifest) -> None:
         return None
@@ -350,6 +360,8 @@ class PublishingService:
         if blocking:
             raise DriftDetectedError(blocking)
         found = self._lifecycle.version(tenant_id, agent_id, version)
+        if found.status is VersionStatus.ACTIVE and found.tools and self._tools is not None:
+            self._tools.check_addresses(tenant_id, found.tools)
         if self._memory is None and found.spec.memory:
             raise MemoryNotAvailableError()
         if found.cases:
@@ -422,6 +434,11 @@ class PublishingService:
             tenant_id, agent_id, deployment_id, actor=actor, reason=reason
         )
 
+    @property
+    def remembers(self) -> bool:
+        """Whether there is long-term memory to clean up."""
+        return self._memory is not None
+
     def rollback(self, tenant_id: str, agent_id: str, *, actor: str) -> Pointer:
         self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
         return self._lifecycle.rollback(tenant_id, agent_id, actor=actor)
@@ -443,6 +460,9 @@ class PublishingService:
         """Do one job. Returns the jobs it started (a promotion after an automatic
         approval). Builder failures end the deployment as `build_failed`; anything else
         propagates and leaves the job for a later attempt."""
+        if job.kind is JobKind.FORGET_MEMBER:
+            self._forget_member(job, heartbeat)
+            return []
         if job.kind is JobKind.CLEANUP:
             if job.harness is not None:
                 self._builder.cleanup(job.harness, heartbeat)
@@ -467,6 +487,20 @@ class PublishingService:
             return self._score(job, deployment, heartbeat)
         return self._promote(job, deployment, heartbeat)
 
+    def _forget_member(self, job: Job, heartbeat: Heartbeat) -> None:
+        """A failure keeps the job, and the next start tries again."""
+        if self._memory is not None and job.member is not None:
+            cursor: str | None = None
+            while True:
+                page = self._agents.list(job.tenant_id, limit=100, cursor=cursor)
+                for agent in page.items:
+                    heartbeat()
+                    self._memory.forget_member(agent.id, job.member)
+                cursor = page.next_cursor
+                if cursor is None:
+                    break
+        self._lifecycle.finish_job(job.id)
+
     def _build(self, job: Job, deployment: Deployment, heartbeat: Heartbeat) -> list[Job]:
         t, a = deployment.tenant_id, deployment.agent_id
         if deployment.state is not DeploymentState.BUILDING:
@@ -475,6 +509,12 @@ class PublishingService:
         version = self._lifecycle.version(t, a, deployment.version)
         existing = self._lifecycle.harness(t, a)
         self._release(t, a, existing, heartbeat)  # what a rejected or failed build left
+        if existing is None:
+            # Recorded before AWS is touched: a build that fails part way has made a
+            # role and maybe a tool policy, and deleting the agent must remove them.
+            existing = self._builder.record_for(a)
+            if existing is not None:
+                self._lifecycle.put_harness(t, a, existing)
         try:
             manifest, record = self._builder.build(
                 deployment,

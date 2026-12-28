@@ -1,7 +1,7 @@
 # Cordin AI threat model
 
-Version: Task 11, 2026-12-24 (Task 10d audit, plus built-in tools). Scope: the dev stage as built (backend run locally, AWS in
-us-east-1). Production hosting and the backend's own role are Task 15. Method: STRIDE
+Version: Task 15a, 2026-12-28 (Task 10d audit and later tasks). Scope: the dev stage as built
+(backend run locally under its own role, AWS in us-east-1). Hosting is Task 15b. Method: STRIDE
 per trust boundary. Every control names the test or live finding that shows it; anything
 without one is listed as a remaining risk.
 
@@ -9,11 +9,11 @@ without one is listed as a remaining risk.
 
 | Asset | Why it matters |
 |---|---|
-| Cognito access tokens the backend holds for members | A harness-accepted token is a root shell in that agent's runtime session, with the agent role's credentials (R2a F3), and works on **any** workspace's harness (F64) |
+| Cognito access tokens the backend holds for members | A harness-accepted token is a root shell in that agent's runtime session, with the agent role's credentials (R2a F3). Only per-user agents accept one, and only for their own workspace (ADR-0016) |
 | Members' GitHub grants in AgentCore's token vault | Act as the member on GitHub |
 | Connector API keys (Secrets Manager) | Shared credentials of a workspace's APIs |
 | Workspace data in DynamoDB: agents, versions, runs, audit log, API key hashes | Tenant isolation |
-| The invoker client secret and machine tokens | API key runs of any workspace's agents |
+| The backend role | Calls every workspace's agents, and publishes |
 | The AWS account (IDs, roles, resources) | Blast radius of every other failure |
 
 ## Actors
@@ -28,9 +28,9 @@ without one is listed as a remaining risk.
 ## Trust boundaries
 
 ```
-browser ──cookie──▶ backend (BFF) ──bearer──▶ harness (per agent) ──SigV4──▶ shared tool gateway ──▶ connector APIs
+browser ──cookie──▶ backend (BFF) ──SigV4 or member token──▶ harness (per agent) ──SigV4──▶ shared tool gateway ──▶ connector APIs
    │                    │  │                     │                                  ▲ interceptor (tool filter)
-   │                    │  └─SigV4 (IAM user)─▶ AWS control planes, DynamoDB, Secrets Manager
+   │                    │  └─SigV4 (backend role)─▶ AWS control planes, DynamoDB, Secrets Manager
 API key client ─────────┘                        └─exchanged token─▶ per-user gateway ──▶ GitHub (member's grant)
 browser ──────────────────────────────────────────────────────────▶ Consent Portal (AWS-hosted) ─▶ GitHub
 ```
@@ -60,7 +60,7 @@ browser ────────────────────────
 | STRIDE | Threat | Control | Evidence |
 |---|---|---|---|
 | E | Backend code reaches the command APIs | Explicit deny on the backend's identity | F63 (simulator and live) |
-| E | Backend identity is too broad | **Remaining:** in dev it is an IAM user with AdministratorAccess | Task 15 (least-privilege backend role) |
+| E | Backend identity is too broad | A role with named actions on Cordin's resources; agent roles only inside the boundary | `test_backend_stack.py`; F119 |
 | T | Out-of-band edits to harnesses, targets, policies | Drift check before every publish and on demand; D1 blocks publishing | Task 10 F43; `test_agentcore_tools.py` drift tests |
 | I | Secrets in code or templates | Secrets Manager only; deploy-time references; the account ID is scanned for before each commit (a manual step) | `test_github_client_id_is_a_deploy_time_reference`; `detect aws credentials` hook |
 
@@ -69,11 +69,11 @@ browser ────────────────────────
 | STRIDE | Threat | Control | Evidence |
 |---|---|---|---|
 | S | Forged or altered tokens | Authorizer checks signature, issuer, client, expiry | R2a 5–10; F62 |
-| S | SigV4 or no token | Refused by the JWT harness | F62 |
+| S | The wrong kind of sign-in | A per-user harness refuses SigV4; every other harness refuses tokens | F62, F117, F119 |
 | T | Per-call overrides widen tools or prompts | The request has four fields only | `test_the_request_has_exactly_four_fields` |
 | T | Session replay or joining | Server-made session IDs; session pinning; stop after each run | R2a F1, F62, Task 8 F29 |
 | E | Command API with a member's token | Members never hold one (B1 "token reaches the client") | R2a F3, F62 (`echo` still runs for a token holder) |
-| E | **A leaked token works on any workspace's harness** | **Remaining (F64):** `allowedClients` is pool-wide | Task 15: bind tokens to a workspace |
+| E | A leaked token works on another workspace's harness | Only per-user harnesses take tokens, and require their workspace's claim (was F64) | F116, F121; `test_workspace_tokens.py` |
 | E | A revoked member's token keeps working | **Remaining (Task 8 F31):** up to its 15-minute life; the BFF checks the session before every run | ADR-0008 |
 
 ### B4. Harness to the tool gateways
@@ -169,15 +169,14 @@ Evaluation gate:
 
 | Risk | Impact | Today | Owner |
 |---|---|---|---|
-| F64: harness tokens are not tied to a workspace | One leaked member or machine token reaches every workspace's agents | Tokens never leave the backend | Task 15 |
-| Backend runs as an admin IAM user in dev | A backend compromise is an account compromise | Dev only; command APIs explicitly denied | Task 15 |
+| In dev the backend's role is assumed with an administrator's sign-in kept on the same machine | A compromised backend process could read it | Dev only; command APIs denied to both identities | Task 15b |
 | Task 8 F31: revoked tokens live up to 15 minutes at the harness | A copied token outlives sign-out | Tokens never leave the backend | Accepted |
 | Task 10c F55: `Baggage` carries the account and runtime IDs to connector APIs | Connector owners learn AWS identifiers | Documented to owners | Accepted |
 | A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |
 | Anyone who can run an agent can get any text in its knowledge connectors | No per-document permissions | Owners choose which agents get which connector | Accepted |
 | A test case calls a write operation for real | Data changes in a team's system at publish | Builders write the cases; documented | Accepted |
-| A removed member's facts stay until the agent is deleted | Data kept longer than a member expects | The member can no longer reach the workspace; conversations expire in 30 days | Task 15 |
+| A removed member's conversations stay until they expire | Data kept up to 30 days | The member can no longer reach them; long-term memory is deleted at removal | Accepted |
 | Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch; test cases can require `tools_not_called` | Accepted |
 | R2a F3: a token holder gets a root shell and the agent role | Per-agent blast radius | Per-agent least-privilege roles under a boundary | Accepted by design |
-| DNS rebinding after the connector check | The gateway may call a changed address | Public and AWS addresses only | Task 15: recheck at publish |
+| DNS rebinding after the connector check | The gateway may call a changed address | Re-resolved at every publish; public and AWS addresses only | Accepted |
 | Task 10c2 F61: revoked GitHub grants linger for hours | Member locked out until reconnect | Reconnect path | AWS behaviour |

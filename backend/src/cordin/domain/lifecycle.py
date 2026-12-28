@@ -91,6 +91,7 @@ class JobKind(StrEnum):
     PROMOTE = "promote"  # check the harness is as built; then go live
     EVALUATE = "evaluate"  # run the version's test cases against the built harness
     SCORE = "score"  # add quality scores to an evaluation; decides nothing
+    FORGET_MEMBER = "forget_member"  # delete a removed member's long-term memory
     CLEANUP = "cleanup"  # delete a deleted agent's harnesses, role and log groups
 
 
@@ -159,6 +160,7 @@ class Manifest(_Frozen):
     harness_arn: str | None = None
     harness_version: str | None = None
     endpoint: str | None = None  # the harness endpoint to call: DEFAULT
+    member_sign_in: bool = False  # called with a member's token, not AWS sign-in
     request_sha256: str | None = None
     model_lifecycle: str | None = None
     execution_role_arn: str | None = None
@@ -209,6 +211,7 @@ class Job(_Frozen):
     agent_id: str
     deployment_id: str | None = None
     harness: HarnessRecord | None = None  # CLEANUP only: what to delete
+    member: str | None = None  # FORGET_MEMBER only: their sub (`agent_id` is empty)
 
 
 class Pointer(_Frozen):

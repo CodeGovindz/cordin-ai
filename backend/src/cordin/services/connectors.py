@@ -33,6 +33,7 @@ from cordin.domain.connectors import (
     Pin,
     Resolver,
     RevisionStatus,
+    check_server_url,
     new_connector_id,
     new_target_name,
     parse_openapi,
@@ -188,6 +189,23 @@ class ConnectorService:
             return parse_openapi(dict(document), self._resolve)
         except ConnectorValidationError as exc:
             raise InvalidConnectorError(str(exc)) from None
+
+    def check_addresses(self, tenant_id: str, pinned: Sequence[PinnedTool]) -> None:
+        """Resolve again the server of each pinned API connector: a name can start
+        pointing somewhere private after it was checked."""
+        for tool in pinned:
+            if tool.gateway != "tools" or tool.knowledge:
+                continue
+            revision = self._repo.revision(tenant_id, tool.connector_id, tool.revision)
+            if revision.web_hosts or not revision.server_url:
+                continue  # the web fetch function checks every address it reads
+            try:
+                if self._resolve is None:
+                    check_server_url(revision.server_url)
+                else:
+                    check_server_url(revision.server_url, self._resolve)
+            except ConnectorValidationError as exc:
+                raise InvalidConnectorError(str(exc)) from None
 
     # ------------------------------------------------------------------ reads
 
