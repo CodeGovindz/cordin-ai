@@ -39,6 +39,7 @@ from cordin.domain.usage import UsageLimits, usd_to_micro
 from cordin.domain.workspaces import DEFAULT_WORKSPACE_NAME
 from cordin.integrations.agentcore import bearer_client_factory
 from cordin.integrations.agentcore_builder import AgentCoreBuilder, BuilderConfig
+from cordin.integrations.agentcore_evaluations import AgentCoreScorer
 from cordin.integrations.agentcore_knowledge import AgentCoreKnowledge
 from cordin.integrations.agentcore_memory import AgentCoreMemory
 from cordin.integrations.agentcore_tools import AgentCoreTools, ToolsConfig, WebFetch
@@ -77,11 +78,13 @@ from cordin.services.catalog import CatalogService, UserToolBackend
 from cordin.services.connectors import ConnectorService, ToolBackend
 from cordin.services.conversations import ConversationService
 from cordin.services.documents import DocumentService
+from cordin.services.evaluation import CaseRunner
 from cordin.services.publishing import (
     BackgroundJobRunner,
     Builder,
     LocalBuilder,
     PublishingService,
+    Scorer,
 )
 from cordin.services.runs import Clock, HarnessRunnerFactory, RunService
 from cordin.services.tools import ToolPinner
@@ -109,6 +112,7 @@ def create_app(
     connector_resolver: Resolver | None = None,
     reconnect: ReconnectRequests | None = None,
     memory: AgentCoreMemory | None = None,
+    scorer: Scorer | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -234,6 +238,14 @@ def create_app(
         conversations=conversations,
         memory=memory,
     )
+    # Test cases run through the run service, with the machine token (Task 14).
+    app.state.publishing.evaluator = CaseRunner(
+        app.state.run_service, app.state.run_repository, _machine_token_provider(app)
+    )
+    if scorer is None and settings.publish_target == "agentcore":
+        aws = boto3.session.Session(region_name=settings.aws_region)
+        scorer = AgentCoreScorer(logs=aws.client("logs"), data=aws.client("bedrock-agentcore"))
+    app.state.publishing.scorer = scorer
 
     register_error_handlers(app)
     # Inside the request context, so a refused body still gets a request ID and a log line.
@@ -254,6 +266,16 @@ def create_app(
     app.include_router(catalog_api.router)
     app.include_router(connections.router)
     return app
+
+
+def _machine_token_provider(app: FastAPI) -> Callable[[], str]:
+    def token() -> str:
+        machine: MachineTokens | None = app.state.machine_tokens
+        if machine is None:
+            raise runs.RuntimeAuthUnavailableError()
+        return machine.token()
+
+    return token
 
 
 def _cognito(settings: Settings) -> "CognitoIdentityProviderClient":

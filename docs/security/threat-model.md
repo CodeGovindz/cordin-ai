@@ -135,6 +135,18 @@ Conversations and long-term memory:
 | I | Data outlives a member's deletion | Clearing memory and deleting an agent remove facts and raw exchanges | F104; `test_every_event_of_an_actor_is_deleted` |
 | D | Long histories run up cost | 20 exchanges or 40 KB sent; input reserved against the budget | `test_conversations.py` |
 
+Evaluation gate:
+
+| STRIDE | Threat | Control | Evidence |
+|---|---|---|---|
+| E | A builder weakens the gate by removing cases | Changes audited; each version keeps its own copy; the report shows them; required approval needs a second owner | `test_cases_are_copied_into_each_version` |
+| E | A failed version goes live anyway | Only an owner can override, with a reason, audited; approval still applies | `test_an_override_does_not_replace_approval` |
+| S | A builder overrides | `agent:approve` is checked on the route | `test_an_owner_overrides_with_a_reason_that_is_audited` |
+| T | An answer steers the judge | Scores decide nothing | ADR-0015 |
+| I | Another workspace reads cases or reports | Membership checked on every route | `test_cross_tenant.py` |
+| I | Judged runs leave prompts and answers in CloudWatch | The harness's log group keeps them 7 days and is deleted with the harness | F106, F112 |
+| D | Cases run up cost | 10 cases; budgets and run limits apply; scores are charged | `test_evaluation_api.py` |
+
 ### B6. Consent
 
 | STRIDE | Threat | Control | Evidence |
@@ -163,8 +175,9 @@ Conversations and long-term memory:
 | Task 10c F55: `Baggage` carries the account and runtime IDs to connector APIs | Connector owners learn AWS identifiers | Documented to owners | Accepted |
 | A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |
 | Anyone who can run an agent can get any text in its knowledge connectors | No per-document permissions | Owners choose which agents get which connector | Accepted |
+| A test case calls a write operation for real | Data changes in a team's system at publish | Builders write the cases; documented | Accepted |
 | A removed member's facts stay until the agent is deleted | Data kept longer than a member expects | The member can no longer reach the workspace; conversations expire in 30 days | Task 15 |
-| Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch | Task 14: evaluation cases |
+| Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch; test cases can require `tools_not_called` | Accepted |
 | R2a F3: a token holder gets a root shell and the agent role | Per-agent blast radius | Per-agent least-privilege roles under a boundary | Accepted by design |
 | DNS rebinding after the connector check | The gateway may call a changed address | Public and AWS addresses only | Task 15: recheck at publish |
 | Task 10c2 F61: revoked GitHub grants linger for hours | Member locked out until reconnect | Reconnect path | AWS behaviour |

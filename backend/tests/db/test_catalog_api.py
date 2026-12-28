@@ -95,6 +95,17 @@ def test_the_catalog_lists_github_with_the_portal(owner: SignedIn) -> None:
     assert all(o["method"] == "GET" for o in github["operations"])  # read-only (choice 1 a)
 
 
+def test_test_cases_cannot_run_with_per_user_connectors(owner: SignedIn) -> None:
+    """No member is signed in during the build, so publishing is refused (Task 14)."""
+    enable(owner)
+    agent_id = github_agent(owner)
+    cases = [{"name": "c", "message": "hi", "contains": ["x"]}]
+    owner.client.put(f"/v1/agents/{agent_id}/test-cases", json={"cases": cases})
+    snapshot(owner, agent_id)
+    refused = owner.client.post(f"/v1/agents/{agent_id}/deployments", json={"version": 1})
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "test_cases_need_member")
+
+
 def test_owners_turn_it_on_and_it_is_audited(owner: SignedIn, app: FastAPI) -> None:
     body = enable(owner)
     again = enable(owner)  # idempotent

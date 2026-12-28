@@ -49,6 +49,7 @@ class RunKind(StrEnum):
     TEST_CHAT = "test_chat"  # the draft, by a builder
     INVOKE = "invoke"  # the live deployment, by a member or an API key
     DEPLOYMENT_TEST = "deployment_test"  # a candidate awaiting approval, by a builder
+    EVALUATION = "evaluation"  # a test case run by the publish gate (Task 14)
 
 
 class Run(BaseModel):

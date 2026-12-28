@@ -17,9 +17,9 @@ cleanup would be cancelled too and the run would stay "running" forever.
 import logging
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import anyio
 
@@ -35,6 +35,7 @@ from cordin.domain.conversations import (
     history_window,
     with_facts,
 )
+from cordin.domain.evaluation import SCORE_MICRO_USD
 from cordin.domain.knowledge import KNOWLEDGE_OPERATION
 from cordin.domain.lifecycle import AgentVersion, Deployment, DeploymentState
 from cordin.domain.models import ModelCapability, find_capability
@@ -103,6 +104,13 @@ class Memory(Protocol):
     def save(self, actor: str, session: str, user: str, assistant: str, at: datetime) -> None: ...
 
 
+@runtime_checkable
+class KeepsSession(Protocol):
+    """A runner whose session can be left open, so its telemetry can be scored."""
+
+    def keep_session(self) -> str: ...
+
+
 def _input_estimate_micro_usd(
     model: ModelCapability,
     spec: AgentSpec,
@@ -160,6 +168,8 @@ class PreparedRun:
     conversation_id: str | None = None
     history: tuple[Exchange, ...] = ()
     memory_actor: str | None = None  # set when long-term memory applies
+    extra_micro_usd: int = 0  # charged with the run: its quality score
+    session_id: str | None = None  # set when the session is kept for scoring
 
     @property
     def reservation_micro_usd(self) -> int:
@@ -306,6 +316,36 @@ class RunService:
             knowledge_tools=_knowledge_tools(version),
         )
 
+    async def prepare_evaluation(
+        self,
+        principal: str,
+        deployment: Deployment,
+        version: AgentVersion,
+        token: TokenProvider,
+        *,
+        score: bool,
+    ) -> PreparedRun:
+        """Run one test case against a built deployment (Task 14), charged to the
+        publisher. With `score`, the session is kept and the score's price reserved."""
+        runner = await anyio.to_thread.run_sync(self._runner_for, deployment, token)
+        session_id: str | None = None
+        if score and isinstance(runner, KeepsSession):
+            session_id = runner.keep_session()
+        prepared = await self._prepare(
+            deployment.tenant_id,
+            principal,
+            deployment.agent_id,
+            version.spec,
+            version.draft_revision,
+            RunKind.EVALUATION,
+            runner,
+            deployment_id=deployment.id,
+            version=version.number,
+            knowledge_tools=_knowledge_tools(version),
+            extra_micro_usd=SCORE_MICRO_USD if session_id else 0,
+        )
+        return replace(prepared, session_id=session_id)
+
     def _chats(self) -> ConversationRepository:
         if self._conversations is None:
             raise LookupError("this run service was built without conversations")
@@ -336,6 +376,7 @@ class RunService:
         version: int | None = None,
         knowledge_tools: frozenset[str] = frozenset(),
         conversation_id: str | None = None,
+        extra_micro_usd: int = 0,
     ) -> PreparedRun:
         """Reserve budget and record the run before streaming starts, so a missing agent
         or an exceeded budget is a normal error response rather than an error inside an
@@ -383,7 +424,8 @@ class RunService:
                 if knowledge_tools and runner.bills_runtime
                 else 0
             )
-            + _input_estimate_micro_usd(model, spec, history, memory_actor is not None),
+            + _input_estimate_micro_usd(model, spec, history, memory_actor is not None)
+            + extra_micro_usd,
             expires_at=started + timedelta(seconds=spec.limits.timeout_seconds) + LEASE_GRACE,
         )
         await anyio.to_thread.run_sync(self._usage.acquire, reservation, self._limits, started)
@@ -425,6 +467,7 @@ class RunService:
             conversation_id=conversation_id,
             history=history,
             memory_actor=memory_actor,
+            extra_micro_usd=extra_micro_usd,
         )
 
     async def stream(self, prepared: PreparedRun, message: str) -> AsyncGenerator[RunEvent, None]:
@@ -494,6 +537,7 @@ class RunService:
             if keep and prepared.memory_actor is not None:
                 memory_micro_usd += MEMORY_SAVE_MICRO_USD
             runtime += memory_micro_usd  # billed whichever runner answered
+            runtime += prepared.extra_micro_usd
             if terminal_seen and reported is not None:
                 tokens, estimated = (reported.input_tokens, reported.output_tokens), False
                 cost = prepared.model.cost_micro_usd(*tokens) + runtime
@@ -568,6 +612,16 @@ class RunService:
         # The stream is over and nothing can be sent to the client, so failures are
         # logged loudly with the run ID. An unsettled reservation expires on its own
         # (budget is then under-counted by this run); an unrecorded run stays "running".
+        def count() -> None:
+            if run.kind is RunKind.INVOKE and run.deployment_id is not None:
+                self._lifecycle.count_run(
+                    run.tenant_id,
+                    run.agent_id,
+                    run.deployment_id,
+                    failed=outcome.status is RunStatus.FAILED,
+                    cost=outcome.cost_micro_usd,
+                )
+
         try:
             await anyio.to_thread.run_sync(settle)
         except Exception:
@@ -576,6 +630,10 @@ class RunService:
             await anyio.to_thread.run_sync(record)
         except Exception:
             logger.exception("failed to record run outcome", extra={"run_id": run.id})
+        try:
+            await anyio.to_thread.run_sync(count)
+        except Exception:
+            logger.exception("failed to count the run", extra={"run_id": run.id})
 
     async def _release(self, reservation: Reservation) -> None:
         def release() -> None:

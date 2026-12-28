@@ -257,6 +257,19 @@ async def test_a_quiet_stream_times_out_and_is_closed() -> None:
 
 
 @pytest.mark.anyio
+async def test_a_kept_session_is_not_stopped() -> None:
+    # Scoring needs the run's message text, which stopping at once loses (Task 14 F107).
+    stream = FakeStream(iter(recorded()))
+    client = FakeClient(stream)
+    r, _ = runner(client)
+    session_id = r.keep_session()
+    await collect(r)
+    assert client.stops == []
+    assert client.invocations[0]["runtimeSessionId"] == session_id
+    assert stream.closed.is_set()
+
+
+@pytest.mark.anyio
 async def test_closing_early_still_closes_the_stream_and_stops_the_session() -> None:
     """A client disconnect: the caller closes the runner after the first event."""
     stream = FakeStream(iter(recorded()))

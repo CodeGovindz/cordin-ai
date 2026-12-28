@@ -60,6 +60,7 @@ speaks in product terms (agents, versions, deployments, connectors), not in AWS 
 | **Web connectors** | An owner lists hosts; agents read their pages through Cordin's own fetch function, which checks every redirect ([findings](docs/research/task-11/findings-11.md)) |
 | **Per-user connectors** | GitHub (read-only) through a token-exchange gateway and a managed consent page; **a consent link opened by another member is refused** ([findings](docs/research/task-10b/findings-10b.md)) |
 | **Tool permissions** | Exact tool selectors per version, plus a Cedar policy per version on the gateway (default deny) |
+| **Evaluation gate** | Test cases run against each new version before it can go live; a failure holds it until an owner overrides with an audited reason. AgentCore Evaluations adds quality scores, and each deployment has one report ([findings](docs/research/task-14/findings-14.md)) |
 | **Drift detection** | Compares what AWS runs with each deployment's manifest; out-of-band changes block publishing |
 | **Budgets** | Estimated spend per platform, user, workspace and API key; reserve-then-settle; active-run and rate limits |
 | **Audit** | Every governance change is written in the same transaction as the change; owners read the log |
@@ -171,7 +172,7 @@ from [AWS access](docs/runbooks/task-02-aws-access.md) to
 | Sign-in | `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /v1/me` |
 | Workspaces | `/v1/workspaces`, members, invites, settings, budget, usage, audit |
 | Agents | `/v1/agents` (CRUD), `POST /v1/agents/{id}/test-chat` |
-| Publishing | `/v1/agents/{id}/versions`, `/deployments`, `approve`, `reject`, `rollback`, `drift` |
+| Publishing | `/v1/agents/{id}/versions`, `/test-cases`, `/deployments`, `approve`, `reject`, `override`, `report`, `rollback`, `drift` |
 | Running | `POST /v1/agents/{id}/invoke` (JSON or SSE), `GET /v1/runs/{id}` |
 | Conversations | `/v1/agents/{id}/conversations`, `/v1/agents/{id}/memory` |
 | Access | `/v1/workspaces/{ws}/api-keys` |

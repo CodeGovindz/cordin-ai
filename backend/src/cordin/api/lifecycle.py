@@ -3,11 +3,15 @@
     POST /v1/agents/{id}/versions                         builder+  snapshot the draft (If-Match)
     GET  /v1/agents/{id}/versions                         viewer+
     GET  /v1/agents/{id}/versions/{n}                     viewer+
+    GET  /v1/agents/{id}/test-cases                       viewer+   the draft's (Task 14)
+    PUT  /v1/agents/{id}/test-cases           {cases}     builder+  replace them
     POST /v1/agents/{id}/deployments          {version}   builder+  publish (202)
     GET  /v1/agents/{id}/deployments                      viewer+   with live/previous/candidate
     GET  /v1/agents/{id}/deployments/{dep}                viewer+
     POST /v1/agents/{id}/deployments/{dep}/approve        owner
     POST /v1/agents/{id}/deployments/{dep}/reject         owner
+    POST /v1/agents/{id}/deployments/{dep}/override       owner     {reason}, failed cases
+    GET  /v1/agents/{id}/deployments/{dep}/report         viewer+   cases, approval, runs
     POST /v1/agents/{id}/rollback                         builder+  live <-> previous
     GET  /v1/agents/{id}/drift                            viewer+   AWS vs manifests (Task 10)
 
@@ -22,13 +26,14 @@ from typing import Annotated, Any, Final
 
 import anyio
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from cordin.api.agents import AgentId, expected_revision
 from cordin.api.security import WorkspaceAccess, header_workspace
 from cordin.core.errors import ErrorResponse
 from cordin.domain.agents import AgentSpec
 from cordin.domain.drift import DriftClass
+from cordin.domain.evaluation import MAX_CASES, EvalCase, Evaluation, Score, unique_names
 from cordin.domain.lifecycle import (
     DEPLOYMENT_ID_PATTERN,
     MAX_VERSION,
@@ -42,13 +47,14 @@ from cordin.domain.lifecycle import (
 )
 from cordin.domain.workspaces import Permission
 from cordin.repositories.lifecycle import LifecycleRepository
-from cordin.services.publishing import PublishingService
+from cordin.services.publishing import PublishingService, Report
 
 router = APIRouter(prefix="/v1/agents", tags=["publishing"])
 
 Reader = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_READ))]
 Publisher = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_PUBLISH))]
 Approver = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_APPROVE))]
+Writer = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_WRITE))]
 RollbackActor = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_ROLLBACK))]
 VersionNumber = Annotated[int, Path(ge=1, le=MAX_VERSION)]
 DeploymentId = Annotated[str, Path(pattern=DEPLOYMENT_ID_PATTERN)]
@@ -65,6 +71,7 @@ class VersionResponse(BaseModel):
     draft_revision: int
     status: VersionStatus
     tools: list[PinnedTool] = Field(description="Connector revisions this version pinned")
+    cases: list[EvalCase] = Field(description="Test cases run before it may go live")
     created_by: str
     created_at: datetime
 
@@ -148,6 +155,80 @@ class RejectRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class TestCases(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cases: list[EvalCase] = Field(max_length=MAX_CASES)
+
+    @field_validator("cases")
+    @classmethod
+    def _unique(cls, cases: list[EvalCase]) -> list[EvalCase]:
+        unique_names(cases)
+        return cases
+
+
+class OverrideRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class CaseView(BaseModel):
+    name: str
+    passed: bool
+    failures: list[str]
+    reply: str
+    tools: list[str]
+    run_id: str | None
+    cost_micro_usd: int
+    expect: str | None
+    score: Score | None = Field(description="Information only: it decides nothing")
+
+
+class EvaluationView(BaseModel):
+    passed: bool
+    cases: list[CaseView]
+    started_at: datetime
+    finished_at: datetime
+    overridden_by: str | None
+    override_reason: str | None
+    overridden_at: datetime | None
+
+    @classmethod
+    def of(cls, e: Evaluation) -> "EvaluationView":
+        return cls.model_validate(
+            e.model_dump(
+                exclude={
+                    "deployment_id": True,
+                    "version": True,
+                    "cases": {"__all__": {"session_id"}},
+                }
+            )
+        )
+
+
+class RunTotals(BaseModel):
+    count: int
+    failed: int
+    cost_micro_usd: int
+
+
+class ReportResponse(BaseModel):
+    deployment: DeploymentResponse
+    evaluation: EvaluationView | None = Field(description="None without test cases")
+    scores_pending: bool
+    runs: RunTotals = Field(description="Invocations of this deployment")
+
+    @classmethod
+    def of(cls, r: Report) -> "ReportResponse":
+        return cls(
+            deployment=DeploymentResponse.of(r.deployment),
+            evaluation=EvaluationView.of(r.evaluation) if r.evaluation else None,
+            scores_pending=r.scoring,
+            runs=RunTotals(count=r.runs, failed=r.failed_runs, cost_micro_usd=r.cost_micro_usd),
+        )
+
+
 def _service(request: Request) -> PublishingService:
     service: PublishingService = request.app.state.publishing
     return service
@@ -218,6 +299,29 @@ async def get_version(
         _lifecycle(request).version, access.workspace_id, agent_id, number
     )
     return VersionResponse.of(version)
+
+
+# ----------------------------------------------------------------- test cases
+
+
+@router.get("/{agent_id}/test-cases", responses=_errors)
+async def get_test_cases(agent_id: AgentId, access: Reader, request: Request) -> TestCases:
+    cases = await anyio.to_thread.run_sync(_service(request).cases, access.workspace_id, agent_id)
+    return TestCases(cases=cases)
+
+
+@router.put("/{agent_id}/test-cases", responses=_errors)
+async def put_test_cases(
+    agent_id: AgentId, body: TestCases, access: Writer, request: Request
+) -> TestCases:
+    """Replace the draft's test cases. They run for versions created from now on, with
+    the agent's real tools: a case that triggers a write operation writes."""
+    cases = await anyio.to_thread.run_sync(
+        lambda: _service(request).put_cases(
+            access.workspace_id, agent_id, body.cases, actor=access.session.user_sub
+        )
+    )
+    return TestCases(cases=cases)
 
 
 # ----------------------------------------------------------------- deployments
@@ -298,6 +402,38 @@ async def reject(
         )
     )
     return DeploymentResponse.of(deployment)
+
+
+@router.post("/{agent_id}/deployments/{deployment_id}/override", responses=_errors)
+async def override(
+    agent_id: AgentId,
+    deployment_id: DeploymentId,
+    body: OverrideRequest,
+    access: Approver,
+    request: Request,
+) -> DeploymentResponse:
+    """Let a version that failed its test cases go on, with the reason audited."""
+    await _known_agent(request, access.workspace_id, agent_id)
+    deployment = await anyio.to_thread.run_sync(
+        lambda: _service(request).override(
+            access.workspace_id,
+            agent_id,
+            deployment_id,
+            actor=access.session.user_sub,
+            reason=body.reason,
+        )
+    )
+    return DeploymentResponse.of(deployment)
+
+
+@router.get("/{agent_id}/deployments/{deployment_id}/report", responses=_errors)
+async def report(
+    agent_id: AgentId, deployment_id: DeploymentId, access: Reader, request: Request
+) -> ReportResponse:
+    found = await anyio.to_thread.run_sync(
+        _service(request).report, access.workspace_id, agent_id, deployment_id
+    )
+    return ReportResponse.of(found)
 
 
 class DriftView(BaseModel):

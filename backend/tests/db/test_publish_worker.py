@@ -47,6 +47,7 @@ class FakeBuilder:
         self.builds: list[int] = []
         self.promotions: list[int] = []
         self.cleanups: list[str] = []
+        self.retained_logs: list[str | None] = []
         self.releases: list[Retained] = []
         self.retained_user_tools: list[bool] = []
         self.retained_builtins: list[frozenset[BuiltinTool]] = []
@@ -83,6 +84,9 @@ class FakeBuilder:
             }
         )
         return manifest, record
+
+    def retain_logs(self, manifest: Manifest) -> None:
+        self.retained_logs.append(manifest.harness_id)
 
     def promote(self, deployment: Deployment, heartbeat: Heartbeat) -> Manifest:
         self.promotions.append(deployment.version)

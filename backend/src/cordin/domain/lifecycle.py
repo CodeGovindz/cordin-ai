@@ -2,8 +2,10 @@
 
 - An **AgentVersion** is an immutable, numbered snapshot of a draft.
 - A **Deployment** is one build of one version, with its manifest. It moves
-  `building` → `awaiting_approval` → `promoting` → `live` → `previous` → `retired`, or
-  ends in `build_failed` or `rejected`.
+  `building` → `evaluating` (only with test cases) → `awaiting_approval` → `promoting` →
+  `live` → `previous` → `retired`, or ends in `build_failed` or `rejected`. A version
+  that fails its cases stops at `evaluation_failed` until an owner overrides or rejects
+  it, or a newer publish replaces it.
 - The **pointer** says which deployment is `live`, `previous` and `candidate`. Every
   change to it is a conditional write on its `generation`, so two publishes or a publish
   and a rollback cannot both win.
@@ -21,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cordin.domain.agents import AgentSpec
 from cordin.domain.builtins import BuiltinTool
+from cordin.domain.evaluation import EvalCase
 
 DEPLOYMENT_ID_PATTERN: Final = r"^dep_[0-9a-f]{32}$"
 _DEPLOYMENT_ID_RE: Final = re.compile(DEPLOYMENT_ID_PATTERN)
@@ -50,6 +53,8 @@ class VersionStatus(StrEnum):
 
 class DeploymentState(StrEnum):
     BUILDING = "building"
+    EVALUATING = "evaluating"  # built; its test cases are running (Task 14)
+    EVALUATION_FAILED = "evaluation_failed"  # held until overridden, rejected or replaced
     AWAITING_APPROVAL = "awaiting_approval"  # built; testable on the DEFAULT endpoint
     PROMOTING = "promoting"  # approved; being built onto its endpoint slot (ADR-0009)
     LIVE = "live"
@@ -59,9 +64,6 @@ class DeploymentState(StrEnum):
     REJECTED = "rejected"
 
 
-IN_PROGRESS: Final = frozenset(
-    {DeploymentState.BUILDING, DeploymentState.AWAITING_APPROVAL, DeploymentState.PROMOTING}
-)
 # Each deployment gets its own harness, never updated, and is called on the harness's
 # DEFAULT endpoint, so publishing costs one AWS build and going live costs none
 # (ADR-0009, amendment).
@@ -76,9 +78,19 @@ def promote_job_id(deployment_id: str) -> str:
     return f"promote-{deployment_id}"
 
 
+def evaluate_job_id(deployment_id: str) -> str:
+    return f"evaluate-{deployment_id}"
+
+
+def score_job_id(deployment_id: str) -> str:
+    return f"score-{deployment_id}"
+
+
 class JobKind(StrEnum):
     BUILD = "build"  # create the deployment's harness; then await approval
     PROMOTE = "promote"  # check the harness is as built; then go live
+    EVALUATE = "evaluate"  # run the version's test cases against the built harness
+    SCORE = "score"  # add quality scores to an evaluation; decides nothing
     CLEANUP = "cleanup"  # delete a deleted agent's harnesses, role and log groups
 
 
@@ -120,6 +132,7 @@ class AgentVersion(_Frozen):
     created_at: datetime
     status: VersionStatus = VersionStatus.ACTIVE
     tools: list[PinnedTool] = Field(default_factory=list)
+    cases: list[EvalCase] = Field(default_factory=list)  # run before it may go live
 
     @property
     def uses_user_tools(self) -> bool:

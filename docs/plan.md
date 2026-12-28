@@ -75,7 +75,7 @@ acceptance test and evidence level (template: [adr/0000-template.md](adr/0000-te
 
 ### After the milestone
 11 Built-in tools (8h; **done**. 11a: ADR-0011, `docs/research/task-11/findings-11.md`: `todo_write`, `retrieve_context` and AWS's Code Interpreter behind a `before_tool_call` hook with content-addressed rules, Code Interpreter metered by estimate. 11b: web connectors, ADR-0012: the harness's `web_fetch` follows redirects to its own loopback (F76), so owners list hosts and Cordin's fetch Lambda reads them behind the gateway) · 12 Knowledge (22h; **done**: knowledge connectors on Bedrock Managed Knowledge Bases, ADR-0013, `docs/research/task-12/findings-12.md`: file uploads, 20 MB per workspace, searched through the gateway's built-in connector) · 13 Sessions + memory (10h; **done**: ADR-0014, `docs/research/task-13/findings-13.md`: conversations owned by one member or API key, history sent with each message, opt-in long-term memory in AgentCore Memory that only the backend calls) ·
-14 Evaluation gate + correlation views (18h) · 15 Production hardening (18h).
+14 Evaluation gate + correlation views (18h; **done**: ADR-0015, `docs/research/task-14/findings-14.md`: test cases run before a version may go live, owner override, AgentCore Evaluations scores as information, one report per deployment) · 15 Production hardening (18h).
 Total v1 ~377h base, ~470h with contingency. Phase 3 workflows ~125h with contingency.
 
 ## Acceptance gates

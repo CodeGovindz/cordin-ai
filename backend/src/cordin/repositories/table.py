@@ -31,6 +31,9 @@
 | Version pinning it     | TENANT#<ws>#CONNECTOR#<id> | PIN#<agent_id>#<6-digit version> |
 | Knowledge document     | TENANT#<ws>#CONNECTOR#<id> | DOC#<file name> |
 | Knowledge bytes stored | TENANT#<ws>             | KNOWLEDGE |
+| Test cases             | TENANT#<ws>#AGENT#<agent> | CASES |
+| Evaluation             | TENANT#<ws>#AGENT#<agent> | EVAL#<deployment_id> |
+| Deployment run counts  | TENANT#<ws>#AGENT#<agent> | STATS#<deployment_id> |
 | Conversation           | TENANT#<ws>#CHATS#<principal> | CHAT#<conversation_id> |
 | Its exchanges          | TENANT#<ws>#CHAT#<conversation_id> | TRANSCRIPT |
 | Catalog connector on   | TENANT#<ws>             | CATALOG#<catalog_id> |
@@ -140,6 +143,19 @@ def catalog_sk(catalog_id: str) -> str:
 
 def catalog_pins_pk(workspace_id: str, catalog_id: str) -> str:
     return f"TENANT#{workspace_id}#CATALOG#{catalog_id}"
+
+
+CASES_SK: Final = "CASES"
+EVALUATION_SK_PREFIX: Final = "EVAL#"
+STATS_SK_PREFIX: Final = "STATS#"
+
+
+def evaluation_sk(deployment_id: str) -> str:
+    return f"{EVALUATION_SK_PREFIX}{deployment_id}"
+
+
+def stats_sk(deployment_id: str) -> str:
+    return f"{STATS_SK_PREFIX}{deployment_id}"
 
 
 CHAT_SK_PREFIX: Final = "CHAT#"

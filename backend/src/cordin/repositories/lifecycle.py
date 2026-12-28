@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from cordin.core.errors import ConflictError, NotFoundError
 from cordin.domain.agents import Agent
 from cordin.domain.audit import AuditAction, AuditEvent, DetailValue
+from cordin.domain.evaluation import CaseResult, EvalCase, Evaluation
 from cordin.domain.lifecycle import (
     MAX_VERSION,
     AgentVersion,
@@ -37,25 +38,32 @@ from cordin.domain.lifecycle import (
     Pointer,
     VersionStatus,
     build_job_id,
+    evaluate_job_id,
     new_deployment_id,
     promote_job_id,
+    score_job_id,
     spec_hash,
 )
 from cordin.repositories.audit import audit_put
 from cordin.repositories.table import (
+    CASES_SK,
     DEPLOYMENT_SK_PREFIX,
+    EVALUATION_SK_PREFIX,
     HARNESS_SK,
     JOB_SK_PREFIX,
     JOBS_PK,
     PK,
     POINTER_SK,
     SK,
+    STATS_SK_PREFIX,
     VERSION_SK_PREFIX,
     WORKSPACE_SK,
     agent_life_pk,
     agent_sk,
     deployment_sk,
+    evaluation_sk,
     job_sk,
+    stats_sk,
     tenant_pk,
     version_sk,
 )
@@ -100,6 +108,13 @@ class NotAwaitingApprovalError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("This deployment is not waiting for approval.")
+
+
+class NotEvaluationFailedError(ConflictError):
+    code = "not_evaluation_failed"
+
+    def __init__(self) -> None:
+        super().__init__("Only a deployment that failed its test cases can be overridden.")
 
 
 class NoPreviousDeploymentError(ConflictError):
@@ -271,6 +286,7 @@ class LifecycleRepository:
         expected_revision: int,
         actor: str,
         tools: Sequence[PinnedTool] = (),
+        cases: Sequence[EvalCase] = (),
         pin: "Callable[[int], list[TransactWriteItemTypeDef]] | None" = None,
     ) -> AgentVersion:
         """Snapshot the draft with its pinned tools. Fails if the draft is no longer at
@@ -291,6 +307,7 @@ class LifecycleRepository:
             created_by=actor,
             created_at=now,
             tools=list(tools),
+            cases=list(cases),
         )
         pointer_key = self._key(agent.tenant_id, agent.id, POINTER_SK)
         if pointer.last_version == 0:
@@ -395,7 +412,8 @@ class LifecycleRepository:
         if version.status is VersionStatus.ARCHIVED:
             raise VersionArchivedError()
         pointer = self.pointer(tenant_id, agent_id)
-        if pointer.candidate is not None:
+        replaced = pointer.candidate
+        if replaced is not None and not self._held(tenant_id, agent_id, replaced):
             raise DeploymentInProgressError()
         now = self._clock()
         deployment = Deployment(
@@ -430,8 +448,13 @@ class LifecycleRepository:
                         "ExpressionAttributeValues": {":active": _s(VersionStatus.ACTIVE.value)},
                     }
                 },
+                # The generation check covers replacing a candidate that failed its cases.
                 self._pointer_update(
-                    tenant_id, agent_id, pointer, {"candidate": deployment.id}, condition_free=True
+                    tenant_id,
+                    agent_id,
+                    pointer,
+                    {"candidate": deployment.id},
+                    condition_free=replaced is None,
                 ),
                 self._job_put(
                     Job(
@@ -455,30 +478,247 @@ class LifecycleRepository:
         return deployment
 
     def mark_built(
-        self, tenant_id: str, agent_id: str, deployment_id: str, manifest: Manifest
+        self,
+        tenant_id: str,
+        agent_id: str,
+        deployment_id: str,
+        manifest: Manifest,
+        *,
+        evaluate: bool = False,
     ) -> Deployment:
-        """building -> awaiting_approval, recording what was built; the build job ends."""
+        """building -> awaiting_approval, or -> evaluating with its job if the version has
+        test cases. Records what was built; the build job ends."""
         deployment = self.deployment(tenant_id, agent_id, deployment_id)
+        now = self._clock()
+        state = DeploymentState.EVALUATING if evaluate else DeploymentState.AWAITING_APPROVAL
+        items: list[TransactWriteItemTypeDef] = [
+            self._state_change(
+                deployment,
+                DeploymentState.BUILDING,
+                state,
+                {"built_at": now.isoformat()},
+                manifest=manifest,
+            ),
+            self._job_delete(build_job_id(deployment_id)),
+        ]
+        if evaluate:
+            items.append(
+                self._job_put(
+                    Job(
+                        id=evaluate_job_id(deployment_id),
+                        kind=JobKind.EVALUATE,
+                        tenant_id=tenant_id,
+                        agent_id=agent_id,
+                        deployment_id=deployment_id,
+                    )
+                )
+            )
+        self._transact(items)
+        return deployment.model_copy(update={"state": state, "built_at": now, "manifest": manifest})
+
+    # ------------------------------------------------------------------ test cases
+
+    def cases(self, tenant_id: str, agent_id: str) -> list[EvalCase]:
+        item = self._get(self._key(tenant_id, agent_id, CASES_SK))
+        if item is None:
+            return []
+        stored = _plain(_deserializer.deserialize(item["cases"]))
+        return [EvalCase.model_validate(c) for c in stored]
+
+    def put_cases(
+        self, tenant_id: str, agent_id: str, cases: Sequence[EvalCase], *, actor: str
+    ) -> None:
+        """Replace the agent's test cases, audited: removing one weakens the gate."""
+        now = self._clock()
+        self._transact(
+            [
+                {
+                    "ConditionCheck": {
+                        "TableName": self._table,
+                        "Key": {PK: _s(tenant_pk(tenant_id)), SK: _s(agent_sk(agent_id))},
+                        "ConditionExpression": "attribute_exists(#pk)",
+                        "ExpressionAttributeNames": {"#pk": PK},
+                    }
+                },
+                {
+                    "Put": {
+                        "TableName": self._table,
+                        "Item": {
+                            **self._key(tenant_id, agent_id, CASES_SK),
+                            "entity": _s("test_cases"),
+                            "cases": _to_attr([c.model_dump(mode="json") for c in cases]),
+                        },
+                    }
+                },
+                self._audit(
+                    tenant_id,
+                    AuditAction.TEST_CASES_CHANGED,
+                    actor,
+                    agent_id,
+                    {"cases": len(cases)},
+                    now,
+                ),
+            ]
+        )
+
+    # ------------------------------------------------------------------ evaluations
+
+    def evaluation(self, tenant_id: str, agent_id: str, deployment_id: str) -> Evaluation | None:
+        item = self._get(self._key(tenant_id, agent_id, evaluation_sk(deployment_id)))
+        return _model(Evaluation, item) if item else None
+
+    def finish_evaluation(
+        self, tenant_id: str, agent_id: str, evaluation: Evaluation, *, score: bool
+    ) -> None:
+        """evaluating -> awaiting_approval or evaluation_failed, with the results. `score`
+        adds the job that fills in quality scores."""
+        deployment = self.deployment(tenant_id, agent_id, evaluation.deployment_id)
+        items: list[TransactWriteItemTypeDef] = [
+            self._state_change(
+                deployment,
+                DeploymentState.EVALUATING,
+                DeploymentState.AWAITING_APPROVAL
+                if evaluation.passed
+                else DeploymentState.EVALUATION_FAILED,
+            ),
+            {
+                "Put": {
+                    "TableName": self._table,
+                    "Item": {
+                        **self._key(tenant_id, agent_id, evaluation_sk(deployment.id)),
+                        "entity": _s("evaluation"),
+                        **_model_attrs(evaluation),
+                    },
+                }
+            },
+            self._job_delete(evaluate_job_id(deployment.id)),
+            self._audit(
+                tenant_id,
+                AuditAction.DEPLOYMENT_EVALUATED,
+                deployment.publisher,
+                deployment.id,
+                {
+                    "agent_id": agent_id,
+                    "version": deployment.version,
+                    "passed": evaluation.passed,
+                    "cases": len(evaluation.cases),
+                    "failed_cases": sum(not c.passed for c in evaluation.cases),
+                },
+                evaluation.finished_at,
+            ),
+        ]
+        if score:
+            items.append(
+                self._job_put(
+                    Job(
+                        id=score_job_id(deployment.id),
+                        kind=JobKind.SCORE,
+                        tenant_id=tenant_id,
+                        agent_id=agent_id,
+                        deployment_id=deployment.id,
+                    )
+                )
+            )
+        self._transact(items)
+
+    def set_scores(
+        self, tenant_id: str, agent_id: str, deployment_id: str, cases: Sequence[CaseResult]
+    ) -> None:
+        """Only the case results, so that an override made meanwhile is kept. Nothing is
+        written if the evaluation was deleted."""
+        try:
+            self._client.update_item(
+                TableName=self._table,
+                Key=self._key(tenant_id, agent_id, evaluation_sk(deployment_id)),
+                UpdateExpression="SET #cases = :cases",
+                ConditionExpression="attribute_exists(#pk)",
+                ExpressionAttributeNames={"#cases": "cases", "#pk": PK},
+                ExpressionAttributeValues={
+                    ":cases": _to_attr([c.model_dump(mode="json") for c in cases])
+                },
+            )
+        except ClientError as exc:
+            if not _canceled(exc):
+                raise
+
+    def override(
+        self, tenant_id: str, agent_id: str, deployment_id: str, *, actor: str, reason: str
+    ) -> None:
+        """evaluation_failed -> awaiting_approval, with the owner's reason audited."""
+        deployment = self.deployment(tenant_id, agent_id, deployment_id)
+        pointer = self.pointer(tenant_id, agent_id)
+        if (
+            deployment.state is not DeploymentState.EVALUATION_FAILED
+            or pointer.candidate != deployment_id
+        ):
+            raise NotEvaluationFailedError()
         now = self._clock()
         self._transact(
             [
                 self._state_change(
                     deployment,
-                    DeploymentState.BUILDING,
+                    DeploymentState.EVALUATION_FAILED,
                     DeploymentState.AWAITING_APPROVAL,
-                    {"built_at": now.isoformat()},
-                    manifest=manifest,
                 ),
-                self._job_delete(build_job_id(deployment_id)),
+                self._pointer_update(tenant_id, agent_id, pointer, {}),
+                {
+                    "Update": {
+                        "TableName": self._table,
+                        "Key": self._key(tenant_id, agent_id, evaluation_sk(deployment_id)),
+                        "UpdateExpression": (
+                            "SET overridden_by = :by, override_reason = :why, overridden_at = :at"
+                        ),
+                        "ConditionExpression": "attribute_exists(#pk)",
+                        "ExpressionAttributeNames": {"#pk": PK},
+                        "ExpressionAttributeValues": {
+                            ":by": _s(actor),
+                            ":why": _s(reason),
+                            ":at": _s(now.isoformat()),
+                        },
+                    }
+                },
+                self._audit(
+                    tenant_id,
+                    AuditAction.DEPLOYMENT_OVERRIDDEN,
+                    actor,
+                    deployment_id,
+                    {"agent_id": agent_id, "version": deployment.version, "reason": reason},
+                    now,
+                ),
             ]
         )
-        return deployment.model_copy(
-            update={
-                "state": DeploymentState.AWAITING_APPROVAL,
-                "built_at": now,
-                "manifest": manifest,
-            }
+
+    # ------------------------------------------------------------------ run counts
+
+    def count_run(
+        self, tenant_id: str, agent_id: str, deployment_id: str, *, failed: bool, cost: int
+    ) -> None:
+        """Totals of a deployment's invocations, for its report."""
+        self._client.update_item(
+            TableName=self._table,
+            Key=self._key(tenant_id, agent_id, stats_sk(deployment_id)),
+            UpdateExpression="SET #e = :entity ADD #r :one, #f :f, #c :c",
+            ExpressionAttributeNames={
+                "#e": "entity",
+                "#r": "runs",
+                "#f": "failed",
+                "#c": "cost_micro_usd",
+            },
+            ExpressionAttributeValues={
+                ":entity": _s("deployment_stats"),
+                ":one": _n(1),
+                ":f": _n(int(failed)),
+                ":c": _n(cost),
+            },
         )
+
+    def run_totals(self, tenant_id: str, agent_id: str, deployment_id: str) -> tuple[int, int, int]:
+        """(runs, failed, cost in micro-USD)."""
+        item = self._get(self._key(tenant_id, agent_id, stats_sk(deployment_id))) or {}
+        runs, failed, cost = (
+            int(item.get(name, {}).get("N", "0")) for name in ("runs", "failed", "cost_micro_usd")
+        )
+        return runs, failed, cost
 
     def mark_build_failed(
         self, tenant_id: str, agent_id: str, deployment: Deployment, reason: str
@@ -724,10 +964,8 @@ class LifecycleRepository:
     ) -> Deployment:
         deployment = self.deployment(tenant_id, agent_id, deployment_id)
         pointer = self.pointer(tenant_id, agent_id)
-        if (
-            deployment.state is not DeploymentState.AWAITING_APPROVAL
-            or pointer.candidate != deployment_id
-        ):
+        rejectable = (DeploymentState.AWAITING_APPROVAL, DeploymentState.EVALUATION_FAILED)
+        if deployment.state not in rejectable or pointer.candidate != deployment_id:
             raise NotAwaitingApprovalError()
         now = self._clock()
         changes: dict[str, str | bool | None] = {"approver": actor, "decided_at": now.isoformat()}
@@ -735,9 +973,7 @@ class LifecycleRepository:
             changes["reason"] = reason
         self._transact(
             [
-                self._state_change(
-                    deployment, DeploymentState.AWAITING_APPROVAL, DeploymentState.REJECTED, changes
-                ),
+                self._state_change(deployment, deployment.state, DeploymentState.REJECTED, changes),
                 self._pointer_update(tenant_id, agent_id, pointer, {"candidate": None}),
                 self._audit(
                     tenant_id,
@@ -812,7 +1048,8 @@ class LifecycleRepository:
         """Delete the draft and everything published from it, audited. The pointer must
         be unchanged since the caller checked who may delete (owners only if live)."""
         pointer = self.pointer(tenant_id, agent_id)
-        if pointer.candidate is not None:
+        candidate = pointer.candidate
+        if candidate is not None and not self._held(tenant_id, agent_id, candidate):
             raise DeploymentInProgressError()
         if (pointer.live is not None) != published:
             raise LifecycleChangedError()
@@ -865,7 +1102,13 @@ class LifecycleRepository:
         # if this is interrupted, the leftovers are unreachable (their agent ID is gone).
         keys = [
             {PK: i[PK], SK: i[SK]}
-            for prefix in (VERSION_SK_PREFIX, DEPLOYMENT_SK_PREFIX)
+            for prefix in (
+                VERSION_SK_PREFIX,
+                DEPLOYMENT_SK_PREFIX,
+                EVALUATION_SK_PREFIX,
+                STATS_SK_PREFIX,
+                CASES_SK,
+            )
             for i in self._query_all(agent_life_pk(tenant_id, agent_id), prefix)
         ]
         if harness is not None:
@@ -879,6 +1122,11 @@ class LifecycleRepository:
         return cleanup
 
     # ------------------------------------------------------------------ building blocks
+
+    def _held(self, tenant_id: str, agent_id: str, deployment_id: str) -> bool:
+        """A candidate that failed its cases: it does not stand in the way."""
+        state = self.deployment(tenant_id, agent_id, deployment_id).state
+        return state is DeploymentState.EVALUATION_FAILED
 
     def _pointer_update(
         self,

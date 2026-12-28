@@ -8,7 +8,8 @@
   session cannot be replayed or joined (Task 8 decision; multi-turn sessions, and their
   ownership records, arrive with Task 13).
 - When the run ends, however it ends, the session is stopped, so no idle microVM time
-  is billed afterwards (ADR-0006).
+  is billed afterwards (ADR-0006). The one exception is a test case that will be
+  scored: its session idles out, so that the message text is kept (ADR-0015).
 - The bearer token is fetched just before the call (a user's refreshed access token, or
   a machine token for API keys) because an expired token makes the harness return 500
   (R2b F16).
@@ -129,6 +130,14 @@ class HarnessRunner:
         self._monotonic = monotonic
         self._grace = grace_seconds
         self.session_id = new_session_id()
+        self._stop = True
+
+    def keep_session(self) -> str:
+        """Leave the session to its idle timeout (60 s) and return its ID. Stopping it at
+        once usually loses the message text from its telemetry, which scoring needs
+        (Task 14 F107)."""
+        self._stop = False
+        return self.session_id
 
     async def run(
         self,
@@ -195,7 +204,7 @@ class HarnessRunner:
                 stream.close()  # ends a read that a cancelled step left behind
             except Exception:
                 logger.debug("closing the harness stream failed", exc_info=True)
-        if client is None:
+        if client is None or not self._stop:
             return
 
         def stop() -> None:

@@ -22,12 +22,13 @@ import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol
 
 from cordin.core.errors import ConflictError, ForbiddenError
 from cordin.domain.builtins import BuiltinTool
 from cordin.domain.drift import DriftFinding
+from cordin.domain.evaluation import CaseResult, EvalCase, Evaluation, Score, unique_names
 from cordin.domain.lifecycle import (
     AgentVersion,
     Deployment,
@@ -38,12 +39,18 @@ from cordin.domain.lifecycle import (
     Manifest,
     Pointer,
     build_job_id,
+    evaluate_job_id,
     promote_job_id,
+    score_job_id,
 )
 from cordin.domain.models import find_capability
 from cordin.domain.workspaces import Permission, Role, allows
 from cordin.repositories.agents import AgentRepository, RevisionMismatchError
-from cordin.repositories.lifecycle import LifecycleChangedError, LifecycleRepository
+from cordin.repositories.lifecycle import (
+    DeploymentNotFoundError,
+    LifecycleChangedError,
+    LifecycleRepository,
+)
 from cordin.repositories.workspaces import WorkspaceNotFoundError, WorkspaceRepository
 
 if TYPE_CHECKING:
@@ -92,6 +99,23 @@ class MemoryNotAvailableError(ConflictError):
         super().__init__("This version uses long-term memory, which is not configured.")
 
 
+class CasesNeedMemberError(ConflictError):
+    code = "test_cases_need_member"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Test cases cannot run for an agent with per-user connectors: no member is "
+            "signed in during the build. Remove the test cases or the connector."
+        )
+
+
+class EvaluationUnavailableError(ConflictError):
+    code = "evaluation_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("This version has test cases, which cannot be run here.")
+
+
 class LeaseLostError(Exception):
     """Another worker took the job over; stop without changing anything."""
 
@@ -114,6 +138,38 @@ class AgentMemory(Protocol):
     def forget_agent(self, agent_id: str) -> None: ...
 
 
+class Evaluator(Protocol):
+    """Runs a version's test cases against its built deployment (Task 14)."""
+
+    def run(
+        self, deployment: Deployment, version: AgentVersion, heartbeat: Heartbeat
+    ) -> list[CaseResult]: ...
+
+
+class Scorer(Protocol):
+    """A quality score for one case's run. It returns a note instead of raising."""
+
+    def score(
+        self,
+        harness_id: str,
+        session_id: str,
+        expect: str,
+        started: datetime,
+        finished: datetime,
+        heartbeat: Heartbeat,
+    ) -> Score: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    deployment: Deployment
+    evaluation: Evaluation | None
+    runs: int  # invocations of this deployment
+    failed_runs: int
+    cost_micro_usd: int
+    scoring: bool  # quality scores still to come
+
+
 class Builder(Protocol):
     """Turns a version into something that runs. Every method must be safe to repeat:
     a resumed job calls it again after a crash."""
@@ -133,6 +189,10 @@ class Builder(Protocol):
     ) -> tuple[Manifest, HarnessRecord | None]: ...
 
     def promote(self, deployment: Deployment, heartbeat: Heartbeat) -> Manifest: ...
+
+    def retain_logs(self, manifest: Manifest) -> None:
+        """Limit how long logs written since the build are kept."""
+        ...
 
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None: ...
 
@@ -190,6 +250,9 @@ class LocalBuilder:
             raise LookupError("promoting a deployment that was never built")
         return deployment.manifest
 
+    def retain_logs(self, manifest: Manifest) -> None:
+        return None
+
     def cleanup(self, harness: HarnessRecord, heartbeat: Heartbeat) -> None:
         return None
 
@@ -228,6 +291,9 @@ class PublishingService:
         self._tools = tools
         self._memory = memory
         self.runner: JobRunner = InlineJobRunner(self)
+        # Set once the run service exists (main.py), like `runner`.
+        self.evaluator: Evaluator | None = None
+        self.scorer: Scorer | None = None
 
     @property
     def builder(self) -> Builder:
@@ -243,9 +309,10 @@ class PublishingService:
         agent = self._agents.get(tenant_id, agent_id)
         if agent.revision != expected_revision:
             raise RevisionMismatchError(agent.revision)
+        cases = self._lifecycle.cases(tenant_id, agent_id)
         if not agent.spec.tools:
             return self._lifecycle.create_version(
-                agent, expected_revision=expected_revision, actor=actor
+                agent, expected_revision=expected_revision, actor=actor, cases=cases
             )
         if self._tools is None:
             raise ToolsUnavailableError()
@@ -255,6 +322,7 @@ class PublishingService:
             expected_revision=expected_revision,
             actor=actor,
             tools=pinned,
+            cases=cases,
             pin=self._tools.pin_items(tenant_id, agent.id, pinned),
         )
 
@@ -281,16 +349,60 @@ class PublishingService:
         blocking = [f for f in self.drift(tenant_id, agent_id) if f.blocking]
         if blocking:
             raise DriftDetectedError(blocking)
-        if (
-            self._memory is None
-            and self._lifecycle.version(tenant_id, agent_id, version).spec.memory
-        ):
+        found = self._lifecycle.version(tenant_id, agent_id, version)
+        if self._memory is None and found.spec.memory:
             raise MemoryNotAvailableError()
+        if found.cases:
+            if found.uses_user_tools:
+                raise CasesNeedMemberError()
+            if self.evaluator is None:
+                raise EvaluationUnavailableError()
         deployment = self._lifecycle.start_deployment(tenant_id, agent_id, version, actor=actor)
         job = self._lifecycle.job(build_job_id(deployment.id))
         if job is not None:
             self.runner.submit(job)
         return self._lifecycle.deployment(tenant_id, agent_id, deployment.id)
+
+    def cases(self, tenant_id: str, agent_id: str) -> list[EvalCase]:
+        self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
+        return self._lifecycle.cases(tenant_id, agent_id)
+
+    def put_cases(
+        self, tenant_id: str, agent_id: str, cases: Sequence[EvalCase], *, actor: str
+    ) -> list[EvalCase]:
+        """Replace the draft's test cases; versions created from now on copy them."""
+        self._agents.get(tenant_id, agent_id)
+        unique_names(cases)
+        self._lifecycle.put_cases(tenant_id, agent_id, cases, actor=actor)
+        return list(cases)
+
+    def override(
+        self, tenant_id: str, agent_id: str, deployment_id: str, *, actor: str, reason: str
+    ) -> Deployment:
+        """An owner lets a version that failed its cases go on, with a reason. Where
+        approval is required, it still needs it."""
+        self._lifecycle.override(tenant_id, agent_id, deployment_id, actor=actor, reason=reason)
+        if not self._requires_approval(tenant_id):
+            try:
+                self._lifecycle.approve(tenant_id, agent_id, deployment_id, approver=actor)
+            except LifecycleChangedError:
+                pass  # approval was switched on meanwhile: it waits for an owner
+            else:
+                self._submit_promotion(deployment_id)
+        return self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
+
+    def report(self, tenant_id: str, agent_id: str, deployment_id: str) -> Report:
+        self._agents.get(tenant_id, agent_id)
+        deployment = self._lifecycle.deployment(tenant_id, agent_id, deployment_id)
+        runs, failed, cost = self._lifecycle.run_totals(tenant_id, agent_id, deployment_id)
+        return Report(
+            deployment=deployment,
+            evaluation=self._lifecycle.evaluation(tenant_id, agent_id, deployment_id),
+            runs=runs,
+            failed_runs=failed,
+            cost_micro_usd=cost,
+            scoring=self._lifecycle.job(score_job_id(deployment_id)) is not None,
+        )
 
     def approve(
         self, tenant_id: str, agent_id: str, deployment_id: str, *, actor: str
@@ -340,9 +452,19 @@ class PublishingService:
             return []
         if job.deployment_id is None:
             raise ValueError(f"job {job.id} has no deployment")
-        deployment = self._lifecycle.deployment(job.tenant_id, job.agent_id, job.deployment_id)
+        try:
+            deployment = self._lifecycle.deployment(job.tenant_id, job.agent_id, job.deployment_id)
+        except DeploymentNotFoundError:
+            if job.kind is not JobKind.SCORE:
+                raise
+            self._lifecycle.finish_job(job.id)  # its agent was deleted meanwhile
+            return []
         if job.kind is JobKind.BUILD:
             return self._build(job, deployment, heartbeat)
+        if job.kind is JobKind.EVALUATE:
+            return self._evaluate(job, deployment, heartbeat)
+        if job.kind is JobKind.SCORE:
+            return self._score(job, deployment, heartbeat)
         return self._promote(job, deployment, heartbeat)
 
     def _build(self, job: Job, deployment: Deployment, heartbeat: Heartbeat) -> list[Job]:
@@ -372,7 +494,90 @@ class PublishingService:
             return []
         if record is not None and record != existing:
             self._lifecycle.put_harness(t, a, record)
-        self._lifecycle.mark_built(t, a, deployment.id, manifest)
+        self._lifecycle.mark_built(t, a, deployment.id, manifest, evaluate=bool(version.cases))
+        if version.cases:
+            evaluate = self._lifecycle.job(evaluate_job_id(deployment.id))
+            return [evaluate] if evaluate is not None else []
+        return self._after_build(deployment)
+
+    def _evaluate(self, job: Job, deployment: Deployment, heartbeat: Heartbeat) -> list[Job]:
+        """Run the test cases. Anything that goes wrong fails the gate, so a deployment
+        never stays stuck here."""
+        t, a = deployment.tenant_id, deployment.agent_id
+        if deployment.state is not DeploymentState.EVALUATING:
+            self._lifecycle.finish_job(job.id)
+            return []
+        version = self._lifecycle.version(t, a, deployment.version)
+        started = datetime.now(UTC)
+        try:
+            if self.evaluator is None:
+                raise EvaluationUnavailableError()
+            results = self.evaluator.run(deployment, version, heartbeat)
+        except LeaseLostError:
+            raise
+        except Exception:
+            logger.exception("evaluation failed", extra={"deployment_id": deployment.id})
+            results = [
+                CaseResult(
+                    name=case.name,
+                    passed=False,
+                    failures=["the test run could not be completed"],
+                    expect=case.expect,
+                )
+                for case in version.cases
+            ]
+        if deployment.manifest is not None:
+            try:
+                self._builder.retain_logs(deployment.manifest)
+            except Exception:
+                logger.exception("setting log retention failed", extra={"agent_id": a})
+        passed = all(r.passed for r in results)
+        score = self.scorer is not None and any(r.session_id and r.expect for r in results)
+        self._lifecycle.finish_evaluation(
+            t,
+            a,
+            Evaluation(
+                deployment_id=deployment.id,
+                version=deployment.version,
+                passed=passed,
+                cases=results,
+                started_at=started,
+                finished_at=datetime.now(UTC),
+            ),
+            score=score,
+        )
+        follow_ups = self._after_build(deployment) if passed else []
+        scoring = self._lifecycle.job(score_job_id(deployment.id)) if score else None
+        return follow_ups + ([scoring] if scoring is not None else [])
+
+    def _score(self, job: Job, deployment: Deployment, heartbeat: Heartbeat) -> list[Job]:
+        """Add quality scores to a finished evaluation. They decide nothing."""
+        t, a = deployment.tenant_id, deployment.agent_id
+        evaluation = self._lifecycle.evaluation(t, a, deployment.id)
+        manifest = deployment.manifest
+        if self.scorer is None or evaluation is None or manifest is None:
+            self._lifecycle.finish_job(job.id)
+            return []
+        cases = list(evaluation.cases)
+        for index, case in enumerate(cases):
+            if not case.session_id or not case.expect or case.score is not None:
+                continue
+            score = self.scorer.score(
+                manifest.harness_id or "",
+                case.session_id,
+                case.expect,
+                evaluation.started_at,
+                evaluation.finished_at,
+                heartbeat,
+            )
+            cases[index] = case.model_copy(update={"score": score})
+            self._lifecycle.set_scores(t, a, deployment.id, cases)
+        self._lifecycle.finish_job(job.id)
+        return []
+
+    def _after_build(self, deployment: Deployment) -> list[Job]:
+        """Approve at once where the workspace does not require approval."""
+        t, a = deployment.tenant_id, deployment.agent_id
         if self._requires_approval(t):
             return []
         try:

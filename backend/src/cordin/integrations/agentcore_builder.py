@@ -328,6 +328,12 @@ class AgentCoreBuilder:
         self._set_log_retention(f"harness_{found['harnessName']}-")
         return manifest
 
+    def retain_logs(self, manifest: Manifest) -> None:
+        """A harness's log group appears at its first run, which may be after the
+        build set retention (Task 14: the test cases are that first run)."""
+        if manifest.harness_id is not None:
+            self._set_log_retention(f"harness_{manifest.harness_id.rsplit('-', 1)[0]}-")
+
     # ------------------------------------------------------------------ release
 
     def release(

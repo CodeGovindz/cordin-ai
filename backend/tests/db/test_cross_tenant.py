@@ -274,6 +274,16 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         "PUT", "/v1/workspaces/{ws}/budget", json={"monthly_micro_usd": 0}
     ),
     ("GET", "/v1/agents/{agent_id}/drift"): both_ways("GET", "/v1/agents/{agent}/drift"),
+    ("GET", "/v1/agents/{agent_id}/test-cases"): both_ways("GET", "/v1/agents/{agent}/test-cases"),
+    ("PUT", "/v1/agents/{agent_id}/test-cases"): both_ways(
+        "PUT", "/v1/agents/{agent}/test-cases", json={"cases": []}
+    ),
+    ("POST", "/v1/agents/{agent_id}/deployments/{deployment_id}/override"): both_ways(
+        "POST", "/v1/agents/{agent}/deployments/{deployment}/override", json={"reason": "x"}
+    ),
+    ("GET", "/v1/agents/{agent_id}/deployments/{deployment_id}/report"): both_ways(
+        "GET", "/v1/agents/{agent}/deployments/{deployment}/report"
+    ),
     ("POST", "/v1/agents/{agent_id}/deployments/{deployment_id}/test-chat"): both_ways(
         "POST", "/v1/agents/{agent}/deployments/{deployment}/test-chat", json={"message": "x"}
     ),
