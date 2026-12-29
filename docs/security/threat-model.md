@@ -1,7 +1,8 @@
 # Cordin AI threat model
 
-Version: Task 15a, 2026-12-28 (Task 10d audit and later tasks). Scope: the dev stage as built
-(backend run locally under its own role, AWS in us-east-1). Hosting is Task 15b. Method: STRIDE
+Version: Task 15b, 2026-12-29 (Task 10d audit and later tasks). Scope: the dev stage as built
+(backend hosted on Lambda at `api.cordin.tech`, or run locally under its own role, AWS in
+us-east-1). Method: STRIDE
 per trust boundary. Every control names the test or live finding that shows it; anything
 without one is listed as a remaining risk.
 
@@ -54,6 +55,19 @@ browser ────────────────────────
 | E | **Cross-tenant access** | Every repository key built from the caller's tenant; membership re-read per request | `test_cross_tenant.py`: every `/v1` route, three attack styles; the route walk fails on a new route without a case |
 | E | Role escalation | Role checks per route; last owner kept; self-approval refused | `test_workspaces_api.py`, `test_publishing_api.py` |
 | E | API key used beyond its agents | `agent_ids` checked before anything is reserved; per-user-tool agents refuse keys | `test_invoke_api.py`; live F65 |
+
+The hosted address (ADR-0017):
+
+| STRIDE | Threat | Control | Evidence |
+|---|---|---|---|
+| S | A stranger creates an account and spends the budget | A pre sign-up trigger accepts only invited addresses, password and Google, and refuses when the list cannot be read | `test_pre_signup.py`; F129 |
+| S | A password sign-up names an invited Google address | Judged by `email` only | F129 |
+| S | A removed person still gets in | `invite.py remove` disables the account, signs it out and revokes their keys; a browser session ends at its next refresh, within 15 minutes | F130 |
+| T | Around the custom address | The REST API's own address is disabled; TLS 1.2 | `test_the_only_way_in_is_the_rate_limited_custom_address` |
+| I | API docs or the paid deep check exposed | Off in `prod` | F133 |
+| D | Request floods | 10 a second, burst 20, for the whole API. **Remaining:** not per caller, and 10 executions at once is the account's limit | F128, F135 |
+| E | The public function creates roles or agents | Its role has no IAM write and no harness create; only the worker's does | `test_the_api_cannot_create_roles_or_harnesses` |
+| T | A test case that writes is run twice | An interrupted evaluation fails instead of running again | `test_interrupted_test_cases_are_never_run_again` |
 
 ### B2. Backend to AWS
 
@@ -169,7 +183,10 @@ Evaluation gate:
 
 | Risk | Impact | Today | Owner |
 |---|---|---|---|
-| In dev the backend's role is assumed with an administrator's sign-in kept on the same machine | A compromised backend process could read it | Dev only; command APIs denied to both identities | Task 15b |
+| Run locally, the backend's role is assumed with an administrator's sign-in kept on the same machine | A compromised backend process could read it | Local runs only; the hosted functions have their own roles; command APIs denied to all | Accepted |
+| One caller can use up the API's request rate or the account's 10 executions | Others get 429 or 500 | Rate limit; per-user run limits; concurrency increase with AWS | Open |
+| No web application firewall | Junk requests are billed up to the rate limit | Rate limit; WAF costs more than the budget allows | Accepted |
+| Closing a connection does not stop a hosted run | A run goes on spending until its time limit | 14-minute limit, budgets and reservations | Accepted |
 | Task 8 F31: revoked tokens live up to 15 minutes at the harness | A copied token outlives sign-out | Tokens never leave the backend | Accepted |
 | Task 10c F55: `Baggage` carries the account and runtime IDs to connector APIs | Connector owners learn AWS identifiers | Documented to owners | Accepted |
 | A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |

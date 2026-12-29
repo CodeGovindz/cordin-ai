@@ -222,7 +222,7 @@ class AgentCoreBuilder:
                 "endpoint": DEFAULT_ENDPOINT,
                 "member_sign_in": version.uses_user_tools,
                 "request_sha256": request_sha256(request),
-                "model_lifecycle": self._model_lifecycle(version.spec.model.model_id),
+                "model_lifecycle": self.model_lifecycle(version.spec.model.model_id),
                 "execution_role_arn": role_arn,
                 "gateway_arn": gateway_arn if shared else None,
                 "user_gateway_arn": (
@@ -417,7 +417,7 @@ class AgentCoreBuilder:
             if manifest.tool_policy_id is not None:
                 self._policy_drift(manifest, found)
             if deployment.state is DeploymentState.LIVE:
-                status = self._model_lifecycle(manifest.model_id)
+                status = self.model_lifecycle(manifest.model_id)
                 if status is not None and status != "ACTIVE":
                     findings.append(
                         DriftFinding(
@@ -716,7 +716,7 @@ class AgentCoreBuilder:
                     logGroupName=group["logGroupName"], retentionInDays=LOG_RETENTION_DAYS
                 )
 
-    def _model_lifecycle(self, model_id: str) -> str | None:
+    def model_lifecycle(self, model_id: str) -> str | None:
         """D3 drift input (ADR-0005). Not knowing it does not stop a publish."""
         try:
             details = self._bedrock.get_foundation_model(

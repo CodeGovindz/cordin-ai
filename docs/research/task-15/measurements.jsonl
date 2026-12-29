@@ -325,3 +325,109 @@
 {"at": "2026-12-29T07:16:56.842180+00:00", "kind": "invite_google_visit", "visit": 3, "refused": false, "error": null, "error_description": null, "trigger_calls": 2, "google_users": 1}
 {"at": "2026-12-29T07:16:56.842180+00:00", "kind": "invite_google_finished", "completed": true, "visits": 3}
 {"at": "2026-12-29T07:17:06.500336+00:00", "kind": "invite_left_over", "pools": 0}
+{"at": "2026-12-29T08:33:12.580166+00:00", "kind": "hosted_dns", "public": false}
+{"at": "2026-12-29T08:33:15.652149+00:00", "kind": "hosted_step", "step": "signed in", "ok": true, "seconds": 1.0}
+{"at": "2026-12-29T08:33:15.972747+00:00", "kind": "hosted_step", "step": "create an agent", "ok": true, "seconds": 0.3}
+{"at": "2026-12-29T08:33:16.309188+00:00", "kind": "hosted_step", "step": "set a test case", "ok": true, "seconds": 0.3}
+{"at": "2026-12-29T08:37:23.545501+00:00", "kind": "hosted_published", "version": 1, "first_state": "building", "state": "live", "reason": null, "seconds": 246.9}
+{"at": "2026-12-29T08:37:23.545501+00:00", "kind": "hosted_step", "step": "publish through the queue and worker", "ok": true, "seconds": 247.2}
+{"at": "2026-12-29T08:41:34.654274+00:00", "kind": "hosted_score", "passed": true, "score": {"value": null, "label": null, "note": "the run's telemetry did not arrive in time"}}
+{"at": "2026-12-29T08:41:34.654274+00:00", "kind": "hosted_step", "step": "the test case is scored", "ok": true, "seconds": 251.1}
+{"at": "2026-12-29T08:41:34.987139+00:00", "kind": "hosted_step", "step": "create an API key", "ok": true, "seconds": 0.3}
+{"at": "2026-12-29T08:41:38.813604+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "Hello! How can I assist you today?"}
+{"at": "2026-12-29T08:41:38.814020+00:00", "kind": "hosted_step", "step": "an answer in one reply, with the key", "ok": true, "seconds": 3.8}
+{"at": "2026-12-29T08:42:58.661799+00:00", "kind": "hosted_stream", "seconds": 79.8, "first_after": 0.3, "keep_alive_comments": 2, "events": ["done", "run_started", "tool_call", "usage"], "last": "done", "text": ""}
+{"at": "2026-12-29T08:42:58.661799+00:00", "kind": "hosted_step", "step": "a stream with a quiet spell", "ok": true, "seconds": 79.8}
+{"at": "2026-12-29T08:43:02.763746+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "OK"}
+{"at": "2026-12-29T08:43:05.736926+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "Your favourite colour is teal."}
+{"at": "2026-12-29T08:43:05.736926+00:00", "kind": "hosted_step", "step": "a conversation", "ok": true, "seconds": 7.1}
+{"at": "2026-12-29T08:43:10.093589+00:00", "kind": "hosted_step", "step": "connector with a key", "ok": true, "seconds": 4.4}
+{"at": "2026-12-29T08:43:26.365480+00:00", "kind": "hosted_step", "step": "stop and restore one operation", "ok": true, "seconds": 16.3}
+{"at": "2026-12-29T08:43:30.284227+00:00", "kind": "hosted_step", "step": "web connector", "ok": true, "seconds": 3.9}
+{"at": "2026-12-29T08:43:40.082618+00:00", "kind": "hosted_step", "step": "knowledge connector", "ok": true, "seconds": 9.8}
+{"at": "2026-12-29T08:43:41.561467+00:00", "kind": "hosted_step", "step": "upload and index a document", "ok": false, "error": "RuntimeError", "message": "200 {\"name\":\"leave policy.md\",\"size\":84,\"status\":\"STARTING\",\"uploaded_by\":\"a166d3cd-f303-425e-b766-3f4a6870f799\",\"uploaded_at\":\"2026-12-29T08:43:40.264867Z\"}"}
+{"at": "2026-12-29T08:43:45.215008+00:00", "kind": "hosted_too_large", "status": 413, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 4194304 bytes.\", \"request_id\": \"53be"}
+{"at": "2026-12-29T08:43:45.215008+00:00", "kind": "hosted_step", "step": "an oversized upload is refused", "ok": true, "seconds": 3.7}
+{"at": "2026-12-29T08:47:57.976914+00:00", "kind": "hosted_published", "version": 2, "first_state": "building", "state": "live", "reason": null, "seconds": 251.7}
+{"at": "2026-12-29T08:47:57.976914+00:00", "kind": "hosted_step", "step": "publish a second version with tools", "ok": true, "seconds": 252.8}
+{"at": "2026-12-29T08:48:10.736680+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "The title of the page is **Example Domain**."}
+{"at": "2026-12-29T08:48:10.737678+00:00", "kind": "hosted_step", "step": "web tool", "ok": true, "seconds": 12.8}
+{"at": "2026-12-29T08:48:18.149572+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "It saw the URL `https://httpbin.dev/anything/getAnything`."}
+{"at": "2026-12-29T08:48:18.155628+00:00", "kind": "hosted_step", "step": "API tool", "ok": true, "seconds": 7.4}
+{"at": "2026-12-29T08:48:25.694588+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "The codeword is **MARMOT-42**."}
+{"at": "2026-12-29T08:48:25.694588+00:00", "kind": "hosted_step", "step": "knowledge tool", "ok": true, "seconds": 7.5}
+{"at": "2026-12-29T08:48:27.330779+00:00", "kind": "hosted_drift", "findings": []}
+{"at": "2026-12-29T08:48:27.330779+00:00", "kind": "hosted_step", "step": "drift check by the API", "ok": true, "seconds": 1.6}
+{"at": "2026-12-29T08:48:30.402076+00:00", "kind": "hosted_daily_check", "error": null, "result": "{\"findings\": 0}"}
+{"at": "2026-12-29T08:48:30.404553+00:00", "kind": "hosted_step", "step": "daily check by the worker", "ok": true, "seconds": 3.1}
+{"at": "2026-12-29T08:48:38.497725+00:00", "kind": "hosted_rate_limit", "sent": 120, "by_status": {"200": 40, "500": 33, "429": 47}}
+{"at": "2026-12-29T08:48:38.497725+00:00", "kind": "hosted_step", "step": "rate limit", "ok": true, "seconds": 8.1}
+{"at": "2026-12-29T08:48:49.665471+00:00", "kind": "hosted_step", "step": "delete the agent", "ok": true, "seconds": 1.2}
+{"at": "2026-12-29T08:52:25.445875+00:00", "kind": "hosted_step", "step": "the worker removes its harnesses", "ok": true, "seconds": 215.8}
+{"at": "2026-12-29T08:52:27.466773+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 1.7}
+{"at": "2026-12-29T08:52:28.049725+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 0.6}
+{"at": "2026-12-29T08:52:29.172739+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 1.1}
+{"at": "2026-12-29T08:52:43.131297+00:00", "kind": "hosted_rows", "removed": 45}
+{"at": "2026-12-29T08:52:43.135112+00:00", "kind": "hosted_step", "step": "remove the test user's rows", "ok": true, "seconds": 14.0}
+{"at": "2026-12-29T09:02:10.204018+00:00", "kind": "trace_invoked", "case": "plain", "answered": true}
+{"at": "2026-12-29T09:02:16.009103+00:00", "kind": "trace_invoked", "case": "lambda", "answered": true}
+{"at": "2026-12-29T09:02:21.465533+00:00", "kind": "trace_invoked", "case": "fixed", "answered": true}
+{"at": "2026-12-29T09:03:57.837778+00:00", "kind": "trace_spans", "plain": 5, "lambda": 0, "fixed": 0}
+{"at": "2026-12-29T09:05:35.557841+00:00", "kind": "trace_spans", "plain": 5, "lambda": 0, "fixed": 0}
+{"at": "2026-12-29T09:09:15.633954+00:00", "kind": "trace_left_over", "harnesses": 0}
+{"at": "2026-12-29T09:14:32.221341+00:00", "kind": "trace_invoked", "case": "plain", "answered": true}
+{"at": "2026-12-29T09:14:37.845257+00:00", "kind": "trace_invoked", "case": "lambda", "answered": true}
+{"at": "2026-12-29T09:14:43.277565+00:00", "kind": "trace_invoked", "case": "fixed", "answered": true}
+{"at": "2026-12-29T09:16:17.788653+00:00", "kind": "trace_spans", "plain": 5, "lambda": 0, "fixed": 0}
+{"at": "2026-12-29T09:17:52.296287+00:00", "kind": "trace_spans", "plain": 5, "lambda": 0, "fixed": 0}
+{"at": "2026-12-29T09:21:47.203935+00:00", "kind": "trace_left_over", "harnesses": 0}
+{"at": "2026-12-29T09:26:44.190188+00:00", "kind": "trace_invoked", "case": "plain", "answered": true}
+{"at": "2026-12-29T09:26:49.676785+00:00", "kind": "trace_invoked", "case": "lambda", "answered": true}
+{"at": "2026-12-29T09:26:57.000066+00:00", "kind": "trace_invoked", "case": "fixed", "answered": true}
+{"at": "2026-12-29T09:28:31.536301+00:00", "kind": "trace_spans", "plain": 5, "lambda": 0, "fixed": 5}
+{"at": "2026-12-29T09:30:07.017147+00:00", "kind": "trace_spans", "plain": 5, "lambda": 0, "fixed": 5}
+{"at": "2026-12-29T09:33:46.614308+00:00", "kind": "trace_left_over", "harnesses": 0}
+{"at": "2026-12-29T09:57:19.013158+00:00", "kind": "hosted_dns", "public": false}
+{"at": "2026-12-29T09:57:30.208137+00:00", "kind": "hosted_step", "step": "signed in", "ok": true, "seconds": 8.1}
+{"at": "2026-12-29T09:57:30.592644+00:00", "kind": "hosted_step", "step": "create an agent", "ok": true, "seconds": 0.4}
+{"at": "2026-12-29T09:57:31.008462+00:00", "kind": "hosted_step", "step": "set a test case", "ok": true, "seconds": 0.4}
+{"at": "2026-12-29T10:01:50.864146+00:00", "kind": "hosted_published", "version": 1, "first_state": "building", "state": "live", "reason": null, "seconds": 259.5}
+{"at": "2026-12-29T10:01:50.864146+00:00", "kind": "hosted_step", "step": "publish through the queue and worker", "ok": true, "seconds": 259.8}
+{"at": "2026-12-29T10:02:02.101534+00:00", "kind": "hosted_score", "passed": true, "score": {"value": 1.0, "label": "Yes", "note": null}}
+{"at": "2026-12-29T10:02:02.101534+00:00", "kind": "hosted_step", "step": "the test case is scored", "ok": true, "seconds": 11.2}
+{"at": "2026-12-29T10:02:02.539180+00:00", "kind": "hosted_step", "step": "create an API key", "ok": true, "seconds": 0.4}
+{"at": "2026-12-29T10:02:06.478468+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "Hello! How can I help you today?"}
+{"at": "2026-12-29T10:02:06.486759+00:00", "kind": "hosted_step", "step": "an answer in one reply, with the key", "ok": true, "seconds": 3.9}
+{"at": "2026-12-29T10:03:21.096275+00:00", "kind": "hosted_stream", "seconds": 74.6, "first_after": 0.3, "keep_alive_comments": 2, "events": ["done", "run_started", "tool_call", "usage"], "last": "done", "text": ""}
+{"at": "2026-12-29T10:03:21.096275+00:00", "kind": "hosted_step", "step": "a stream with a quiet spell", "ok": true, "seconds": 74.6}
+{"at": "2026-12-29T10:03:30.282739+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "OK"}
+{"at": "2026-12-29T10:03:35.213739+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "Your favourite colour is teal."}
+{"at": "2026-12-29T10:03:35.213739+00:00", "kind": "hosted_step", "step": "a conversation", "ok": true, "seconds": 14.1}
+{"at": "2026-12-29T10:03:39.637034+00:00", "kind": "hosted_step", "step": "connector with a key", "ok": true, "seconds": 4.4}
+{"at": "2026-12-29T10:03:55.959939+00:00", "kind": "hosted_step", "step": "stop and restore one operation", "ok": true, "seconds": 16.3}
+{"at": "2026-12-29T10:03:59.953882+00:00", "kind": "hosted_step", "step": "web connector", "ok": true, "seconds": 4.0}
+{"at": "2026-12-29T10:04:09.354377+00:00", "kind": "hosted_step", "step": "knowledge connector", "ok": true, "seconds": 9.4}
+{"at": "2026-12-29T10:05:10.081015+00:00", "kind": "hosted_step", "step": "upload and index a document", "ok": true, "seconds": 60.7}
+{"at": "2026-12-29T10:05:13.211918+00:00", "kind": "hosted_too_large", "status": 413, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 4194304 bytes.\", \"request_id\": \"bb8a"}
+{"at": "2026-12-29T10:05:13.211918+00:00", "kind": "hosted_step", "step": "an oversized upload is refused", "ok": true, "seconds": 3.1}
+{"at": "2026-12-29T10:09:34.684991+00:00", "kind": "hosted_published", "version": 2, "first_state": "building", "state": "live", "reason": null, "seconds": 260.4}
+{"at": "2026-12-29T10:09:34.684991+00:00", "kind": "hosted_step", "step": "publish a second version with tools", "ok": true, "seconds": 261.5}
+{"at": "2026-12-29T10:09:49.672130+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "The title of the page is **Example Domain**."}
+{"at": "2026-12-29T10:09:49.672130+00:00", "kind": "hosted_step", "step": "web tool", "ok": true, "seconds": 15.0}
+{"at": "2026-12-29T10:09:55.934694+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "It saw the URL `https://httpbin.dev/anything/getAnything`."}
+{"at": "2026-12-29T10:09:55.934694+00:00", "kind": "hosted_step", "step": "API tool", "ok": true, "seconds": 6.3}
+{"at": "2026-12-29T10:10:01.337605+00:00", "kind": "hosted_answer", "status": "succeeded", "stop_reason": "end_turn", "error": null, "text": "The codeword is **MARMOT-42**, as found in the document \"leave policy.md\"."}
+{"at": "2026-12-29T10:10:01.337605+00:00", "kind": "hosted_step", "step": "knowledge tool", "ok": true, "seconds": 5.4}
+{"at": "2026-12-29T10:10:03.021421+00:00", "kind": "hosted_drift", "findings": []}
+{"at": "2026-12-29T10:10:03.021421+00:00", "kind": "hosted_step", "step": "drift check by the API", "ok": true, "seconds": 1.7}
+{"at": "2026-12-29T10:10:06.170267+00:00", "kind": "hosted_daily_check", "error": null, "result": "{\"findings\": 0}"}
+{"at": "2026-12-29T10:10:06.170267+00:00", "kind": "hosted_step", "step": "daily check by the worker", "ok": true, "seconds": 3.2}
+{"at": "2026-12-29T10:10:09.873050+00:00", "kind": "hosted_rate_limit", "sent": 120, "by_status": {"200": 57, "500": 5, "429": 58}}
+{"at": "2026-12-29T10:10:09.873050+00:00", "kind": "hosted_step", "step": "rate limit", "ok": true, "seconds": 3.7}
+{"at": "2026-12-29T10:10:20.833330+00:00", "kind": "hosted_step", "step": "delete the agent", "ok": true, "seconds": 0.9}
+{"at": "2026-12-29T10:13:41.470943+00:00", "kind": "hosted_step", "step": "the worker removes its harnesses", "ok": true, "seconds": 200.6}
+{"at": "2026-12-29T10:13:42.916234+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 1.5}
+{"at": "2026-12-29T10:13:43.481845+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 0.6}
+{"at": "2026-12-29T10:13:44.664243+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 1.2}
+{"at": "2026-12-29T10:13:58.645978+00:00", "kind": "hosted_rows", "removed": 46}
+{"at": "2026-12-29T10:13:58.645978+00:00", "kind": "hosted_step", "step": "remove the test user's rows", "ok": true, "seconds": 13.8}

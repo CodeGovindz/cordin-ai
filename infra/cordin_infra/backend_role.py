@@ -167,6 +167,33 @@ def agent_statements(stage: StageConfig) -> list[iam.PolicyStatement]:
     ]
 
 
+def invoke_statements(stage: StageConfig) -> list[iam.PolicyStatement]:
+    """What the hosted API needs of harnesses: run them and read them for drift. It gets
+    this instead of `agent_statements`, so it can create no role or harness (ADR-0017)."""
+    account, region = cdk.Aws.ACCOUNT_ID, cdk.Aws.REGION
+    core = f"arn:aws:bedrock-agentcore:{region}:{account}"
+    prefix = harness_name_prefix(stage)
+    harnesses = f"{core}:harness/{prefix}*"
+    runtimes = f"{core}:runtime/harness_{prefix}*"
+    return [
+        _allow(
+            "RunHarnesses",
+            ["bedrock-agentcore:GetHarness", "bedrock-agentcore:InvokeHarness"],
+            [harnesses],
+        ),
+        _allow(
+            "RunRuntimes",
+            [
+                "bedrock-agentcore:GetAgentRuntime",
+                "bedrock-agentcore:GetAgentRuntimeEndpoint",
+                "bedrock-agentcore:InvokeAgentRuntime",
+                "bedrock-agentcore:StopRuntimeSession",
+            ],
+            [runtimes, f"{runtimes}/runtime-endpoint/*", harnesses],
+        ),
+    ]
+
+
 def data_statements(stage: StageConfig, *, user_pool_arn: str) -> list[iam.PolicyStatement]:
     """Connectors, knowledge, memory, sign-in and models."""
     account, region = cdk.Aws.ACCOUNT_ID, cdk.Aws.REGION
@@ -337,7 +364,7 @@ def data_statements(stage: StageConfig, *, user_pool_arn: str) -> list[iam.Polic
 
 
 class BackendRole(Construct):
-    """Assumed by the stage's IAM user until the backend is hosted."""
+    """Assumed by the stage's IAM user to run the backend locally."""
 
     def __init__(
         self,
@@ -362,6 +389,8 @@ class BackendRole(Construct):
                 ("Data", data_statements(stage, user_pool_arn=user_pool_arn)),
             )
         ]
+        # The hosted functions attach these too (HostingStack).
+        self.agent_policy, self.data_policy = policies
         self.role = iam.Role(
             self,
             "Role",

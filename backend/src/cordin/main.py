@@ -55,6 +55,7 @@ from cordin.integrations.cognito import (
 )
 from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
+from cordin.integrations.job_queue import SqsJobRunner
 from cordin.integrations.reconnect import ReconnectRequests, create_reconnect_requests
 from cordin.integrations.tool_rules import DynamoToolRules
 from cordin.integrations.web_hosts import DynamoWebHosts
@@ -213,7 +214,11 @@ def create_app(
         app.state.tool_pinner,
         memory=memory,
     )
-    if settings.publish_target == "agentcore":
+    if settings.job_queue_url is not None:
+        # Hosted: a worker function runs the jobs (ADR-0017).
+        sqs = boto3.session.Session(region_name=settings.aws_region).client("sqs")
+        app.state.publishing.runner = SqsJobRunner(sqs, settings.job_queue_url)
+    elif settings.publish_target == "agentcore":
         # Builds take minutes: run them on worker threads, resumed after a restart.
         app.state.job_runner = BackgroundJobRunner(
             app.state.publishing, app.state.lifecycle, clock=app.state.clock
@@ -233,9 +238,15 @@ def create_app(
         harness_runners=harness_runners,
         conversations=conversations,
         memory=memory,
+        run_cap_seconds=settings.run_cap_seconds,
+        reply_cap_seconds=settings.reply_cap_seconds,
     )
     # Test cases run through the run service (Task 14).
-    app.state.publishing.evaluator = CaseRunner(app.state.run_service, app.state.run_repository)
+    app.state.publishing.evaluator = CaseRunner(
+        app.state.run_service,
+        app.state.run_repository,
+        budget_seconds=settings.evaluation_budget_seconds,
+    )
     if scorer is None and settings.publish_target == "agentcore":
         aws = boto3.session.Session(region_name=settings.aws_region)
         scorer = AgentCoreScorer(logs=aws.client("logs"), data=aws.client("bedrock-agentcore"))

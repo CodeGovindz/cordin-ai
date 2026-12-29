@@ -175,11 +175,12 @@ class UserToolsStack(cdk.Stack):
         )
 
         github: agentcore.CfnOAuth2CredentialProvider | None = None
+        self.github_provider = github
         github_secret_arns: list[str] = []
         if stage.github_secret_name is not None:
             secret = stage.github_secret_name
             github_secret_arns = [f"arn:aws:secretsmanager:{region}:{account}:secret:{secret}-*"]
-            github = agentcore.CfnOAuth2CredentialProvider(
+            github = self.github_provider = agentcore.CfnOAuth2CredentialProvider(
                 self,
                 "GithubProvider",
                 name=github_provider_name(stage),

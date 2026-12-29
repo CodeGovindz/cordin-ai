@@ -20,6 +20,8 @@ from cordin_infra.auth_stack import (
     AuthStack,
 )
 from cordin_infra.config import DEV, REGION
+from cordin_infra.hosting_stack import WEB_ADAPTER_LAYER
+from tests.package import stand_in_package
 
 
 @pytest.fixture(scope="module")
@@ -178,7 +180,7 @@ def test_outputs_never_include_the_client_secret(template: Template) -> None:
 
 
 def test_app_synthesizes_with_no_unacknowledged_security_findings(tmp_path: Path) -> None:
-    app = build_app()
+    app = build_app({"lambda_package": stand_in_package()})
     assembly = app.synth()
     report = json.loads((Path(assembly.directory) / "validation-report.json").read_text())
     violations = [v for r in report["pluginReports"] for v in r["violations"]]
@@ -187,9 +189,11 @@ def test_app_synthesizes_with_no_unacknowledged_security_findings(tmp_path: Path
 
 def test_template_names_no_aws_account(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CDK_DEFAULT_ACCOUNT", raising=False)
-    assembly = build_app().synth()
+    assembly = build_app({"lambda_package": stand_in_package()}).synth()
     for path in Path(assembly.directory).glob("*.template.json"):
-        assert not re.search(r"\b\d{12}\b", path.read_text()), path.name
+        # AWS's own account, which publishes the Lambda Web Adapter layer, is not ours.
+        text = path.read_text().replace(WEB_ADAPTER_LAYER, "")
+        assert not re.search(r"\b\d{12}\b", text), path.name
 
 
 # ----------------------------------------------------------------- Google (Task 5c)
@@ -249,12 +253,34 @@ def test_the_pool_adds_the_workspace_claim_to_access_tokens(template: Template) 
     pool = only(template, "AWS::Cognito::UserPool")
     config = pool["LambdaConfig"]["PreTokenGenerationConfig"]
     assert config["LambdaVersion"] == "V2_0"
-    function = only(template, "AWS::Lambda::Function")
-    assert function["FunctionName"] == "cordin-dev-pre-token"
-    assert function["Timeout"] == 5
-    permission = only(template, "AWS::Lambda::Permission")
-    assert permission["Principal"] == "cognito-idp.amazonaws.com"
-    assert "UserPool" in json.dumps(permission["SourceArn"])
+    function = named(template, "AWS::Lambda::Function", "FunctionName", "cordin-dev-pre-token")
+    assert function["Properties"]["Timeout"] == 5
+    assert_cognito_may_call(template)
+
+
+def assert_cognito_may_call(template: Template) -> None:
+    permissions = template.find_resources("AWS::Lambda::Permission").values()
+    assert len(permissions) == 2  # one for each trigger
+    for permission in permissions:
+        assert permission["Properties"]["Principal"] == "cognito-idp.amazonaws.com"
+        assert "UserPool" in json.dumps(permission["Properties"]["SourceArn"])
+
+
+def test_only_invited_emails_get_an_account(template: Template) -> None:
+    pool = only(template, "AWS::Cognito::UserPool")
+    assert "PreSignUp" in pool["LambdaConfig"]
+    function = named(template, "AWS::Lambda::Function", "FunctionName", "cordin-dev-pre-signup")
+    assert function["Properties"]["Environment"]["Variables"] == {
+        "ALLOWLIST_PARAMETER": "/cordin/dev/signup-allowlist"
+    }
+    statements = [
+        s
+        for p in template.find_resources("AWS::IAM::Policy").values()
+        for s in p["Properties"]["PolicyDocument"]["Statement"]
+        if s.get("Sid") == "InviteList"
+    ]
+    assert [s["Action"] for s in statements] == ["ssm:GetParameter"]
+    assert "parameter/cordin/dev/signup-allowlist" in json.dumps(statements[0]["Resource"])
 
 
 def test_stage_without_google_has_no_provider() -> None:

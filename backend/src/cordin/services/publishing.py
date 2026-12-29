@@ -61,6 +61,8 @@ logger = logging.getLogger("cordin.services.publishing")
 
 Heartbeat = Callable[[], None]  # renews the job's lease; raises LeaseLostError
 _LEASE: Final = timedelta(seconds=120)
+# A build, promotion or score still unfinished after this many starts is given up.
+MAX_ATTEMPTS: Final = 3
 
 
 class SelfApprovalError(ForbiddenError):
@@ -217,6 +219,13 @@ class Builder(Protocol):
     def drift(
         self, harness: HarnessRecord | None, deployed: Sequence[DeployedVersion]
     ) -> list[DriftFinding]: ...
+
+
+def _not_run(version: AgentVersion, why: str) -> list[CaseResult]:
+    return [
+        CaseResult(name=case.name, passed=False, failures=[why], expect=case.expect)
+        for case in version.cases
+    ]
 
 
 def base_manifest(builder: str, version: AgentVersion) -> Manifest:
@@ -472,12 +481,18 @@ class PublishingService:
             return []
         if job.deployment_id is None:
             raise ValueError(f"job {job.id} has no deployment")
+        if job.kind is JobKind.SCORE and job.attempts > MAX_ATTEMPTS:
+            self._lifecycle.finish_job(job.id)  # scores decide nothing
+            return []
         try:
             deployment = self._lifecycle.deployment(job.tenant_id, job.agent_id, job.deployment_id)
         except DeploymentNotFoundError:
             if job.kind is not JobKind.SCORE:
                 raise
             self._lifecycle.finish_job(job.id)  # its agent was deleted meanwhile
+            return []
+        if job.kind in (JobKind.BUILD, JobKind.PROMOTE) and job.attempts > MAX_ATTEMPTS:
+            self._give_up(job, deployment)
             return []
         if job.kind is JobKind.BUILD:
             return self._build(job, deployment, heartbeat)
@@ -486,6 +501,22 @@ class PublishingService:
         if job.kind is JobKind.SCORE:
             return self._score(job, deployment, heartbeat)
         return self._promote(job, deployment, heartbeat)
+
+    def _give_up(self, job: Job, deployment: Deployment) -> None:
+        """A job that kept being cut off would otherwise run again for ever."""
+        expected = (
+            DeploymentState.BUILDING if job.kind is JobKind.BUILD else DeploymentState.PROMOTING
+        )
+        if deployment.state is not expected:
+            self._lifecycle.finish_job(job.id)
+            return
+        logger.error("giving up on a job", extra={"job_id": job.id})
+        self._lifecycle.mark_build_failed(
+            deployment.tenant_id,
+            deployment.agent_id,
+            deployment,
+            f"{self._builder.name} {job.kind.value} did not finish",
+        )
 
     def _forget_member(self, job: Job, heartbeat: Heartbeat) -> None:
         """A failure keeps the job, and the next start tries again."""
@@ -550,22 +581,18 @@ class PublishingService:
         version = self._lifecycle.version(t, a, deployment.version)
         started = datetime.now(UTC)
         try:
-            if self.evaluator is None:
+            if job.attempts > 1:
+                # Cases may call tools that write: they are never run a second time.
+                results = _not_run(version, "the test run was interrupted; publish again")
+            elif self.evaluator is None:
                 raise EvaluationUnavailableError()
-            results = self.evaluator.run(deployment, version, heartbeat)
+            else:
+                results = self.evaluator.run(deployment, version, heartbeat)
         except LeaseLostError:
             raise
         except Exception:
             logger.exception("evaluation failed", extra={"deployment_id": deployment.id})
-            results = [
-                CaseResult(
-                    name=case.name,
-                    passed=False,
-                    failures=["the test run could not be completed"],
-                    expect=case.expect,
-                )
-                for case in version.cases
-            ]
+            results = _not_run(version, "the test run could not be completed")
         if deployment.manifest is not None:
             try:
                 self._builder.retain_logs(deployment.manifest)
@@ -735,6 +762,34 @@ class InlineJobRunner:
             pending += self._service.run_job(pending.pop(0), lambda: None)
 
 
+def run_claimed(
+    service: PublishingService,
+    lifecycle: LifecycleRepository,
+    job_id: str,
+    *,
+    owner: str,
+    clock: Callable[[], datetime],
+) -> list[Job]:
+    """Run a job under a lease, and return the jobs it started. Nothing happens when
+    another worker holds it or it is already finished."""
+    if not lifecycle.claim_job(job_id, owner=owner, until=clock() + _LEASE, start=True):
+        logger.info("job is finished or leased elsewhere", extra={"job_id": job_id})
+        return []
+    job = lifecycle.job(job_id)  # with this attempt counted
+    if job is None:
+        return []
+
+    def heartbeat() -> None:
+        if not lifecycle.claim_job(job_id, owner=owner, until=clock() + _LEASE):
+            raise LeaseLostError(job_id)
+
+    try:
+        return service.run_job(job, heartbeat)
+    except LeaseLostError:
+        logger.warning("lost the lease on a job", extra={"job_id": job_id})
+        return []
+
+
 class BackgroundJobRunner:
     """Worker threads with a lease per job (DynamoDB conditional writes), so two backend
     processes never work on the same job. `start` resumes every unfinished job."""
@@ -783,20 +838,7 @@ class BackgroundJobRunner:
                 logger.exception("job failed", extra={"job_id": job.id})
 
     def _run(self, job: Job) -> None:
-        if not self._lifecycle.claim_job(job.id, owner=self._owner, until=self._clock() + _LEASE):
-            logger.info("job is leased by another worker", extra={"job_id": job.id})
-            return
-
-        def heartbeat() -> None:
-            if not self._lifecycle.claim_job(
-                job.id, owner=self._owner, until=self._clock() + _LEASE
-            ):
-                raise LeaseLostError(job.id)
-
-        try:
-            follow_ups = self._service.run_job(job, heartbeat)
-        except LeaseLostError:
-            logger.warning("lost the lease on a job", extra={"job_id": job.id})
-            return
-        for follow_up in follow_ups:
+        for follow_up in run_claimed(
+            self._service, self._lifecycle, job.id, owner=self._owner, clock=self._clock
+        ):
             self._queue.put(follow_up)

@@ -81,8 +81,10 @@ class BackendStack(cdk.Stack):
             users=users,
         )
         cdk.CfnOutput(self, "BackendDeniesArn", value=self.denies.managed_policy_arn)
+        self.backend: BackendRole | None = None
         if stage.backend_user and user_pool_arn:
             backend = BackendRole(
                 self, "Backend", stage=stage, user_pool_arn=user_pool_arn, denies=self.denies
             )
             cdk.CfnOutput(self, "BackendRoleArn", value=backend.role.role_arn)
+            self.backend = backend

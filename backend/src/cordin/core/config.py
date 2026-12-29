@@ -158,6 +158,32 @@ class Settings(BaseSettings):
     max_active_runs_per_workspace: int = Field(default=5, ge=1, le=200)
     run_starts_per_minute_per_user: int = Field(default=10, ge=1, le=600)
 
+    # ---------------------------------------------------------------- hosting (ADR-0017)
+    # Publish jobs go to this queue, for the worker function, instead of to threads.
+    job_queue_url: str | None = Field(
+        default=None,
+        pattern=r"^https://sqs\.[a-z0-9-]+\.amazonaws\.com/\d{12}/[A-Za-z0-9_-]{1,80}$",
+    )
+    # The longest a run may take here: a function and a streamed response end at 15 minutes.
+    run_cap_seconds: int | None = Field(default=None, ge=60, le=870)
+    # The same for an answer sent in one piece: API Gateway drops a response that stays
+    # silent for 5 minutes (Task 15b F126).
+    reply_cap_seconds: int | None = Field(default=None, ge=60, le=870)
+    # Send a comment on a quiet event stream this often.
+    stream_keepalive_seconds: int | None = Field(default=None, ge=5, le=240)
+    # All of a version's test cases must finish within this, so the worker is never cut off.
+    evaluation_budget_seconds: int | None = Field(default=None, ge=60, le=1740)
+    # Where the daily check writes to the owner. Without it, findings are only logged.
+    alerts_topic_arn: str | None = Field(
+        default=None, pattern=r"^arn:aws:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$"
+    )
+
+    @model_validator(mode="after")
+    def _queue_needs_the_builder(self) -> Self:
+        if self.job_queue_url is not None and self.publish_target != "agentcore":
+            raise ValueError("job_queue_url needs publish_target=agentcore")
+        return self
+
     @model_validator(mode="after")
     def _no_local_endpoint_in_prod(self) -> Self:
         if self.env is Environment.PROD and self.dynamodb_endpoint_url is not None:

@@ -26,6 +26,8 @@ from cordin.services.auth import LOGIN_TTL, LoginFailedError, safe_return_to
 router = APIRouter(tags=["auth"])
 
 _NO_STORE = {"Cache-Control": "no-store"}
+# The pre sign-up trigger's refusal (infra/lambda/pre_signup). A test keeps them equal.
+NOT_INVITED = "Sign-up is by invitation only."
 _errors: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorResponse},
     401: {"model": ErrorResponse},
@@ -77,10 +79,15 @@ def callback(
     code: Annotated[str | None, Query(max_length=2048)] = None,
     state: Annotated[str | None, Query(max_length=64)] = None,
     error: Annotated[str | None, Query(max_length=128)] = None,
+    error_description: Annotated[str | None, Query(max_length=2048)] = None,
     login_state: Annotated[str | None, Cookie(alias=LOGIN_COOKIE, max_length=64)] = None,
     session_id: Annotated[str | None, Cookie(alias=SESSION_COOKIE, max_length=64)] = None,
 ) -> RedirectResponse:
     if error is not None or not code or not state:
+        # The sign-up trigger's own words, passed on by Cognito (Task 15b F129). Only
+        # matched: the text in a URL is never repeated back.
+        if error_description is not None and NOT_INVITED in error_description:
+            raise LoginFailedError(f"{NOT_INVITED} Ask the owner to invite you.")
         raise LoginFailedError("Sign-in was cancelled or failed. Start again.")
     result = auth_service(request).complete_login(
         state=state, state_cookie=login_state, code=code, session_cookie=session_id

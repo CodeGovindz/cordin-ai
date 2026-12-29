@@ -131,3 +131,43 @@ with error <message>".
 **F130. Taking an email off the list does not shut anyone out.** A Google user who had
 signed up signed in again with the invitation withdrawn, and the trigger did not run.
 Removing access means disabling the user.
+
+### The hosted backend
+
+Deployed 2026-12-29 at `https://api.cordin.tech` and run with
+`backend/spikes/t15b_live.py run`, which writes a throwaway user's session into the table
+and then uses only HTTPS. It deleted what it made.
+
+**F131. A new custom domain answers 403 for a few minutes.** The domain reported
+`AVAILABLE` while `/health` answered `403 Forbidden`; a few minutes later it answered 200.
+
+**F132. The first request after idle takes about 6 s.** The API function's init took 5.4 s
+(limit 10 s) and it used at most 315 MB of 1024 MB. The worker's init took 3.4 s.
+
+**F133. The product works hosted.** Publishing through the queue and worker took 247 to 260 s
+(243 to 303 s in the earlier local runs, F119). Answers in one reply and as a stream, a
+75 s silent stretch with keep-alive comments, a conversation, API, web and knowledge
+connectors with uploads and tools, a 413 for an oversized upload, the drift and daily
+checks, and deletion (harnesses gone in about 200 s) all worked.
+
+**F134. A test case run by the worker could not be scored.** It left no spans at all. In a
+Lambda function botocore adds the invocation's trace header to each AWS call, and without
+tracing it says `Sampled=0`, which AgentCore obeys. `backend/spikes/t15b_trace.py` ran one
+temporary harness three ways: 5 spans without the header, 0 with it, 5 through the
+backend's client, which now drops it. Runs started by the API were recorded either way.
+After the fix the hosted test case scored 1.0.
+
+**F135. The account's concurrency limit shows as 500s.** A burst of 120 requests got 40
+answers, 47 429s and 33 500s; the function was throttled 33 times in the same minutes. A
+second burst got 5 500s. The account runs 10 functions at once (an increase to 1,000 is
+with AWS), and a streaming run holds one until it ends.
+
+**F136. Browser sign-in works.** The owner signed in with Google at the hosted address with
+an account made before the invite check. The trigger did not run.
+
+## Not tested hosted
+
+- The GitHub (per-user) agent.
+- A new sign-up on the dev pool: the trigger refused a test event there, and F129 covers
+  sign-ups.
+- The sweep picking up a job that was lost, and the alarms firing.

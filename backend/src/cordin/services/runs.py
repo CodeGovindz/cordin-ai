@@ -42,6 +42,7 @@ from cordin.domain.models import ModelCapability, find_capability
 from cordin.domain.runs import Run, RunKind, RunStatus, new_run_id
 from cordin.domain.runtime import (
     KNOWLEDGE_SEARCH_MICRO_USD,
+    OVERHEAD_SECONDS,
     code_interpreter_call_micro_usd,
     code_interpreter_cost_micro_usd,
     runtime_cost_micro_usd,
@@ -187,6 +188,18 @@ class _Outcome:
     error_code: str | None
 
 
+def _within(spec: AgentSpec, cap_seconds: int | None) -> AgentSpec:
+    """The agent with its time limit lowered so the run, and the grace the runner gives a
+    quiet stream, end within `cap_seconds`."""
+    if cap_seconds is None:
+        return spec
+    allowed = cap_seconds - OVERHEAD_SECONDS
+    if spec.limits.timeout_seconds <= allowed:
+        return spec
+    limits = spec.limits.model_copy(update={"timeout_seconds": allowed})
+    return spec.model_copy(update={"limits": limits})
+
+
 class RunService:
     __test__ = False  # not a pytest test class, despite the name
 
@@ -203,6 +216,8 @@ class RunService:
         *,
         conversations: ConversationRepository | None = None,
         memory: Memory | None = None,
+        run_cap_seconds: int | None = None,
+        reply_cap_seconds: int | None = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
@@ -214,6 +229,9 @@ class RunService:
         self._clock = clock
         self._conversations = conversations
         self._memory = memory
+        # Hosted only (ADR-0017): how long a run may take, streamed or in one reply.
+        self._run_cap = run_cap_seconds
+        self._reply_cap = reply_cap_seconds
 
     async def prepare_test_chat(
         self,
@@ -244,6 +262,7 @@ class RunService:
         *,
         as_member: bool,
         conversation_id: str | None = None,
+        one_reply: bool = False,
     ) -> PreparedRun:
         """Run the live deployment's version, on the runtime it was built for. The run
         stays on the deployment read here, even if the pointer moves while it runs
@@ -276,6 +295,7 @@ class RunService:
             deployment_id=deployment.id,
             version=version.number,
             knowledge_tools=_knowledge_tools(version),
+            cap_seconds=self._reply_cap if one_reply else None,
         )
 
     async def prepare_deployment_test(
@@ -380,6 +400,7 @@ class RunService:
         knowledge_tools: frozenset[str] = frozenset(),
         conversation_id: str | None = None,
         extra_micro_usd: int = 0,
+        cap_seconds: int | None = None,
     ) -> PreparedRun:
         """Reserve budget and record the run before streaming starts, so a missing agent
         or an exceeded budget is a normal error response rather than an error inside an
@@ -388,6 +409,7 @@ class RunService:
         if model is None:
             # AgentSpec validation admits only registry models, so this is a bug.
             raise LookupError(f"no capability entry for {spec.model.model_id}")
+        spec = _within(spec, cap_seconds or self._run_cap)
         history: tuple[Exchange, ...] = ()
         if conversation_id is not None:
             cid = conversation_id

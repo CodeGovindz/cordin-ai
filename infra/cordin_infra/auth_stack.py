@@ -35,12 +35,18 @@ GOOGLE_EMAIL_ATTRIBUTE = "google_email"  # custom:google_email
 GATEWAY_SCOPE_NAME = "invoke"
 BFF_CLIENT_NAME = "cordin-bff"
 PRE_TOKEN_CODE = Path(__file__).resolve().parents[1] / "lambda" / "pre_token"
+PRE_SIGNUP_CODE = Path(__file__).resolve().parents[1] / "lambda" / "pre_signup"
 EXCHANGE_CLIENT_NAME = "cordin-exchange"
 PORTAL_CLIENT_NAME = "cordin-consent-portal"
 
 
 def user_tools_gateway_name(stage: StageConfig) -> str:
     return f"cordin-{stage.name}-user-tools"
+
+
+def allowlist_parameter(stage: StageConfig) -> str:
+    """The invite list (ADR-0017). `backend/scripts/invite.py` writes it."""
+    return f"/cordin/{stage.name}/signup-allowlist"
 
 
 def portal_url(stage: StageConfig) -> str | None:
@@ -218,6 +224,7 @@ class AuthStack(cdk.Stack):
         cdk.CfnOutput(self, "GoogleSignIn", value="enabled" if google else "disabled")
 
         self._add_workspace_claim_trigger(stage)
+        self._add_invitation_trigger(stage)
 
         # Per-user tools (Task 10b, ADR-0003 decisions 4 and 5).
         # The harness exchanges the member's access token at this client for a token for
@@ -310,6 +317,68 @@ class AuthStack(cdk.Stack):
                 )
                 for rule in ("AwsSolutions-COG3", "AwsSolutions-COG8")
             ),
+        )
+
+    def _add_invitation_trigger(self, stage: StageConfig) -> None:
+        """Before an account is created, check the owner's invite list (lambda/pre_signup,
+        ADR-0017). Without a list, no one can sign up."""
+        name = f"cordin-{stage.name}-pre-signup"
+        parameter = allowlist_parameter(stage)
+        log_group = logs.LogGroup(
+            self,
+            "PreSignUpLogs",
+            log_group_name=f"/aws/lambda/{name}",
+            retention=logs.RetentionDays.ONE_WEEK,
+            removal_policy=cdk.RemovalPolicy.DESTROY,
+        )
+        role = iam.Role(
+            self,
+            "PreSignUpRole",
+            role_name=name,
+            description="Cordin pre sign-up trigger: the invite list and own logs",
+            assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"),
+        )
+        role.add_to_policy(
+            iam.PolicyStatement(
+                sid="InviteList",
+                actions=["ssm:GetParameter"],
+                resources=[f"arn:aws:ssm:{self.region}:{cdk.Aws.ACCOUNT_ID}:parameter{parameter}"],
+            )
+        )
+        role.add_to_policy(
+            iam.PolicyStatement(
+                sid="OwnLogs",
+                actions=["logs:CreateLogStream", "logs:PutLogEvents"],
+                resources=[f"{log_group.log_group_arn}:*"],
+            )
+        )
+        trigger = lambda_.Function(
+            self,
+            "PreSignUp",
+            function_name=name,
+            description="Only invited emails get an account (Cordin)",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            architecture=lambda_.Architecture.ARM_64,
+            handler="handler.lambda_handler",
+            code=lambda_.Code.from_asset(str(PRE_SIGNUP_CODE), exclude=["__pycache__", "*.pyc"]),
+            memory_size=256,
+            timeout=cdk.Duration.seconds(5),  # Cognito's own limit
+            environment={"ALLOWLIST_PARAMETER": parameter},
+            role=role,
+            log_group=log_group,
+        )
+        self.user_pool.add_trigger(cognito.UserPoolOperation.PRE_SIGN_UP, trigger)
+        cdk.Validations.of(role).acknowledge(
+            cdk.Acknowledgment(
+                id="AwsSolutions-IAM5",
+                reason="Log streams of the function's own log group only.",
+            )
+        )
+        cdk.Validations.of(trigger).acknowledge(
+            cdk.Acknowledgment(
+                id="AwsSolutions-L1",
+                reason="Python 3.12 is the backend's runtime; moved with it.",
+            )
         )
 
     def _add_workspace_claim_trigger(self, stage: StageConfig) -> None:

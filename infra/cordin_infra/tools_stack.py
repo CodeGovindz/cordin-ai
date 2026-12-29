@@ -140,7 +140,7 @@ class ToolsStack(cdk.Stack):
                 conditions={"StringEquals": {"aws:ResourceTag/cordin:knowledge": stage.name}},
             )
         )
-        knowledge = iam.Role(
+        knowledge = self.knowledge_role = iam.Role(
             self,
             "KnowledgeRole",
             role_name=f"cordin-{stage.name}-knowledge",

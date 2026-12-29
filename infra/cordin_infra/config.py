@@ -32,18 +32,25 @@ class StageConfig:
     # The IAM user the backend runs as until Task 15 gives it a role. BackendStack
     # attaches its denies to it (Task 10d). None: nothing is attached.
     backend_user: str | None = None
+    # The hosted API's address (Task 15b). Its DNS records are added by hand at the
+    # registrar. None: the stage is not hosted.
+    public_host: str | None = None
 
 
 DEV = StageConfig(
     name="dev",
-    callback_urls=("http://localhost:8000/auth/callback",),
-    logout_urls=("http://localhost:8000/",),
+    callback_urls=(
+        "http://localhost:8000/auth/callback",
+        "https://api.cordin.tech/auth/callback",
+    ),
+    logout_urls=("http://localhost:8000/", "https://api.cordin.tech/"),
     domain_prefix="cordin-dev-auth",
     protect_user_pool=False,
     google_secret_name="cordin/dev/google-oauth",  # noqa: S106 (a secret's name)
     github_secret_name="cordin/dev/github-oauth",  # noqa: S106 (a secret's name)
     user_tools_gateway_id="cordin-dev-user-tools-8pfltlpgmk",
     backend_user="cordin-dev",
+    public_host="api.cordin.tech",
 )
 
 STAGES = {s.name: s for s in (DEV,)}

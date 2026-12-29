@@ -4,7 +4,7 @@ Each SSE message is `event: <type>` plus `data: <json>` with the same `type` ins
 clients can use either EventSource listeners or a single JSON parser.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from datetime import datetime
 from typing import Annotated, Any
@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from cordin.api.agents import AgentId
 from cordin.api.security import AgentInvoker, AgentTester, Invoker, RunReader, auth_service
 from cordin.core.errors import ErrorResponse
+from cordin.core.sse import keep_alive
 from cordin.domain.conversations import CONVERSATION_ID_PATTERN
 from cordin.domain.lifecycle import DEPLOYMENT_ID_PATTERN
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
@@ -139,7 +140,7 @@ async def test_chat(
     prepared = await service.prepare_test_chat(
         access.workspace_id, access.session.user_sub, agent_id, body.conversation_id
     )
-    return _event_stream(service, prepared, body.message)
+    return _event_stream(request, service, prepared, body.message)
 
 
 def _token_provider(request: Request, invoker: Invoker) -> TokenProvider | None:
@@ -152,13 +153,18 @@ def _token_provider(request: Request, invoker: Invoker) -> TokenProvider | None:
     return lambda: auth.workspace_access_token(session, invoker.workspace_id)
 
 
-def _event_stream(service: RunService, prepared: PreparedRun, message: str) -> StreamingResponse:
-    async def body_stream() -> AsyncIterator[bytes]:
-        async for event in service.stream(prepared, message):
-            yield sse(event)
+def _event_stream(
+    request: Request, service: RunService, prepared: PreparedRun, message: str
+) -> StreamingResponse:
+    async def body_stream() -> AsyncGenerator[bytes, None]:
+        # aclosing: closing this stream closes the run's, which records its outcome.
+        async with aclosing(service.stream(prepared, message)) as events:
+            async for event in events:
+                yield sse(event)
 
+    every = request.app.state.settings.stream_keepalive_seconds
     return StreamingResponse(
-        body_stream(),
+        body_stream() if every is None else keep_alive(body_stream(), every),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -192,7 +198,7 @@ async def test_deployment(
         # Asked for only if the agent has per-user connectors.
         lambda: auth_service(request).workspace_access_token(session, access.workspace_id),
     )
-    return _event_stream(service, prepared, body.message)
+    return _event_stream(request, service, prepared, body.message)
 
 
 @router.post(
@@ -220,6 +226,7 @@ async def invoke(
     if invoker.api_key is not None and agent_id not in invoker.api_key.agent_ids:
         raise AgentNotFoundError()  # do not reveal agents the key may not use
     service = _service(request)
+    streaming = accept is not None and "text/event-stream" in accept
     prepared = await service.prepare_invoke(
         invoker.workspace_id,
         invoker.principal,
@@ -227,9 +234,10 @@ async def invoke(
         _token_provider(request, invoker),
         as_member=invoker.session is not None,
         conversation_id=body.conversation_id,
+        one_reply=not streaming,
     )
-    if accept is not None and "text/event-stream" in accept:
-        return _event_stream(service, prepared, body.message)
+    if streaming:
+        return _event_stream(request, service, prepared, body.message)
     text: list[str] = []
     error: RunErrorBody | None = None
     consent: list[ConsentView] = []

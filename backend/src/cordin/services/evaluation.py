@@ -7,6 +7,7 @@ Runs happen on the publish worker's thread.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Final
 
@@ -36,10 +37,13 @@ class CaseRunner:
         records: RunRepository,
         *,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        budget_seconds: float | None = None,
     ) -> None:
         self._runs = runs
         self._records = records
         self._sleep = sleep
+        # Hosted only: the worker function must finish before Lambda ends it.
+        self._budget = budget_seconds
 
     def run(
         self, deployment: Deployment, version: AgentVersion, heartbeat: Callable[[], None]
@@ -57,11 +61,32 @@ class CaseRunner:
                 return await self._case(deployment, version, case)
 
         tasks = [asyncio.create_task(one(case)) for case in version.cases]
+        deadline = None if self._budget is None else time.monotonic() + self._budget
         while True:
-            _, pending = await asyncio.wait(tasks, timeout=_HEARTBEAT_SECONDS)
+            wait: float = _HEARTBEAT_SECONDS
+            if deadline is not None:
+                wait = max(0.0, min(wait, deadline - time.monotonic()))
+            _, pending = await asyncio.wait(tasks, timeout=wait)
             await anyio.to_thread.run_sync(heartbeat)
             if not pending:
                 return [task.result() for task in tasks]
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+        # Cancelling a case closes its run, which records it and settles its budget.
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        return [
+            CaseResult(
+                name=case.name,
+                passed=False,
+                failures=["the test cases did not finish in time"],
+                expect=case.expect,
+            )
+            if task.cancelled()
+            else task.result()
+            for case, task in zip(version.cases, tasks, strict=True)
+        ]
 
     async def _prepare(
         self, deployment: Deployment, version: AgentVersion, case: EvalCase

@@ -212,6 +212,7 @@ class Job(_Frozen):
     deployment_id: str | None = None
     harness: HarnessRecord | None = None  # CLEANUP only: what to delete
     member: str | None = None  # FORGET_MEMBER only: their sub (`agent_id` is empty)
+    attempts: int = 0  # times a worker has started it
 
 
 class Pointer(_Frozen):

@@ -103,5 +103,9 @@ jobs:
         run: npm ci --no-fund --no-audit
       - name: npm dependency audit
         run: npm audit --audit-level=low
+      # The hosted functions' code, which synthesis packages. This also proves it builds.
+      - name: Build the Lambda package
+        working-directory: backend
+        run: uv run --no-project --python 3.12 python scripts/build_lambda.py
       - name: Synthesize
         run: npx cdk synth --quiet

@@ -4,12 +4,14 @@ client and token verification) -> DynamoDB Local. ADR-0003 decision 2."""
 import logging
 import re
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from cordin.api.auth import NOT_INVITED
 from cordin.api.security import CSRF_HEADER, LOGIN_COOKIE, SESSION_COOKIE
 from cordin.repositories.sessions import SessionRepository, secret_hash
 from cordin.services.auth import safe_return_to
@@ -153,6 +155,32 @@ def test_cancelled_sign_in(api: TestClient) -> None:
 
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "login_failed"
+
+
+def test_the_backend_knows_the_words_of_the_sign_up_trigger() -> None:
+    trigger = Path(__file__).resolve().parents[3] / "infra/lambda/pre_signup/handler.py"
+    assert f'NOT_INVITED = "{NOT_INVITED}"' in trigger.read_text()
+
+
+@pytest.mark.parametrize(
+    ("description", "message"),
+    [
+        (
+            "PreSignUp failed with error Sign-up is by invitation only.. ",
+            "Sign-up is by invitation only. Ask the owner to invite you.",
+        ),
+        ("<script>anything else</script>", "Sign-in was cancelled or failed. Start again."),
+    ],
+)
+def test_an_uninvited_sign_up_is_told_so_and_nothing_is_echoed(
+    api: TestClient, description: str, message: str
+) -> None:
+    resp = api.get(
+        "/auth/callback", params={"error": "invalid_request", "error_description": description}
+    )
+
+    assert resp.status_code == 400
+    assert resp.json()["error"]["message"] == message
 
 
 @pytest.mark.parametrize(

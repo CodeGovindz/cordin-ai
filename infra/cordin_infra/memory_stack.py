@@ -48,4 +48,5 @@ class MemoryStack(cdk.Stack):
         memory.apply_removal_policy(
             cdk.RemovalPolicy.RETAIN if stage.protect_user_pool else cdk.RemovalPolicy.DESTROY
         )
-        cdk.CfnOutput(self, "MemoryId", value=memory.attr_memory_id)
+        self.memory_id = memory.attr_memory_id
+        cdk.CfnOutput(self, "MemoryId", value=self.memory_id)

@@ -42,7 +42,8 @@ Agents run on [Strands Agents](https://strandsagents.com) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/) Harness. The API
 speaks in product terms (agents, versions, deployments, connectors), not in AWS terms.
 
-> **Status:** v1 is in active development, API-first. There is no web UI yet; the API is
+> **Status:** v1 is in active development, API-first. The API is hosted at
+> `https://api.cordin.tech`, where sign-up is by invitation. There is no web UI yet; the API is
 > documented with OpenAPI at `/docs` when the backend runs locally.
 
 ## Highlights
@@ -65,6 +66,7 @@ speaks in product terms (agents, versions, deployments, connectors), not in AWS 
 | **Budgets** | Estimated spend per platform, user, workspace and API key; reserve-then-settle; active-run and rate limits |
 | **Audit** | Every governance change is written in the same transaction as the change; owners read the log |
 | **Multi-tenancy** | Workspaces with owner / builder / viewer roles and invites; a cross-tenant security suite covers every `/v1` route |
+| **Hosting** | Serverless on AWS: the API on Lambda behind API Gateway with streaming, a publish worker fed by a queue, separate least-privilege roles, a daily drift check ([ADR-0017](docs/adr/0017-hosting-on-lambda.md), [findings](docs/research/task-15/findings-15.md)) |
 
 ## Architecture
 
@@ -92,8 +94,8 @@ flowchart LR
 - **Each published agent has its own least-privilege IAM role**, created inside a
   permissions boundary.
 - **Every decision is recorded** with its alternatives, evidence and acceptance test.
-  [ADR-0001](docs/adr) to ADR-0016 cover the stack, versioning, identity, gateways,
-  governance, budgets, API keys, the runner and publishing.
+  [ADR-0001](docs/adr) to ADR-0017 cover the stack, versioning, identity, gateways,
+  governance, budgets, API keys, the runner, publishing and hosting.
 
 ## Security by design
 

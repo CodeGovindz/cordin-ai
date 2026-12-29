@@ -171,6 +171,10 @@ def _model[M: BaseModel](cls: type[M], item: dict[str, Any]) -> M:
     return cls.model_validate(data)
 
 
+def _retry_wait_seconds(attempts: int) -> int:
+    return 0 if attempts == 0 else int(min(60 * 2 ** min(attempts, 20), 86_400))
+
+
 def _without_lease(item: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in item.items() if k not in ("lease_owner", "lease_until")}
 
@@ -907,23 +911,61 @@ class LifecycleRepository:
     def pending_jobs(self) -> list[Job]:
         return [_model(Job, _without_lease(i)) for i in self._query_all(self._jobs, JOB_SK_PREFIX)]
 
-    def claim_job(self, job_id: str, *, owner: str, until: datetime) -> bool:
-        """Take or renew the lease on a job. False if another worker holds it."""
+    def agents_with_pointers(self) -> list[tuple[str, str]]:
+        """Every agent, in every workspace, that was ever deployed. The one read that
+        crosses workspaces: the daily check's, which no request can reach."""
+        params: dict[str, Any] = {
+            "TableName": self._table,
+            "FilterExpression": "#sk = :sk",
+            "ProjectionExpression": "#pk",
+            "ExpressionAttributeNames": {"#pk": PK, "#sk": SK},
+            "ExpressionAttributeValues": {":sk": _s(POINTER_SK)},
+        }
+        found: list[tuple[str, str]] = []
+        while True:
+            resp = self._client.scan(**params)
+            for item in resp.get("Items", []):
+                _, tenant_id, _, agent_id = item[PK]["S"].split("#")
+                found.append((tenant_id, agent_id))
+            if "LastEvaluatedKey" not in resp:
+                return sorted(found)
+            params["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+
+    def overdue_jobs(self) -> list[Job]:
+        """Unfinished jobs no worker holds and whose retry wait is over: the wait after a
+        job's lease ends doubles with each attempt, up to a day."""
+        now = self._clock().timestamp()
+        found: list[Job] = []
+        for item in self._query_all(self._jobs, JOB_SK_PREFIX):
+            job = _model(Job, _without_lease(item))
+            until = item.get("lease_until")
+            if until is None or now >= int(until["N"]) + _retry_wait_seconds(job.attempts):
+                found.append(job)
+        return found
+
+    def claim_job(self, job_id: str, *, owner: str, until: datetime, start: bool = False) -> bool:
+        """Take or renew the lease on a job. False if another worker holds it, or it is
+        finished. `start` counts an attempt."""
+        values = {
+            ":owner": _s(owner),
+            ":until": _n(int(until.timestamp())),
+            ":now": _n(int(self._clock().timestamp())),
+        }
+        update = "SET lease_owner = :owner, lease_until = :until"
+        if start:
+            update += " ADD attempts :one"
+            values[":one"] = _n(1)
         try:
             self._client.update_item(
                 TableName=self._table,
                 Key={PK: _s(self._jobs), SK: _s(job_sk(job_id))},
-                UpdateExpression="SET lease_owner = :owner, lease_until = :until",
+                UpdateExpression=update,
                 ConditionExpression=(
                     "attribute_exists(#pk) AND (attribute_not_exists(lease_until) "
                     "OR lease_until < :now OR lease_owner = :owner)"
                 ),
                 ExpressionAttributeNames={"#pk": PK},
-                ExpressionAttributeValues={
-                    ":owner": _s(owner),
-                    ":until": _n(int(until.timestamp())),
-                    ":now": _n(int(self._clock().timestamp())),
-                },
+                ExpressionAttributeValues=values,
             )
         except ClientError as exc:
             if _canceled(exc):
