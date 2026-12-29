@@ -10,7 +10,7 @@
 
 The backend ran only on the owner's machine. Publishing ran on threads inside the web
 process. Anyone could create an account. The budget is under $20 a month, and the account
-runs 10 Lambda functions at once until AWS raises the limit.
+ran 10 Lambda functions at once when this was decided (raised to 1,000 on 2026-12-29).
 
 ## Decision
 
@@ -44,7 +44,7 @@ runs 10 Lambda functions at once until AWS raises the limit.
 | AWS-generated API address | Changes if the API is recreated, and every redirect address with it |
 | Containers on ECS Fargate or App Runner | Cost while idle |
 | Publish jobs on threads in the API function | Lambda stops between requests; builds take about 4 minutes |
-| Lambda's asynchronous invoke instead of SQS | No way to limit how many workers run, with 10 executions to share |
+| Lambda's asynchronous invoke instead of SQS | No way to limit how many workers run |
 | Open sign-up | Throwaway accounts could spend the platform's monthly model budget |
 | Re-running test cases every day | Costs money and repeats writes |
 
@@ -59,8 +59,8 @@ runs 10 Lambda functions at once until AWS raises the limit.
 - The first request after idle takes about 6 seconds (F132).
 - Closing a connection does not stop a hosted run (F125); the time limit and the budgets
   bound it.
-- More than 10 executions at once get 500, and agents, tool hooks and sign-in triggers
-  share that pool (F135).
+- Executions over the account's concurrency limit get 500, and agents, tool hooks and
+  sign-in triggers share that limit. It was 10 at deployment (F135) and is now 1,000.
 - Removing an address from the invite list alone does not remove access (F130).
 - Linking a Google account with a different address needs that address invited too.
 - An interrupted local evaluation now fails as well, instead of running again.

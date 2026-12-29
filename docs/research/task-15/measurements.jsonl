@@ -431,3 +431,4 @@
 {"at": "2026-12-29T10:13:44.664243+00:00", "kind": "hosted_step", "step": "delete a connector", "ok": true, "seconds": 1.2}
 {"at": "2026-12-29T10:13:58.645978+00:00", "kind": "hosted_rows", "removed": 46}
 {"at": "2026-12-29T10:13:58.645978+00:00", "kind": "hosted_step", "step": "remove the test user's rows", "ok": true, "seconds": 13.8}
+{"at": "2026-12-29T16:08:52.268243+00:00", "kind": "hosted_rate_limit_after_increase", "concurrency_limit": 1000, "sent": 120, "by_status": {"200": 97, "429": 23}}

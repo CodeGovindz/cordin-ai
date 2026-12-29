@@ -65,7 +65,7 @@ The hosted address (ADR-0017):
 | S | A removed person still gets in | `invite.py remove` disables the account, signs it out and revokes their keys; a browser session ends at its next refresh, within 15 minutes | F130 |
 | T | Around the custom address | The REST API's own address is disabled; TLS 1.2 | `test_the_only_way_in_is_the_rate_limited_custom_address` |
 | I | API docs or the paid deep check exposed | Off in `prod` | F133 |
-| D | Request floods | 10 a second, burst 20, for the whole API. **Remaining:** not per caller, and 10 executions at once is the account's limit | F128, F135 |
+| D | Request floods | 10 a second, burst 20, for the whole API. **Remaining:** not per caller | F128, F135 |
 | E | The public function creates roles or agents | Its role has no IAM write and no harness create; only the worker's does | `test_the_api_cannot_create_roles_or_harnesses` |
 | T | A test case that writes is run twice | An interrupted evaluation fails instead of running again | `test_interrupted_test_cases_are_never_run_again` |
 
@@ -194,7 +194,7 @@ Evaluation gate:
 | Risk | Impact | Today | Owner |
 |---|---|---|---|
 | Run locally, the backend's role is assumed with an administrator's sign-in kept on the same machine | A compromised backend process could read it | Local runs only; the hosted functions have their own roles; command APIs denied to all | Accepted |
-| One caller can use up the API's request rate or the account's 10 executions | Others get 429 or 500 | Rate limit; per-user run limits; concurrency increase with AWS | Open |
+| One caller can use up the API's request rate | Others get 429 | Rate limit; per-user run limits; the account runs 1,000 executions at once | Open |
 | No web application firewall | Junk requests are billed up to the rate limit | Rate limit; WAF costs more than the budget allows | Accepted |
 | Closing a connection does not stop a hosted run | A run goes on spending until its time limit | 14-minute limit, budgets and reservations | Accepted |
 | Task 8 F31: revoked tokens live up to 15 minutes at the harness | A copied token outlives sign-out | Tokens never leave the backend | Accepted |

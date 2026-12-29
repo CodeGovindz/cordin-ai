@@ -162,6 +162,9 @@ answers, 47 429s and 33 500s; the function was throttled 33 times in the same mi
 second burst got 5 500s. The account runs 10 functions at once (an increase to 1,000 is
 with AWS), and a streaming run holds one until it ends.
 
+Later the same day AWS raised the limit to 1,000. The same burst got 97 answers, 23 429s
+and no 500.
+
 **F136. Browser sign-in works.** The owner signed in with Google at the hosted address with
 an account made before the invite check. The trigger did not run.
 
