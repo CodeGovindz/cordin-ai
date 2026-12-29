@@ -149,6 +149,16 @@ Conversations and long-term memory:
 | I | Data outlives a member's deletion | Clearing memory and deleting an agent remove facts and raw exchanges | F104; `test_every_event_of_an_actor_is_deleted` |
 | D | Long histories run up cost | 20 exchanges or 40 KB sent; input reserved against the budget | `test_conversations.py` |
 
+Run history (ADR-0018):
+
+| STRIDE | Threat | Control | Evidence |
+|---|---|---|---|
+| I | Another member or an owner reads what someone asked | Only the person who ran it; owners read API key runs; others get 403 whether or not text was kept | `test_only_the_person_who_ran_it_reads_the_text`; `test_a_private_run_says_the_same_whether_or_not_text_was_kept` |
+| I | Another workspace reads a run | Keys built from the caller's workspace | `test_cross_tenant.py` |
+| I | Text is stored without anyone choosing it | Off unless the agent sets `record_runs` | `test_nothing_is_kept_unless_the_agent_records_runs` |
+| I | Text outlives its conversation or agent | Deleted with either; 30-day expiry checked on read | F137; `test_the_text_is_not_read_after_thirty_days` |
+| D | Huge outputs fill the table or fail writes | Cut to limits that fit one item | `test_the_largest_text_fits_in_one_item` |
+
 Evaluation gate:
 
 | STRIDE | Threat | Control | Evidence |
@@ -192,7 +202,8 @@ Evaluation gate:
 | A listed web host receives data in a URL's path or query | Data the agent holds can leave to that host | Owners choose the hosts; exact names only | Accepted |
 | Anyone who can run an agent can get any text in its knowledge connectors | No per-document permissions | Owners choose which agents get which connector | Accepted |
 | A test case calls a write operation for real | Data changes in a team's system at publish | Builders write the cases; documented | Accepted |
-| A removed member's conversations stay until they expire | Data kept up to 30 days | The member can no longer reach them; long-term memory is deleted at removal | Accepted |
+| A removed member's conversations and run text stay until they expire | Data kept up to 30 days | The member can no longer reach them; long-term memory is deleted at removal | Accepted |
+| Recorded tool results can hold private data, such as a member's GitHub | Kept 30 days in the table | Off by default; readable only by that member | Accepted |
 | Page text read by a web connector carries instructions to the model | The agent may misuse its other tools | Cedar limits tools to the version's list; kill switch; test cases can require `tools_not_called` | Accepted |
 | R2a F3: a token holder gets a root shell and the agent role | Per-agent blast radius | Per-agent least-privilege roles under a boundary | Accepted by design |
 | DNS rebinding after the connector check | The gateway may call a changed address | Re-resolved at every publish; public and AWS addresses only | Accepted |

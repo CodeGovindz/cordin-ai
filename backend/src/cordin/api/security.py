@@ -154,6 +154,8 @@ AgentWriter = Annotated[str, Depends(_tenant(Permission.AGENT_WRITE))]
 RunReader = Annotated[str, Depends(_tenant(Permission.RUN_READ))]
 # Runs are charged to the user who starts them as well as the workspace (ADR-0006).
 AgentTester = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.AGENT_TEST))]
+# Who is asking and in what role, for what one may read of a run (ADR-0018).
+RunViewer = Annotated[WorkspaceAccess, Depends(header_workspace(Permission.RUN_READ))]
 
 
 # ---------------------------------------------------------------------- invoke (Task 7b)

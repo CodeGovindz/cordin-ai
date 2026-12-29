@@ -67,6 +67,7 @@ from cordin.repositories.connectors import ConnectorRepository
 from cordin.repositories.conversations import ConversationRepository
 from cordin.repositories.documents import DocumentRepository
 from cordin.repositories.lifecycle import LifecycleRepository
+from cordin.repositories.run_texts import RunTextRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.usage import UsageRepository
@@ -205,7 +206,12 @@ def create_app(
             memory_id=settings.memory_id,
         )
     conversations = ConversationRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
-    app.state.conversations = ConversationService(app.state.agent_repository, conversations, memory)
+    app.state.run_texts = RunTextRepository(
+        dynamodb, settings.dynamodb_table, clock=app.state.clock
+    )
+    app.state.conversations = ConversationService(
+        app.state.agent_repository, conversations, memory, app.state.run_texts
+    )
     app.state.publishing = PublishingService(
         app.state.agent_repository,
         app.state.lifecycle,
@@ -213,6 +219,7 @@ def create_app(
         builder or LocalBuilder(),
         app.state.tool_pinner,
         memory=memory,
+        texts=app.state.run_texts,
     )
     if settings.job_queue_url is not None:
         # Hosted: a worker function runs the jobs (ADR-0017).
@@ -240,6 +247,7 @@ def create_app(
         memory=memory,
         run_cap_seconds=settings.run_cap_seconds,
         reply_cap_seconds=settings.reply_cap_seconds,
+        texts=app.state.run_texts,
     )
     # Test cases run through the run service (Task 14).
     app.state.publishing.evaluator = CaseRunner(

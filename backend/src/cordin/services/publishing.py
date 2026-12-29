@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol
 
+from botocore.exceptions import BotoCoreError, ClientError
+
 from cordin.core.errors import ConflictError, ForbiddenError
 from cordin.domain.builtins import BuiltinTool
 from cordin.domain.drift import DriftFinding
@@ -52,6 +54,7 @@ from cordin.repositories.lifecycle import (
     LifecycleChangedError,
     LifecycleRepository,
 )
+from cordin.repositories.run_texts import RunTextRepository
 from cordin.repositories.workspaces import WorkspaceNotFoundError, WorkspaceRepository
 
 if TYPE_CHECKING:
@@ -302,7 +305,9 @@ class PublishingService:
         builder: Builder,
         tools: "ToolPinner | None" = None,
         memory: AgentMemory | None = None,
+        texts: RunTextRepository | None = None,
     ) -> None:
+        self._texts = texts
         self._agents = agents
         self._lifecycle = lifecycle
         self._workspaces = workspaces
@@ -460,6 +465,12 @@ class PublishingService:
         cleanup = self._lifecycle.delete_agent(
             tenant_id, agent.id, actor=actor, published=published
         )
+        if self._texts is not None:
+            try:
+                self._texts.delete_agent(tenant_id, agent.id)
+            except (BotoCoreError, ClientError):
+                # The agent is gone already; what is left expires in 30 days.
+                logger.exception("failed to delete run texts", extra={"agent_id": agent.id})
         if cleanup is not None:
             self.runner.submit(cleanup)
 

@@ -107,6 +107,8 @@ class AgentSpec(BaseModel):
     # Long-term memory (Task 13, ADR-0014): facts from a member's earlier conversations
     # with this agent, used in published runs only.
     memory: bool = False
+    # Keep each run's message, answer and tool calls for 30 days (Task 16, ADR-0018).
+    record_runs: bool = False
 
     @field_validator("builtin_tools")
     @classmethod
@@ -117,13 +119,15 @@ class AgentSpec(BaseModel):
 
     @model_serializer(mode="wrap")
     def _without_empty_builtins(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """Leave `builtin_tools` and `memory` out when unset, so earlier specs keep their
-        hashes (`spec_hash`) and their responses."""
+        """Leave `builtin_tools`, `memory` and `record_runs` out when unset, so earlier
+        specs keep their hashes (`spec_hash`)."""
         data: dict[str, Any] = handler(self)
         if not data.get("builtin_tools"):
             data.pop("builtin_tools", None)
         if not data.get("memory"):
             data.pop("memory", None)
+        if not data.get("record_runs"):
+            data.pop("record_runs", None)
         return data
 
     @field_validator("tools")

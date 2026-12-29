@@ -63,6 +63,7 @@ speaks in product terms (agents, versions, deployments, connectors), not in AWS 
 | **Tool permissions** | Exact tool selectors per version, plus a Cedar policy per version on the gateway (default deny) |
 | **Evaluation gate** | Test cases run against each new version before it can go live; a failure holds it until an owner overrides with an audited reason. AgentCore Evaluations adds quality scores, and each deployment has one report ([findings](docs/research/task-14/findings-14.md)) |
 | **Drift detection** | Compares what AWS runs with each deployment's manifest; out-of-band changes block publishing |
+| **Run history** | An agent's runs, newest first; for agents that record them, the message, answer and tool calls for 30 days, readable only by the person who ran it ([ADR-0018](docs/adr/0018-run-history.md)) |
 | **Budgets** | Estimated spend per platform, user, workspace and API key; reserve-then-settle; active-run and rate limits |
 | **Audit** | Every governance change is written in the same transaction as the change; owners read the log |
 | **Multi-tenancy** | Workspaces with owner / builder / viewer roles and invites; a cross-tenant security suite covers every `/v1` route |
@@ -94,7 +95,7 @@ flowchart LR
 - **Each published agent has its own least-privilege IAM role**, created inside a
   permissions boundary.
 - **Every decision is recorded** with its alternatives, evidence and acceptance test.
-  [ADR-0001](docs/adr) to ADR-0017 cover the stack, versioning, identity, gateways,
+  [ADR-0001](docs/adr) to ADR-0018 cover the stack, versioning, identity, gateways,
   governance, budgets, API keys, the runner, publishing and hosting.
 
 ## Security by design
@@ -179,7 +180,7 @@ from [AWS access](docs/runbooks/task-02-aws-access.md) to
 | Workspaces | `/v1/workspaces`, members, invites, settings, budget, usage, audit |
 | Agents | `/v1/agents` (CRUD), `POST /v1/agents/{id}/test-chat` |
 | Publishing | `/v1/agents/{id}/versions`, `/test-cases`, `/deployments`, `approve`, `reject`, `override`, `report`, `rollback`, `drift` |
-| Running | `POST /v1/agents/{id}/invoke` (JSON or SSE), `GET /v1/runs/{id}` |
+| Running | `POST /v1/agents/{id}/invoke` (JSON or SSE), `GET /v1/agents/{id}/runs`, `GET /v1/runs/{id}`, `/transcript` |
 | Conversations | `/v1/agents/{id}/conversations`, `/v1/agents/{id}/memory` |
 | Access | `/v1/workspaces/{ws}/api-keys` |
 | Tools | `/v1/workspaces/{ws}/connectors` (revisions, key, documents), `/v1/workspaces/{ws}/catalog` |

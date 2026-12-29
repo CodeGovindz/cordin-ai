@@ -1,5 +1,13 @@
-"""Tenant-scoped storage for run records (PK = TENANT#<tenant>, SK = RUN#<run_id>)."""
+"""Tenant-scoped storage for run records (PK = TENANT#<tenant>, SK = RUN#<run_id>).
 
+Each run also has a row in its agent's list (PK = TENANT#<tenant>#RUNS#<agent>), written
+with it and holding only the run's ID.
+"""
+
+import base64
+import binascii
+import re
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
@@ -7,13 +15,45 @@ from botocore.exceptions import ClientError
 
 from cordin.core.errors import ConflictError, NotFoundError
 from cordin.domain.runs import RUN_RETENTION, Run, RunStatus
-from cordin.repositories.table import PK, SK, TTL_ATTRIBUTE, run_sk, tenant_pk
+from cordin.repositories.agents import InvalidCursorError
+from cordin.repositories.table import (
+    PK,
+    SK,
+    TTL_ATTRIBUTE,
+    run_sk,
+    runs_by_agent_pk,
+    runs_by_agent_sk,
+    tenant_pk,
+)
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
     from mypy_boto3_dynamodb.type_defs import AttributeValueTypeDef
 
 _OPTIONAL_STR: Final = ("stop_reason", "error_code", "started_by", "deployment_id")
+_LISTED_RE: Final = re.compile(r"^[0-9T:.+-]{19,40}#run_[0-9a-f]{32}$")
+
+
+@dataclass(frozen=True, slots=True)
+class RunPage:
+    items: list[Run]
+    next_cursor: str | None
+
+
+def _encode_cursor(sort_key: str) -> str:
+    return base64.urlsafe_b64encode(sort_key.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> str:
+    """The sort key inside a cursor. The partition is never taken from the client."""
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        sort_key = base64.urlsafe_b64decode(padded).decode()
+    except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
+        raise InvalidCursorError from exc
+    if not _LISTED_RE.fullmatch(sort_key):
+        raise InvalidCursorError
+    return sort_key
 
 
 class RunNotFoundError(NotFoundError):
@@ -59,9 +99,54 @@ class RunRepository:
             item["deployment_id"] = {"S": run.deployment_id}
         if run.version is not None:
             item["version"] = {"N": str(run.version)}
-        self._client.put_item(
-            TableName=self._table, Item=item, ConditionExpression="attribute_not_exists(PK)"
+        listed: dict[str, AttributeValueTypeDef] = {
+            PK: {"S": runs_by_agent_pk(run.tenant_id, run.agent_id)},
+            SK: {"S": runs_by_agent_sk(run.started_at.isoformat(), run.id)},
+            "entity": {"S": "run_listing"},
+            "run_id": {"S": run.id},
+            TTL_ATTRIBUTE: item[TTL_ATTRIBUTE],
+        }
+        self._client.transact_write_items(
+            TransactItems=[
+                {
+                    "Put": {
+                        "TableName": self._table,
+                        "Item": item,
+                        "ConditionExpression": "attribute_not_exists(PK)",
+                    }
+                },
+                {"Put": {"TableName": self._table, "Item": listed}},
+            ]
         )
+
+    def list_for_agent(
+        self, tenant_id: str, agent_id: str, *, limit: int, cursor: str | None = None
+    ) -> RunPage:
+        """Newest first."""
+        partition = runs_by_agent_pk(tenant_id, agent_id)
+        params: dict[str, Any] = {
+            "TableName": self._table,
+            "KeyConditionExpression": "#pk = :pk",
+            "ExpressionAttributeNames": {"#pk": PK},
+            "ExpressionAttributeValues": {":pk": {"S": partition}},
+            "ScanIndexForward": False,
+            "Limit": limit,
+            "ConsistentRead": True,
+        }
+        if cursor is not None:
+            params["ExclusiveStartKey"] = {
+                PK: {"S": partition},
+                SK: {"S": _decode_cursor(cursor)},
+            }
+        response = self._client.query(**params)
+        runs: list[Run] = []
+        for listed in response.get("Items", []):
+            try:
+                runs.append(self.get(tenant_id, listed["run_id"]["S"]))
+            except RunNotFoundError:
+                continue  # expired between the two reads
+        last = response.get("LastEvaluatedKey")
+        return RunPage(runs, _encode_cursor(last[SK]["S"]) if last else None)
 
     def finish(
         self,

@@ -9,6 +9,7 @@ from cordin.domain.conversations import Conversation, Exchange
 from cordin.integrations.agentcore_memory import Fact, MemoryUnavailableError, actor_id
 from cordin.repositories.agents import AgentRepository
 from cordin.repositories.conversations import ConversationRepository
+from cordin.repositories.run_texts import RunTextRepository
 
 
 class MemoryNotConfiguredError(ServiceBusyError):
@@ -51,10 +52,12 @@ class ConversationService:
         agents: AgentRepository,
         conversations: ConversationRepository,
         memory: MemoryRecords | None,
+        texts: RunTextRepository | None = None,
     ) -> None:
         self._agents = agents
         self._conversations = conversations
         self._memory = memory
+        self._texts = texts
 
     def create(self, tenant_id: str, principal: str, agent_id: str) -> Conversation:
         self._agents.get(tenant_id, agent_id)  # 404 for an unknown agent
@@ -74,7 +77,13 @@ class ConversationService:
     def delete(self, tenant_id: str, principal: str, agent_id: str, conversation_id: str) -> None:
         self._agents.get(tenant_id, agent_id)
         self._conversations.get(tenant_id, principal, agent_id, conversation_id)
+        if self._texts is not None:
+            # First: if this fails, the conversation is still there to delete again.
+            self._texts.delete_conversation(tenant_id, agent_id, conversation_id)
         self._conversations.delete(tenant_id, principal, conversation_id)
+        if self._texts is not None:
+            # Again: a run that finished in between wrote its text after the first pass.
+            self._texts.delete_conversation(tenant_id, agent_id, conversation_id)
 
     # ------------------------------------------------------------------ long-term memory
 

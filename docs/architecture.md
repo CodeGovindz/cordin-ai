@@ -103,6 +103,7 @@ flowchart TB
 | Users never hold a harness-accepted token; no command/shell path in the backend; the backend's own identity is denied both command APIs; per-agent least-privilege execution roles | **Validated** (R2a F3; Task 10d F62, F63: `cordin-dev-backend-denies`). Harness tokens are pool-wide, not per workspace: the largest remaining risk (F64) | Task 5, Task 8, Task 10d, Task 15 |
 | Only per-user agents take a token, and require their workspace's claim; every other harness takes only AWS sign-in; the backend runs under its own role (ADR-0016) | **Validated** (offline; live, Task 15 F115-F121) | Task 15 |
 | Hosted on Lambda: the API behind a streaming REST API, a worker fed by a queue, separate roles, sign-up by invitation (ADR-0017) | **Validated** (offline; live, Task 15 F131-F136) | Task 15 |
+| Run history: text kept only for agents that record runs, readable by the person who ran it, 30 days (ADR-0018) | **Validated** (offline; live, Task 16 F137) | Task 16 |
 | User identity propagates from Harness to a JWT-inbound Gateway (riskiest) | **Validated** via Cognito token exchange, `TOKEN_EXCHANGE` outbound auth (R2b F9); AUTHORIZATION_CODE is unsupported for harness to Gateway (F8) | R2b browser test |
 | User logins request the `cordin-gateway/invoke` scope; tool-load failures end the run (R2b F11) | Accepted design, required | Task 5, Task 8 |
 | Gateway `allowedClients` = exchange client + Consent Portal client, no audience check; tokens the backend holds for users are rejected | **Validated** (R2b F14) | R2b hardening test |

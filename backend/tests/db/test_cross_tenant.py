@@ -212,6 +212,8 @@ ATTACKS: dict[tuple[str, str], Attack] = {
         "POST", "/v1/agents/{agent}/test-chat", json={"message": "x"}
     ),
     ("GET", "/v1/runs/{run_id}"): both_ways("GET", "/v1/runs/{run}"),
+    ("GET", "/v1/runs/{run_id}/transcript"): both_ways("GET", "/v1/runs/{run}/transcript"),
+    ("GET", "/v1/agents/{agent_id}/runs"): both_ways("GET", "/v1/agents/{agent}/runs"),
     ("GET", "/v1/workspaces/{workspace_id}"): via_path("GET", "/v1/workspaces/{ws}"),
     ("GET", "/v1/workspaces/{workspace_id}/members"): via_path(
         "GET", "/v1/workspaces/{ws}/members"

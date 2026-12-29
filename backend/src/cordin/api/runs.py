@@ -6,23 +6,34 @@ clients can use either EventSource listeners or a single JSON parser.
 
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 import anyio
-from fastapi import APIRouter, Header, Path, Request, Response
+from fastapi import APIRouter, Header, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from cordin.api.agents import AgentId
-from cordin.api.security import AgentInvoker, AgentTester, Invoker, RunReader, auth_service
-from cordin.core.errors import ErrorResponse
+from cordin.api.security import (
+    AgentInvoker,
+    AgentTester,
+    Invoker,
+    RunReader,
+    RunViewer,
+    WorkspaceAccess,
+    auth_service,
+)
+from cordin.core.errors import ErrorResponse, ForbiddenError, NotFoundError
 from cordin.core.sse import keep_alive
 from cordin.domain.conversations import CONVERSATION_ID_PATTERN
+from cordin.domain.history import ToolUse
 from cordin.domain.lifecycle import DEPLOYMENT_ID_PATTERN
 from cordin.domain.runs import RUN_ID_PATTERN, Run, RunKind, RunStatus, StopReason
+from cordin.domain.workspaces import Role
 from cordin.repositories.agents import AgentNotFoundError
-from cordin.repositories.runs import RunRepository
+from cordin.repositories.run_texts import RunTextRepository
+from cordin.repositories.runs import RunPage, RunRepository
 from cordin.runners.events import ConsentRequired, RunError, RunEvent, TextDelta
 from cordin.services.runs import PreparedRun, RunService, TokenProvider
 
@@ -151,6 +162,93 @@ def _token_provider(request: Request, invoker: Invoker) -> TokenProvider | None:
         return None
     auth = auth_service(request)
     return lambda: auth.workspace_access_token(session, invoker.workspace_id)
+
+
+class RunList(BaseModel):
+    items: list[RunResponse]
+    next_cursor: str | None = Field(description="Pass as `cursor` for the next page.")
+
+
+class RunTranscript(BaseModel):
+    run_id: str
+    conversation_id: str | None
+    message: str
+    answer: str
+    tools: list[ToolUse] = Field(description="Tool calls in order, with shortened text")
+    tool_calls_left_out: int
+    answer_cut: bool = Field(description="True if only the start of the answer was kept")
+    kept_until: datetime
+
+
+class RunTextPrivateError(ForbiddenError):
+    code = "run_text_private"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Only the person who ran this can read what it said. Owners can read runs made "
+            "with API keys."
+        )
+
+
+class RunTextNotFoundError(NotFoundError):
+    code = "run_text_not_found"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "No text is kept for this run: the agent did not record runs, or 30 days passed."
+        )
+
+
+def _may_read_text(run: Run, access: WorkspaceAccess) -> bool:
+    if run.started_by == access.session.user_sub:
+        return True
+    by_key = (run.started_by or "").startswith("apikey:")
+    return by_key and access.role is Role.OWNER
+
+
+@router.get("/v1/agents/{agent_id}/runs", responses=_errors)
+async def list_runs(
+    agent_id: AgentId,
+    tenant: RunReader,
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+) -> RunList:
+    """The agent's runs of the last 90 days, newest first, without their text."""
+
+    def read() -> RunPage:
+        request.app.state.agent_repository.get(tenant, agent_id)  # 404 for an unknown agent
+        return _runs(request).list_for_agent(tenant, agent_id, limit=limit, cursor=cursor)
+
+    page = await anyio.to_thread.run_sync(read)
+    return RunList(items=[RunResponse.of(r) for r in page.items], next_cursor=page.next_cursor)
+
+
+@router.get("/v1/runs/{run_id}/transcript", responses=_errors)
+async def get_run_transcript(
+    run_id: Annotated[str, Path(pattern=RUN_ID_PATTERN)],
+    access: RunViewer,
+    request: Request,
+) -> RunTranscript:
+    """What the run was asked, what it answered and which tools it called."""
+
+    def read() -> RunTranscript:
+        run = _runs(request).get(access.workspace_id, run_id)
+        # Before looking: others learn nothing about what is or is not kept.
+        if not _may_read_text(run, access):
+            raise RunTextPrivateError()
+        texts: RunTextRepository = request.app.state.run_texts
+        found = texts.get(access.workspace_id, run.agent_id, run.id)
+        if found is None:
+            raise RunTextNotFoundError()
+        text, until = found
+        return RunTranscript(
+            run_id=run.id,
+            **text.model_dump(),
+            kept_until=datetime.fromtimestamp(until, tz=UTC),
+        )
+
+    return await anyio.to_thread.run_sync(read)
 
 
 def _event_stream(

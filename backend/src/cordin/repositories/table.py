@@ -34,6 +34,8 @@
 | Test cases             | TENANT#<ws>#AGENT#<agent> | CASES |
 | Evaluation             | TENANT#<ws>#AGENT#<agent> | EVAL#<deployment_id> |
 | Deployment run counts  | TENANT#<ws>#AGENT#<agent> | STATS#<deployment_id> |
+| Run, listed by agent   | TENANT#<ws>#RUNS#<agent>    | <ISO start time>#<run_id> |
+| Run's text (30 days)   | TENANT#<ws>#RUNTEXT#<agent> | RUN#<run_id> |
 | Conversation           | TENANT#<ws>#CHATS#<principal> | CHAT#<conversation_id> |
 | Its exchanges          | TENANT#<ws>#CHAT#<conversation_id> | TRANSCRIPT |
 | Catalog connector on   | TENANT#<ws>             | CATALOG#<catalog_id> |
@@ -156,6 +158,18 @@ def evaluation_sk(deployment_id: str) -> str:
 
 def stats_sk(deployment_id: str) -> str:
     return f"{STATS_SK_PREFIX}{deployment_id}"
+
+
+def runs_by_agent_pk(workspace_id: str, agent_id: str) -> str:
+    return f"TENANT#{workspace_id}#RUNS#{agent_id}"
+
+
+def runs_by_agent_sk(started_at: str, run_id: str) -> str:
+    return f"{started_at}#{run_id}"
+
+
+def run_text_pk(workspace_id: str, agent_id: str) -> str:
+    return f"TENANT#{workspace_id}#RUNTEXT#{agent_id}"
 
 
 CHAT_SK_PREFIX: Final = "CHAT#"

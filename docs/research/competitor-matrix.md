@@ -24,7 +24,7 @@ approvals, credentials, multi-tenancy and run history.
 | Rollback | One step back, or publish any older version again | Skill restore; deployment rollback | Restore from publish history | Redeploy through pipelines; CLI restore (preview) |
 | Approval before going live | Optional, by another owner | Deployment review (private beta) | Workflow reviews (Enterprise, preview) | Pipeline approvals; catalogue approval |
 | End user's own account for tools | GitHub only | Yes, OAuth 2.0 | Enterprise, preview | Yes, on some channels |
-| Run content kept | No transcripts in the run record | 90 days | Sessions; retention not stated | 28 days in Monitor |
+| Run content kept | 30 days, if the agent records runs | 90 days | Sessions; retention not stated | 28 days in Monitor |
 
 ## 1. Publishing
 
@@ -133,9 +133,10 @@ Approving an agent's actions while it runs is a different feature and is not com
 ## 6. Run history and audit
 
 - **Cordin.** A run records who, which version, status, tokens, estimated cost and why it
-  stopped, for 90 days. It does not keep the messages or tool calls; conversations are kept
-  30 days for their owner. Governance changes go to an audit log, written in the same
-  transaction, kept 400 days. No export or log streaming.
+  stopped, for 90 days. An agent that records runs also keeps the message, answer and
+  shortened tool calls for 30 days, readable only by the person who ran it. Governance
+  changes go to an audit log, written in the same transaction, kept 400 days. No export or
+  log streaming.
 - **Workato.** [Conversations](https://docs.workato.com/en/agentic/agent-studio/conversations.md)
   show each action's inputs and outputs;
   [content is purged after 90 days](https://docs.workato.com/en/agentic/agent-studio/data.md).
@@ -157,7 +158,7 @@ Approving an agent's actions while it runs is a different feature and is not com
 ## What this means for Cordin
 
 **Behind all three:** no web UI or visual builder, no chat channels, very few connectors, one
-per-user connector, no environments, and no transcripts or tool-call history.
+per-user connector, no environments, and no export or log streaming of run history.
 
 **Where it holds up:** a test gate, approval by a second owner and rollback are parts of one
 publish flow (the gate needs test cases; the approval is a setting). In the pages read, the
@@ -165,5 +166,4 @@ others offer parts of this on higher plans, in preview, or through tools you ass
 That is a statement about documentation read on one day, not a test of their products. It
 also leaves out what they do far better, such as connectors and channels.
 
-**Gaps worth closing first,** because a user would feel them: a per-run history with tool
-calls, then a second per-user connector.
+**Gap worth closing first,** because a user would feel it: a second per-user connector.

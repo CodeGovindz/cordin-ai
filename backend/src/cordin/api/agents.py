@@ -17,6 +17,7 @@ from cordin.api.deps import Agents
 from cordin.api.security import AgentReader, AgentWriter, WorkspaceAccess, header_workspace
 from cordin.core.errors import AppError, ErrorResponse, PreconditionRequiredError
 from cordin.domain.agents import AGENT_ID_PATTERN, Agent, AgentLimits, AgentSpec, ToolRef
+from cordin.domain.builtins import BuiltinTool
 from cordin.domain.models import ModelRef
 from cordin.domain.workspaces import Permission
 from cordin.services.publishing import PublishingService
@@ -37,6 +38,11 @@ class AgentResponse(BaseModel):
     model: ModelRef
     limits: AgentLimits
     tools: list[ToolRef]
+    # Always shown: an update replaces the whole spec, so a setting left out here would be
+    # lost by a client that reads an agent and saves it back.
+    builtin_tools: list[BuiltinTool] = []
+    memory: bool = False
+    record_runs: bool = False
     revision: int
     created_at: datetime
     updated_at: datetime

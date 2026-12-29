@@ -51,8 +51,12 @@ from cordin.domain.runtime import (
 from cordin.domain.usage import LEASE_GRACE, Reservation, UsageLimits, month_of
 from cordin.integrations.agentcore_memory import actor_id
 from cordin.repositories.agents import AgentRepository
-from cordin.repositories.conversations import ConversationRepository
+from cordin.repositories.conversations import (
+    ConversationNotFoundError,
+    ConversationRepository,
+)
 from cordin.repositories.lifecycle import LifecycleRepository
+from cordin.repositories.run_texts import RunTextRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.usage import UsageRepository
 from cordin.runners.base import Runner, UsageMeter
@@ -66,6 +70,7 @@ from cordin.runners.events import (
     Usage,
 )
 from cordin.runners.harness import HarnessTarget
+from cordin.services.run_texts import RunTextCollector
 
 logger = logging.getLogger("cordin.services.runs")
 
@@ -218,6 +223,7 @@ class RunService:
         memory: Memory | None = None,
         run_cap_seconds: int | None = None,
         reply_cap_seconds: int | None = None,
+        texts: RunTextRepository | None = None,
     ) -> None:
         self._agents = agents
         self._lifecycle = lifecycle
@@ -232,6 +238,7 @@ class RunService:
         # Hosted only (ADR-0017): how long a run may take, streamed or in one reply.
         self._run_cap = run_cap_seconds
         self._reply_cap = reply_cap_seconds
+        self._texts = texts
 
     async def prepare_test_chat(
         self,
@@ -507,6 +514,9 @@ class RunService:
         knowledge_searches = 0  # each is charged its price (Task 12)
         said: list[str] = []  # the agent's answer, kept for the conversation
         memory_micro_usd = 0
+        collector = (
+            RunTextCollector() if prepared.spec.record_runs and self._texts is not None else None
+        )
         try:
             yield RunStarted(
                 run_id=run.id,
@@ -528,6 +538,8 @@ class RunService:
                 async for event in events:
                     if isinstance(event, TextDelta):
                         said.append(event.text)
+                    if collector is not None:
+                        collector.see(event)
                     if isinstance(event, ToolCall) and event.name == CODE_INTERPRETER_TOOL_NAME:
                         code_interpreter_calls += 1
                     if isinstance(event, ToolCall) and event.name in prepared.knowledge_tools:
@@ -584,6 +596,9 @@ class RunService:
             with anyio.CancelScope(shield=True):
                 await self._remember(prepared, message, answer if keep else None)
                 await self._finish(prepared, outcome)
+                # Last: history must never stand in the way of settling the run.
+                if collector is not None:
+                    await self._keep_text(prepared, collector, message, answer)
 
     async def _remember(self, prepared: PreparedRun, message: str, answer: str | None) -> None:
         """Keep a finished exchange in its conversation and in long-term memory; a run
@@ -608,6 +623,34 @@ class RunService:
             await anyio.to_thread.run_sync(keep)
         except Exception:
             logger.exception("failed to keep the exchange", extra={"run_id": run.id})
+
+    async def _keep_text(
+        self, prepared: PreparedRun, collector: RunTextCollector, message: str, answer: str
+    ) -> None:
+        """Failed and cancelled runs are kept too: they are the ones worth reading. A
+        conversation deleted meanwhile takes this run's text with it."""
+        run = prepared.run
+
+        def keep() -> None:
+            if self._texts is None:
+                return
+            if prepared.conversation_id is not None:
+                try:
+                    self._chats().get(
+                        run.tenant_id,
+                        run.started_by or "",
+                        run.agent_id,
+                        prepared.conversation_id,
+                    )
+                except ConversationNotFoundError:
+                    return
+            text = collector.text(message, answer, prepared.conversation_id)
+            self._texts.put(run.tenant_id, run.agent_id, run.id, text, started=run.started_at)
+
+        try:
+            await anyio.to_thread.run_sync(keep)
+        except Exception:
+            logger.exception("failed to keep the run's text", extra={"run_id": run.id})
 
     async def _finish(self, prepared: PreparedRun, outcome: _Outcome) -> None:
         run = prepared.run
