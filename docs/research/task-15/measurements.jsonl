@@ -265,3 +265,63 @@
 {"at": "2026-12-28T16:07:50.436128+00:00", "kind": "member_token_other_workspace", "answered": false, "error": "500"}
 {"at": "2026-12-28T16:07:51.568245+00:00", "kind": "member_token_without_claim", "answered": false, "error": "500"}
 {"at": "2026-12-28T16:07:58.471137+00:00", "kind": "member_token_this_workspace", "answered": true, "error": null}
+{"at": "2026-12-29T06:13:24.387228+00:00", "kind": "hosting_package", "unzipped_mb": 95.8, "zipped_mb": 39.4}
+{"at": "2026-12-29T06:14:30.026335+00:00", "kind": "hosting_cold_start", "status": 502, "seconds": 4.28, "import_seconds": null}
+{"at": "2026-12-29T06:15:09.073252+00:00", "kind": "hosting_left_over", "apis": 0, "functions": 0}
+{"at": "2026-12-29T06:15:56.603381+00:00", "kind": "hosting_package", "unzipped_mb": 95.8, "zipped_mb": 39.4}
+{"at": "2026-12-29T06:17:05.021278+00:00", "kind": "hosting_cold_start", "status": 502, "seconds": 4.22, "import_seconds": null}
+{"at": "2026-12-29T06:18:17.171355+00:00", "kind": "hosting_left_over", "apis": 0, "functions": 0}
+{"at": "2026-12-29T06:19:29.865225+00:00", "kind": "hosting_package", "unzipped_mb": 95.8, "zipped_mb": 39.4}
+{"at": "2026-12-29T06:20:33.155837+00:00", "kind": "hosting_cold_start", "status": 200, "seconds": 6.39, "import_seconds": 4.19}
+{"at": "2026-12-29T06:20:33.944098+00:00", "kind": "hosting_without_token", "status": 404}
+{"at": "2026-12-29T06:20:44.733670+00:00", "kind": "hosting_stream", "status": 200, "arrivals": [0.8, 2.8, 4.8, 6.8, 8.8, 10.8], "events": 6, "ended": "complete", "seconds": 10.8}
+{"at": "2026-12-29T06:20:45.598692+00:00", "kind": "hosting_cookies", "status": 303, "location": "/health", "set_cookie_headers": 2, "cookie_names": ["__Host-one", "__Host-two"]}
+{"at": "2026-12-29T06:20:46.438892+00:00", "kind": "hosting_no_content", "status": 204, "bytes": 0}
+{"at": "2026-12-29T06:20:47.237469+00:00", "kind": "hosting_headers", "status": 201, "received": {"tags": ["a", "b c"], "authorization": "Bearer ck_not_a_real_key", "csrf": "csrf-value", "cookie": "__Host-one=first; __Host-two=second", "body": {"text": "\u0928\u092e\u0938\u094d\u0924\u0947 \u2713"}, "path": "/echo"}, "response_headers": {"content-security-policy": "default-src 'none'; frame-ancestors 'none'", "strict-transport-security": "max-age=31536000; includeSubDomains", "x-content-type-options": "nosniff", "cache-control": "no-store", "x-request-id": "e9694a1a24f3434a89544d749c93e2b1"}}
+{"at": "2026-12-29T06:20:51.009446+00:00", "kind": "hosting_upload", "case": "exactly_4_mib", "status": 200, "intact": true, "name": "a b.pdf", "code": null}
+{"at": "2026-12-29T06:20:54.562333+00:00", "kind": "hosting_upload", "case": "one_byte_more", "status": 502, "intact": false, "name": null, "code": null}
+{"at": "2026-12-29T06:20:57.362068+00:00", "kind": "hosting_disconnect_left", "after_events": 3}
+{"at": "2026-12-29T06:37:02.320093+00:00", "kind": "hosting_quiet", "case": "kept_alive", "status": 200, "arrivals": [6.0, 335.9], "events": 2, "ended": "complete", "seconds": 335.9}
+{"at": "2026-12-29T06:37:02.323883+00:00", "kind": "hosting_quiet", "case": "silent", "status": 200, "arrivals": [4.9], "events": 1, "ended": "ReadTimeout", "seconds": 964.9}
+{"at": "2026-12-29T06:37:52.519933+00:00", "kind": "hosting_stream_ended", "label": "paced", "sent": 6, "outcome": "completed"}
+{"at": "2026-12-29T06:37:52.521423+00:00", "kind": "hosting_stream_ended", "label": "leaver", "sent": 30, "outcome": "completed"}
+{"at": "2026-12-29T06:37:52.521423+00:00", "kind": "hosting_stream_ended", "label": "silent", "sent": 2, "outcome": "completed"}
+{"at": "2026-12-29T06:37:52.521423+00:00", "kind": "hosting_stream_ended", "label": "kept_alive", "sent": 2, "outcome": "completed"}
+{"at": "2026-12-29T06:37:52.521423+00:00", "kind": "hosting_lambda_reports", "requests": 11, "init_ms": ["4744.95", "3656.72", "4662.50"], "max_memory_mb": 188}
+{"at": "2026-12-29T06:39:03.579078+00:00", "kind": "hosting_throttle", "sent": 40, "by_status": {"200": 14, "429": 26}}
+{"at": "2026-12-29T06:39:42.922831+00:00", "kind": "hosting_left_over", "apis": 0, "functions": 0}
+{"at": "2026-12-29T06:40:53.719982+00:00", "kind": "hosting_package", "unzipped_mb": 95.8, "zipped_mb": 39.4}
+{"at": "2026-12-29T06:42:01.508491+00:00", "kind": "hosting_limit", "case": "body_under_256_kb", "status": 201, "answer": "{\"tags\":null,\"authorization\":null,\"csrf\":null,\"cookie\":null,\"body\":{\"a\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{"at": "2026-12-29T06:42:03.450599+00:00", "kind": "hosting_limit", "case": "body_over_256_kb", "status": 413, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 262144 bytes.\", \"request_id\": \"9e9fa"}
+{"at": "2026-12-29T06:42:07.473738+00:00", "kind": "hosting_limit", "case": "upload_one_byte_over", "status": 502, "answer": "{\"message\": \"Internal server error\"}"}
+{"at": "2026-12-29T06:43:18.670536+00:00", "kind": "hosting_left_over", "apis": 0, "functions": 0}
+{"at": "2026-12-29T06:47:27.328601+00:00", "kind": "hosting_package", "unzipped_mb": 95.8, "zipped_mb": 39.4}
+{"at": "2026-12-29T06:48:38.950029+00:00", "kind": "hosting_limit", "case": "body_under_256_kb", "status": 201, "answer": "{\"tags\":null,\"authorization\":null,\"csrf\":null,\"cookie\":null,\"body\":{\"a\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{"at": "2026-12-29T06:48:40.992245+00:00", "kind": "hosting_limit", "case": "body_over_256_kb", "status": 413, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 262144 bytes.\", \"request_id\": \"20685"}
+{"at": "2026-12-29T06:48:44.790716+00:00", "kind": "hosting_limit", "case": "upload_one_byte_over", "status": 413, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 4194304 bytes.\", \"request_id\": \"b7db"}
+{"at": "2026-12-29T06:48:48.576797+00:00", "kind": "hosting_limit", "case": "upload_5_mib", "status": 413, "answer": "{\"message\": \"Request Entity Too Large\"}"}
+{"at": "2026-12-29T06:48:53.194764+00:00", "kind": "hosting_limit", "case": "upload_11_mib", "status": 413, "answer": "HTTP content length exceeded 10485760 bytes."}
+{"at": "2026-12-29T06:50:04.230399+00:00", "kind": "hosting_left_over", "apis": 0, "functions": 0}
+{"at": "2026-12-29T06:51:20.955936+00:00", "kind": "hosting_package", "unzipped_mb": 95.8, "zipped_mb": 39.4}
+{"at": "2026-12-29T06:52:27.281930+00:00", "kind": "hosting_limit", "case": "body_under_256_kb", "status": 201, "answered_by_app": true, "answer": "{\"tags\":null,\"authorization\":null,\"csrf\":null,\"cookie\":null,\"body\":{\"a\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{"at": "2026-12-29T06:52:29.402846+00:00", "kind": "hosting_limit", "case": "body_over_256_kb", "status": 413, "answered_by_app": true, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 262144 bytes.\", \"request_id\": \"10607"}
+{"at": "2026-12-29T06:52:33.171109+00:00", "kind": "hosting_limit", "case": "upload_one_byte_over", "status": 413, "answered_by_app": true, "answer": "{\"error\": {\"code\": \"request_too_large\", \"message\": \"The request body is larger than 4194304 bytes.\", \"request_id\": \"86a7"}
+{"at": "2026-12-29T06:52:37.197575+00:00", "kind": "hosting_limit", "case": "upload_5_mib", "status": 413, "answered_by_app": false, "answer": "{\"message\": \"Request Entity Too Large\"}"}
+{"at": "2026-12-29T06:52:41.771518+00:00", "kind": "hosting_limit", "case": "upload_11_mib", "status": 413, "answered_by_app": false, "answer": "HTTP content length exceeded 10485760 bytes."}
+{"at": "2026-12-29T06:53:52.929875+00:00", "kind": "hosting_left_over", "apis": 0, "functions": 0}
+{"at": "2026-12-29T07:15:17.019537+00:00", "kind": "invite_password_sign_up", "case": "uninvited", "outcome": "UserLambdaValidationException: PreSignUp failed with error Sign-up is by invitation only.."}
+{"at": "2026-12-29T07:15:18.275669+00:00", "kind": "invite_password_sign_up", "case": "uninvited_naming_an_invited_google_email", "outcome": "UserLambdaValidationException: PreSignUp failed with error Sign-up is by invitation only.."}
+{"at": "2026-12-29T07:15:19.890288+00:00", "kind": "invite_password_sign_up", "case": "invited_without_an_email_attribute", "outcome": "accepted"}
+{"at": "2026-12-29T07:15:21.445688+00:00", "kind": "invite_admin_create_user", "outcome": "accepted"}
+{"at": "2026-12-29T07:15:30.221425+00:00", "kind": "invite_trigger_call", "source": "PreSignUp_SignUp", "provider": null, "attributes": ["email"], "allowed": false}
+{"at": "2026-12-29T07:15:30.221425+00:00", "kind": "invite_trigger_call", "source": "PreSignUp_SignUp", "provider": null, "attributes": ["custom:google_email", "email"], "allowed": false}
+{"at": "2026-12-29T07:15:30.221425+00:00", "kind": "invite_trigger_call", "source": "PreSignUp_SignUp", "provider": null, "attributes": ["email"], "allowed": true}
+{"at": "2026-12-29T07:15:30.221425+00:00", "kind": "invite_trigger_call", "source": "PreSignUp_AdminCreateUser", "provider": null, "attributes": ["email"], "allowed": true}
+{"at": "2026-12-29T07:15:31.281734+00:00", "kind": "invite_users_after_password_cases", "users": 2}
+{"at": "2026-12-29T07:16:24.864714+00:00", "kind": "invite_google_visit", "visit": 1, "refused": true, "error": "invalid_request", "error_description": "PreSignUp failed with error Sign-up is by invitation only.. ", "trigger_calls": 1, "google_users": 0}
+{"at": "2026-12-29T07:16:24.864714+00:00", "kind": "invite_trigger_call", "source": "PreSignUp_ExternalProvider", "provider": "google", "attributes": ["cognito:email_alias", "cognito:phone_number_alias", "custom:google_email"], "allowed": false}
+{"at": "2026-12-29T07:16:48.007109+00:00", "kind": "invite_google_visit", "visit": 2, "refused": false, "error": null, "error_description": null, "trigger_calls": 2, "google_users": 1}
+{"at": "2026-12-29T07:16:49.113430+00:00", "kind": "invite_google_user", "attributes": ["custom:google_email", "identities", "sub"]}
+{"at": "2026-12-29T07:16:56.842180+00:00", "kind": "invite_google_visit", "visit": 3, "refused": false, "error": null, "error_description": null, "trigger_calls": 2, "google_users": 1}
+{"at": "2026-12-29T07:16:56.842180+00:00", "kind": "invite_google_finished", "completed": true, "visits": 3}
+{"at": "2026-12-29T07:17:06.500336+00:00", "kind": "invite_left_over", "pools": 0}

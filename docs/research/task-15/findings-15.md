@@ -68,3 +68,66 @@ the sign-in token without a claim (500), and answered the right one.
   "Continue with Google" (the owner's report) on a linked account.
 - The trigger's own log (the read returned no events; the claims in the tokens are the
   evidence that it ran).
+
+# Task 15b findings: hosting on Lambda behind API Gateway
+
+Run 2026-12-29 in us-east-1 with `backend/spikes/t15b_hosting.py run` and `limits`. A
+temporary FastAPI app behind Cordin's own middleware ran on Lambda (arm64, 1024 MB) with the
+Lambda Web Adapter 1.1.0, behind a temporary regional REST API with response streaming. It
+was deleted afterwards. Raw results: [measurements.jsonl](measurements.jsonl).
+
+## Findings
+
+**F122. The backend fits in a zip, without Docker.** 95.8 MB unzipped, 39.4 MB zipped. The
+`cordin` package has to be installed into it, not copied: `cordin/__init__.py` reads its
+version from the package metadata, and the copy answered 502.
+
+**F123. A cold start takes about 6 seconds.** The first request took 6.4 s; Lambda's init
+took 3.7 to 4.7 s, and importing the app 4.2 s. The most memory used was 188 MB.
+
+**F124. What passes through unchanged.** Stream events arrived as they were sent (0.8 s,
+2.8 s, up to 10.8 s). A 303 with two `Set-Cookie` headers, a 204, the `Authorization`,
+CSRF and `Cookie` headers, repeated query values, non-English text, the security headers
+and a 4 MiB upload were intact.
+
+**F125. A caller who leaves does not stop the function.** The client closed after 3 of 30
+events; the function sent all 30 and recorded "completed". A hosted run cannot be cancelled
+by closing the connection.
+
+**F126. A silent stream is lost.** With 330 s between two events, the client received the
+first one, then nothing for its whole 960 s wait, and the connection was not closed. The
+function had sent both. With a comment every 30 s, both arrived.
+
+**F127. An oversized body answered 502, not 413.** The app refused from `Content-Length`
+and closed while the adapter was still writing the body (`hyper::Error(BodyWrite,
+ConnectionReset)` in the log). The guard now reads and discards the body, up to 10 MiB,
+before it answers. After the change, 4 MiB + 1 byte got the app's 413. Bodies of 5 and
+11 MiB got 413 without reaching the function.
+
+**F128. The stage throttle works.** At 1 request a second with a burst of 2, 40 requests
+sent by 8 threads got 14 answers and 26 429s.
+
+### Sign-up by invitation
+
+Run 2026-12-29 with `backend/spikes/t15b_invite.py run`: a temporary user pool set up like
+the dev pool, a pre sign-up trigger, the real Google client, and one browser sign-in by the
+owner. The dev pool was not touched.
+
+**F129. The trigger can hold sign-up to an invite list, Google included.**
+
+| Sign-up | Trigger source | Email it is judged by | Result |
+|---|---|---|---|
+| Password, not invited | `PreSignUp_SignUp` | `email` | Refused |
+| Password, not invited, naming an invited `custom:google_email` | `PreSignUp_SignUp` | `email` | Refused |
+| Password, invited, no `email` attribute sent | `PreSignUp_SignUp` | `email`, set by Cognito | Accepted |
+| Google, not invited | `PreSignUp_ExternalProvider` | `custom:google_email` | Refused, no user left |
+| Google, invited | `PreSignUp_ExternalProvider` | `custom:google_email` | Accepted |
+| Created by the administrator | `PreSignUp_AdminCreateUser` | none needed | Accepted |
+
+A Google sign-up carries no `email` attribute, so the trigger must pick the attribute by
+source. A refusal reaches the callback as `error=invalid_request` with "PreSignUp failed
+with error <message>".
+
+**F130. Taking an email off the list does not shut anyone out.** A Google user who had
+signed up signed in again with the invitation withdrawn, and the trigger did not run.
+Removing access means disabling the user.
