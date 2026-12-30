@@ -15,15 +15,6 @@ build/
 infra/cdk.out/
 infra/node_modules/
 
-# Spike runtime files
-docs/research/r1/.spike.lock
-docs/research/r2/.spike.lock
-docs/research/r3/.spike.lock
-docs/research/task-08/.spike.lock
-docs/research/task-09/.spike.lock
-docs/research/task-09/.agent
-docs/research/task-10/.spike.lock
-docs/research/task-10/.state
 
 # Local configuration and secrets: never commit
 .env
@@ -36,18 +27,6 @@ docs/research/task-10/.state
 .idea/
 .DS_Store
 Thumbs.db
-docs/research/task-10b/.spike.lock
-docs/research/task-10b/.state
-docs/research/task-10c/.spike.lock
-docs/research/task-10c/.state
-docs/research/task-10d/.spike.lock
-docs/research/task-10d/.state
-docs/research/task-11/.spike.lock
-docs/research/task-12/.spike.lock
-docs/research/task-13/.spike.lock
-docs/research/task-14/.spike.lock
-docs/research/task-15/.spike.lock
-docs/research/task-16/.spike.lock
 
 # Design skill scratch output
 .taste-skill/
