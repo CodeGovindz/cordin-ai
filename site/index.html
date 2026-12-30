@@ -57,7 +57,7 @@
       <path d="M-40 150 C 140 190, 250 60, 330 70 S 300 190, 250 140 S 420 30, 620 80 S 860 170, 940 90 S 860 10, 880 80 S 1090 150, 1250 60"/>
     </svg>
     <div class="tags" aria-hidden="true">
-      <span class="tag ok">getOrder</span><span class="tag ok">search</span><span class="tag no">refundOrder</span><span class="tag ok">fetch</span><span class="tag ok">listRepositoryIssues</span>
+      <span class="tag ok">getOrder</span><span class="tag ok">search</span><span class="tag no">refundOrder</span><span class="tag ok">fetch</span><span class="tag ok">getAuthenticatedUser</span>
     </div>
     <canvas class="yarn" data-yarn aria-hidden="true"></canvas>
     <div class="tools" role="group" aria-label="Sample tools. Choose one to see whether this agent may call it.">
@@ -70,8 +70,8 @@
       <button type="button" class="tool patch t3" data-tool="ok" data-say="The web page is allowed. Its host is on your list.">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span><b>Web page</b><small>fetch</small></span>
       </button>
-      <button type="button" class="tool patch t4" data-tool="ok" data-say="GitHub is allowed, and it acts as the person asking, with their own account.">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2.5"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="9" r="2.5"/><path d="M7 8.5v7M17 11.5c0 3-4 3.5-8 4.5"/></svg><span><b>GitHub</b><small>as you</small></span>
+      <button type="button" class="tool patch t4" data-tool="ok" data-say="Your account is allowed, and the agent acts as the person asking.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><span><b>Your account</b><small>as you</small></span>
       </button>
       <button type="button" class="tool patch t5" data-tool="no" data-say="refundOrder is blocked. It is not in this version’s list.">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span><b>Your API</b><small>refundOrder</small></span>
@@ -94,7 +94,7 @@
       <ul class="still patch">
         <li><b>getOrder</b> is allowed: it is on the version’s list and the gateway’s policy permits it.</li>
         <li><b>refundOrder</b> is refused: the version was published without it.</li>
-        <li><b>listRepositoryIssues</b> is allowed, using the GitHub account the member connected.</li>
+        <li><b>getAuthenticatedUser</b> is allowed, using the account the member connected.</li>
       </ul>
     </div>
     <div class="mascot guard" data-mascot="guard" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" alt=""></div>
@@ -102,7 +102,7 @@
     <img class="gate-arm" data-arm src="img/arm-shaded.webp" width="668" height="102" alt="">
     <span class="gate-shadow" data-shadow aria-hidden="true"></span>
     <div class="gate-card patch" data-card aria-hidden="true"><b>getOrder</b><small>Your API</small></div>
-    <p class="progress" aria-hidden="true"><span class="dots"><i data-dot></i><i data-dot></i><i data-dot></i></span><span class="hint">Scroll to send the calls</span><span>Sample calls</span></p>
+    <p class="progress" aria-hidden="true"><span class="dots"><i data-dot></i><i data-dot></i><i data-dot></i></span></p>
   </div>
 </section>
 
@@ -129,7 +129,7 @@
       </ol>
     </div>
     <div class="mascot walker" data-mascot="walker" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" alt=""></div>
-    <p class="progress" aria-hidden="true"><span class="dots"><i data-dot></i><i data-dot></i><i data-dot></i><i data-dot></i><i data-dot></i></span><span>Sample release</span></p>
+    <p class="progress" aria-hidden="true"><span class="dots"><i data-dot></i><i data-dot></i><i data-dot></i><i data-dot></i><i data-dot></i></span></p>
   </div>
 </section>
 
@@ -141,7 +141,7 @@
     <article class="plug patch p1" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><h3>Your REST APIs</h3><p>Upload an OpenAPI 3 document and a key. Pick the operations each agent may call.</p></article>
     <article class="plug patch p2" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg><h3>Documents</h3><p>Upload PDF, Word or text files. Agents search them and answer from what they find.</p></article>
     <article class="plug patch p3" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><h3>Web pages</h3><p>List the sites an agent may read. Every redirect is checked against the list.</p></article>
-    <article class="plug patch p4" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2.5"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="9" r="2.5"/><path d="M7 8.5v7M17 11.5c0 3-4 3.5-8 4.5"/></svg><h3>GitHub, as yourself</h3><p>Each member connects their own account. The agent can read their profile, public repositories and issues, and change nothing.</p></article>
+    <article class="plug patch p4" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg><h3>Your own accounts</h3><p>Each member connects their own account, and the agent acts as that member. GitHub is available today, read-only.</p></article>
     <div class="mascot hub-mascot" data-mascot="hub" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" loading="lazy" alt=""></div>
   </div>
 </section>
@@ -152,15 +152,14 @@
   <span class="orb orb-sun" aria-hidden="true"></span>
   <div class="own-inner">
     <h2 id="own-title" data-reveal>Your account stays <span class="chip coral">yours</span></h2>
-    <p class="lead" data-reveal>When an agent needs your GitHub, it sends you to a page where you sign in and choose Connect. A connection always belongs to the person who signed in to make it.</p>
+    <p class="lead" data-reveal>When an agent needs one of your accounts, it sends you to a page where you sign in and choose Connect. A connection always belongs to the person who signed in to make it.</p>
     <div class="ask patch" data-reveal>
       <p class="ask-q">Who signs in on the connect page?</p>
       <div class="ask-b" role="group" aria-label="Who signs in">
         <button type="button" data-who="a" aria-pressed="true">Asha</button>
         <button type="button" data-who="b" aria-pressed="false">Ben</button>
       </div>
-      <p class="ask-a" data-ask-out aria-live="polite">Asha connects her own GitHub. When Asha asks, the agent reads it as Asha.</p>
-      <p class="fine">Demo with made-up names.</p>
+      <p class="ask-a" data-ask-out aria-live="polite">Asha connects her own account. When Asha asks, the agent acts as Asha.</p>
     </div>
   </div>
   <div class="mascot own-mascot" data-mascot="own" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" loading="lazy" alt=""></div>

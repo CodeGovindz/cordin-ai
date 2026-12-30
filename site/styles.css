@@ -148,7 +148,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .dots { display: flex; gap: 7px; }
 .dots i { width: 9px; height: 9px; border-radius: 50%; background: #e3d3bd; transition: scale .3s var(--pop), background .3s; }
 .dots i.on { background: var(--coral-deep); scale: 1.35; }
-.started .hint { display: none; }
 
 /* late morning: the gate */
 .gate .stage { background: #b9dbfb; }

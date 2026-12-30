@@ -338,9 +338,9 @@
       { name: "refundOrder", from: "Your API", allowed: false,
         ask: "Now it asks to call refundOrder.",
         answer: "Refused. This version was published without refundOrder, so the agent is not offered it, and the policy stops a direct call." },
-      { name: "listRepositoryIssues", from: "GitHub, as Asha", allowed: true,
-        ask: "Asha asks about the issues in a repository.",
-        answer: "Allowed, as Asha. The call uses the GitHub account she connected herself." },
+      { name: "getAuthenticatedUser", from: "Asha’s account", allowed: true,
+        ask: "Asha asks about her own profile.",
+        answer: "Allowed, as Asha. The call uses the account she connected herself." },
     ];
     // Where the path is in the 2172 x 724 picture.
     const PICTURE = { width: 2172, height: 724, pathTop: 500, pathLow: 592 };
@@ -401,7 +401,7 @@
       const call = calls[index];
       if (index !== shown) {
         shown = index;
-        $("b", card).textContent = call.name.replace("Issues", "\u200bIssues");
+        $("b", card).textContent = call.name.replace("User", "\u200bUser");
         $("small", card).textContent = call.from;
         dots.forEach((dot, i) => dot.classList.toggle("on", i === index));
         cardSize = { w: card.offsetWidth, h: card.offsetHeight };
@@ -451,7 +451,6 @@
           { duration: 380, easing: "cubic-bezier(.3, 1.6, .5, 1)" });
       }
       land.style.transform = `translate3d(${(0.5 - progress) * 40}px, 0, 0)`;
-      section.classList.toggle("started", progress > 0.02);
     };
 
     return {
@@ -623,8 +622,8 @@
     $$("[data-who]").forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
     friend.flash("yes");
     answer.textContent = button.dataset.who === "a"
-      ? "Asha connects her own GitHub. When Asha asks, the agent reads it as Asha."
-      : "Ben connects Ben’s GitHub, for Ben. Asha’s stays untouched.";
+      ? "Asha connects her own account. When Asha asks, the agent acts as Asha."
+      : "Ben connects Ben’s account, for Ben. Asha’s stays untouched.";
     answer.animate([{ transform: "translateY(-10px) scale(.96)", opacity: 0.2 }, { transform: "none", opacity: 1 }],
       { duration: 420, easing: "cubic-bezier(.3, 1.7, .5, 1)" });
   }));

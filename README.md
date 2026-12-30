@@ -61,7 +61,7 @@ flowchart LR
 | **Your REST APIs** | Call the operations you pick from an OpenAPI 3 document. Each edit is a new revision, and a version stays on the revision it was published with |
 | **Documents** | Search PDF, Word and text files you upload, using Amazon Bedrock Knowledge Bases |
 | **Web pages** | Read pages on the hosts an owner listed. Every redirect is checked against the list |
-| **GitHub** | Read the running member's profile, public repositories and issues. It cannot change anything |
+| **Personal accounts** | Act as the running member, with the account they connected. GitHub is available today and is read-only: profile, public repositories and issues |
 
 Owners can block a shared tool at once, for every version that uses it.
 
@@ -100,9 +100,9 @@ flowchart LR
     H -->|agent's IAM role| GW1["Tool gateway<br/>Cedar policy per version"]
     H -->|member's token| GW2["Personal tool gateway"]
     GW1 --> T1["REST APIs · documents · web pages"]
-    GW2 --> GH["GitHub"]
+    GW2 --> GH["Member's own account<br/>GitHub today"]
     M -->|connects account| CP["Consent portal"] --> ID["AgentCore Identity"]
-    GW2 -->|gets the member's GitHub token| ID
+    GW2 -->|gets the member's account token| ID
 ```
 
 ## Security
