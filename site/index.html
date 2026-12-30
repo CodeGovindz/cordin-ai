@@ -3,449 +3,242 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cordin AI: every tool call governed</title>
-  <meta name="description" content="Cordin AI is open-source, API-first infrastructure for building, governing and operating AI agents, with versioned tool permissions, controlled identities and reliable releases.">
+  <title>Cordin AI: decide what your AI agents can touch</title>
+  <meta name="description" content="Build, test, approve and publish AI agents. Each version can call only the tools you allowed. Open source and hosted on AWS.">
   <meta property="og:title" content="Cordin AI">
-  <meta property="og:description" content="Your agents. Your rules. Every tool call governed. Versioned permissions, controlled identities and reliable releases for AI agents.">
+  <meta property="og:description" content="Decide what your AI agents can touch. Build, test, approve, publish and roll back.">
   <meta property="og:url" content="https://cordin.tech/">
   <meta property="og:type" content="website">
-  <meta name="theme-color" content="#090b0f">
+  <meta name="theme-color" content="#c3d6ff">
   <link rel="canonical" href="https://cordin.tech/">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f4f5f7'/%3E%3Cpath d='M44 22a14 14 0 1 0 0 20' fill='none' stroke='%23090b0f' stroke-width='7' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="img/mascot-idle.webp" type="image/webp">
   <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="menu.css">
+  <link rel="preload" href="img/land-day.webp" as="image">
+  <link rel="preload" href="img/mascot-idle.webp" as="image">
   <link rel="stylesheet" href="styles.css">
-  <script src="menu.js" defer></script>
+  <script src="vendor/lenis.min.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="site-head">
-  <nav class="site-nav" data-ts-menu aria-label="Main">
-    <a href="/" rel="home" class="brand"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14"/><path d="M44 22a14 14 0 1 0 0 20"/></svg>Cordin AI</a>
-    <a href="#gateway">Platform</a>
-    <a href="#identity">Security</a>
-    <a href="#architecture">Architecture</a>
-    <a href="https://github.com/CodeGovindz/cordin-ai/tree/main/docs">Docs</a>
-    <a href="https://github.com/CodeGovindz/cordin-ai" class="nav-cta">View on GitHub</a>
+<header class="nav" data-nav>
+  <a class="brand" href="/" rel="home"><img src="img/mascot-idle.webp" width="560" height="567" alt="">Cordin AI</a>
+  <nav aria-label="Main">
+    <a href="#release">How it works</a>
+    <a href="#tools">Tools</a>
+    <a href="#api">API</a>
+    <a href="https://github.com/CodeGovindz/cordin-ai">GitHub</a>
   </nav>
+  <a class="btn dark small" data-magnet href="mailto:govindsharma2022btech@jklu.edu.in?subject=Cordin%20access%20request">Request access</a>
 </header>
 
 <main id="main">
 
-<!-- 01 Hero: the execution pipeline -->
-<section class="hero" aria-labelledby="hero-title">
-  <div class="hero-top">
-    <h1 id="hero-title">Your agents. Your rules.<br> Every tool call governed.</h1>
-    <div class="hero-side">
-      <p class="lead">Infrastructure for building, governing and operating AI agents with versioned permissions, controlled identities and reliable releases.</p>
-      <div class="ctas">
-        <a class="btn primary" href="#gateway">Explore the platform</a>
-        <a class="btn secondary" href="https://github.com/CodeGovindz/cordin-ai">View on GitHub</a>
-      </div>
+<!-- morning -->
+<section class="hero" data-hero aria-labelledby="hero-title">
+  <img class="cloud c1" src="img/cloud1.webp" width="331" height="128" alt="">
+  <img class="cloud c2" src="img/cloud2.webp" width="293" height="123" alt="">
+  <img class="cloud c3" src="img/cloud3.webp" width="175" height="79" alt="">
+
+  <div class="hero-copy" data-copy>
+    <h1 id="hero-title">Decide what your <span class="chip">AI agents</span><br>can <span class="chip coral">touch</span></h1>
+    <p>Build an agent, test it, get it approved and publish it. Each version can call only the tools you allowed.</p>
+    <div class="actions">
+      <a class="btn dark" data-magnet href="mailto:govindsharma2022btech@jklu.edu.in?subject=Cordin%20access%20request">Request access</a>
+      <a class="btn light" data-magnet href="https://github.com/CodeGovindz/cordin-ai">View on GitHub</a>
     </div>
+    <p class="fine">Sign-up is by invitation.</p>
   </div>
 
-  <figure class="pipe" data-trace aria-labelledby="pipe-note">
-    <ol class="stages" role="list" aria-label="One run of version 2. Select a stage to inspect it.">
-      <li><button type="button" data-span="0"><i class="node ok"></i><b>Invoke</b><code>POST …/invoke · ck_9e2f…</code></button></li>
-      <li><button type="button" data-span="1"><i class="node ok"></i><b>Budget</b><code>reserved first</code></button></li>
-      <li><button type="button" data-span="2"><i class="node"></i><b>Version</b><code>live → v2 · slot_b</code></button></li>
-      <li><button type="button" data-span="3"><i class="node"></i><b>Identity</b><code>agent role</code></button></li>
-      <li><button type="button" data-span="4"><i class="node"></i><b>allowedTools</b><code>getOrder · listOrders</code></button></li>
-      <li><button type="button" data-span="5"><i class="node gate"></i><b>Cedar</b><code>permit …_v2</code></button></li>
-    </ol>
+  <div class="valley" data-valley>
+    <img class="land" data-land src="img/land-day.webp" width="2172" height="724" alt="">
+    <svg class="trail" data-trail viewBox="0 0 1200 220" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M-40 150 C 140 190, 250 60, 330 70 S 300 190, 250 140 S 420 30, 620 80 S 860 170, 940 90 S 860 10, 880 80 S 1090 150, 1250 60"/>
+    </svg>
+    <div class="tags" aria-hidden="true">
+      <span class="tag ok">getOrder</span><span class="tag ok">search</span><span class="tag no">refundOrder</span><span class="tag ok">fetch</span><span class="tag ok">listRepositoryIssues</span>
+    </div>
+    <canvas class="yarn" data-yarn aria-hidden="true"></canvas>
+    <div class="tools" role="group" aria-label="Sample tools. Choose one to see whether this agent may call it.">
+      <button type="button" class="tool patch t1" data-tool="ok" data-say="getOrder is allowed. It is in this version’s list.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><span><b>Your API</b><small>getOrder</small></span>
+      </button>
+      <button type="button" class="tool patch t2" data-tool="ok" data-say="The documents search is allowed. It reads only the files you uploaded.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg><span><b>Documents</b><small>search</small></span>
+      </button>
+      <button type="button" class="tool patch t3" data-tool="ok" data-say="The web page is allowed. Its host is on your list.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span><b>Web page</b><small>fetch</small></span>
+      </button>
+      <button type="button" class="tool patch t4" data-tool="ok" data-say="GitHub is allowed, and it acts as the person asking, with their own account.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2.5"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="9" r="2.5"/><path d="M7 8.5v7M17 11.5c0 3-4 3.5-8 4.5"/></svg><span><b>GitHub</b><small>as you</small></span>
+      </button>
+      <button type="button" class="tool patch t5" data-tool="no" data-say="refundOrder is blocked. It is not in this version’s list.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span><b>Your API</b><small>refundOrder</small></span>
+      </button>
+    </div>
+    <div class="mascot hero-mascot" data-mascot="hero" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" alt=""></div>
+    <p class="say patch" data-say-out aria-live="polite">Choose a tool to see whether this agent may call it.</p>
+  </div>
+</section>
 
-    <div class="pipe-out">
-      <ol class="verdicts" role="list" aria-label="Tool calls in this run">
-        <li><button type="button" data-span="6"><code class="op">getOrder</code><span class="via">offered, permitted</span><span class="tag ok">Allow</span></button></li>
-        <li><button type="button" data-span="7"><code class="op">refundOrder</code><span class="via">not in allowedTools</span><span class="tag off">Excluded</span></button></li>
-        <li><button type="button" data-span="8" aria-current="true"><code class="op">refundOrder</code><span class="via">direct call, no permit</span><span class="tag no">Deny</span></button></li>
+<!-- late morning -->
+<section class="gate scene" data-gate aria-labelledby="gate-title">
+  <div class="stage" data-stage>
+    <img class="gate-bg" data-bg src="img/land-day.webp" width="2172" height="724" alt="">
+    <img class="cloud g1" src="img/cloud1.webp" width="331" height="128" alt="" style="width: clamp(90px, 14vw, 220px)">
+    <img class="cloud g2" src="img/cloud2.webp" width="293" height="123" alt="" style="width: clamp(80px, 11vw, 180px)">
+    <div class="scene-head">
+      <h2 id="gate-title">A tool call has to get past <span class="chip coral">the gate</span></h2>
+      <p class="caption patch" data-caption>The agent asks to call getOrder.</p>
+      <ul class="still patch">
+        <li><b>getOrder</b> is allowed: it is on the version’s list and the gateway’s policy permits it.</li>
+        <li><b>refundOrder</b> is refused: the version was published without it.</li>
+        <li><b>listRepositoryIssues</b> is allowed, using the GitHub account the member connected.</li>
+      </ul>
+    </div>
+    <div class="mascot guard" data-mascot="guard" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" alt=""></div>
+    <img class="gate-post" data-post src="img/post-shaded.webp" width="288" height="571" alt="">
+    <img class="gate-arm" data-arm src="img/arm-shaded.webp" width="668" height="102" alt="">
+    <span class="gate-shadow" data-shadow aria-hidden="true"></span>
+    <div class="gate-card patch" data-card aria-hidden="true"><b>getOrder</b><small>Your API</small></div>
+    <p class="progress" aria-hidden="true"><span class="dots"><i data-dot></i><i data-dot></i><i data-dot></i></span><span class="hint">Scroll to send the calls</span><span>Sample calls</span></p>
+  </div>
+</section>
+
+<!-- noon -->
+<section class="walk scene" id="release" data-walk aria-labelledby="walk-title">
+  <div class="stage" data-stage>
+    <div class="scene-head">
+      <h2 id="walk-title">From <span class="chip">draft</span> to <span class="chip coral">live</span>, and back</h2>
+      <div class="board patch" aria-live="polite">
+        <span>Version 1 <b data-v1 class="pill live">live</b></span>
+        <span>Version 2 <b data-v2 class="pill">draft</b></span>
+      </div>
+    </div>
+    <img class="cloud w1" data-drift="0.08" src="img/cloud1.webp" width="331" height="128" alt="" style="width: clamp(100px, 15vw, 240px)">
+    <img class="cloud w2" data-drift="0.55" src="img/cloud2.webp" width="293" height="123" alt="" style="width: clamp(80px, 11vw, 170px)">
+    <img class="cloud w3" data-drift="0.86" src="img/cloud1.webp" width="331" height="128" alt="" style="width: clamp(70px, 8vw, 130px)">
+    <div class="road" data-road>
+      <ol class="stations" role="list">
+        <li class="station" data-station><div class="patch"><i>1</i><h3>Write the draft</h3><p>Write the instructions, choose a model and add tools. Version 1 keeps serving while you work.</p></div><span class="sign" aria-hidden="true">Draft</span></li>
+        <li class="station" data-station><div class="patch"><i>2</i><h3>Run its tests</h3><p>Publishing builds version 2 and runs its test cases. A failure holds it until an owner decides.</p></div><span class="sign" aria-hidden="true">Test</span></li>
+        <li class="station" data-station><div class="patch"><i>3</i><h3>Get it approved</h3><p>With approval on, an owner who did not publish it tries it and signs off.</p></div><span class="sign" aria-hidden="true">Approve</span></li>
+        <li class="station" data-station><div class="patch"><i>4</i><h3>Go live</h3><p>Calls move to version 2. Version 1 stays built and ready.</p></div><span class="sign" aria-hidden="true">Live</span></li>
+        <li class="station" data-station><div class="patch"><i>5</i><h3>Roll back</h3><p>One request sends calls back to version 1. Nothing is rebuilt.</p></div><span class="sign" aria-hidden="true">Back</span></li>
       </ol>
-      <div class="inspector" data-inspector aria-live="polite">
-        <h2 class="i-title" data-i="title">Direct call to refundOrder</h2>
-        <dl class="i-facts" data-i="facts">
-          <div><dt>decided by</dt><dd>tool gateway · Cedar</dd></div>
-          <div><dt>principal</dt><dd>assumed-role/cordin-dev-agent-7c1e…</dd></div>
-          <div><dt>action</dt><dd>r3f9a1c2d4e___refundOrder</dd></div>
-        </dl>
-        <p class="i-note" data-i="note">Version 2 never offered refundOrder. A call that skips allowedTools still meets Cedar, and with no matching permit the gateway denies it.</p>
+    </div>
+    <div class="mascot walker" data-mascot="walker" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" alt=""></div>
+    <p class="progress" aria-hidden="true"><span class="dots"><i data-dot></i><i data-dot></i><i data-dot></i><i data-dot></i><i data-dot></i></span><span>Sample release</span></p>
+  </div>
+</section>
+
+<!-- afternoon -->
+<section class="hub-scene" id="tools" data-hub-scene aria-labelledby="tools-title">
+  <h2 id="tools-title" data-reveal>Plug in what your team <span class="chip coral">already uses</span></h2>
+  <div class="hub" data-hub>
+    <canvas class="yarn" data-yarn aria-hidden="true"></canvas>
+    <article class="plug patch p1" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><h3>Your REST APIs</h3><p>Upload an OpenAPI 3 document and a key. Pick the operations each agent may call.</p></article>
+    <article class="plug patch p2" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></svg><h3>Documents</h3><p>Upload PDF, Word or text files. Agents search them and answer from what they find.</p></article>
+    <article class="plug patch p3" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><h3>Web pages</h3><p>List the sites an agent may read. Every redirect is checked against the list.</p></article>
+    <article class="plug patch p4" data-plug data-reveal><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="6" r="2.5"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="9" r="2.5"/><path d="M7 8.5v7M17 11.5c0 3-4 3.5-8 4.5"/></svg><h3>GitHub, as yourself</h3><p>Each member connects their own account. The agent can read their profile, public repositories and issues, and change nothing.</p></article>
+    <div class="mascot hub-mascot" data-mascot="hub" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" loading="lazy" alt=""></div>
+  </div>
+</section>
+
+<!-- golden hour -->
+<section class="own" aria-labelledby="own-title">
+  <img class="ground" src="img/land-dusk.webp" width="2172" height="724" loading="lazy" alt="">
+  <span class="orb orb-sun" aria-hidden="true"></span>
+  <div class="own-inner">
+    <h2 id="own-title" data-reveal>Your account stays <span class="chip coral">yours</span></h2>
+    <p class="lead" data-reveal>When an agent needs your GitHub, it sends you to a page where you sign in and choose Connect. A connection always belongs to the person who signed in to make it.</p>
+    <div class="ask patch" data-reveal>
+      <p class="ask-q">Who signs in on the connect page?</p>
+      <div class="ask-b" role="group" aria-label="Who signs in">
+        <button type="button" data-who="a" aria-pressed="true">Asha</button>
+        <button type="button" data-who="b" aria-pressed="false">Ben</button>
       </div>
-    </div>
-    <figcaption id="pipe-note" class="pipe-note">Illustrative run of “Support triage”, version 2. Sample data; selecting a stage calls nothing.</figcaption>
-  </figure>
-</section>
-
-<!-- 02 The problem -->
-<section class="band problem" id="problem" aria-labelledby="problem-title">
-  <h2 class="statement" id="problem-title">An agent with tools can act for your team. Someone has to decide what it may do, and as whom.</h2>
-  <div class="ledger" role="list">
-    <div class="ledger-row" role="listitem"><h3>Tool access</h3><p><s>Any operation in the API.</s> Each version lists the operations it may call; the gateway denies the rest.</p></div>
-    <div class="ledger-row" role="listitem"><h3>Credentials</h3><p><s>One shared account for everyone.</s> Shared tools use a team key Cordin stores; personal tools act as the member who runs the agent.</p></div>
-    <div class="ledger-row" role="listitem"><h3>Changes</h3><p><s>Live the moment someone saves.</s> Publishing freezes a version; with approval on, a second owner signs off.</p></div>
-    <div class="ledger-row" role="listitem"><h3>Releases</h3><p><s>No way back.</s> The previous version stays built, so rolling back moves a pointer.</p></div>
-    <div class="ledger-row" role="listitem"><h3>Auditing</h3><p><s>Nobody knows who changed what.</s> Runs keep their metadata: version, deployment, caller, tokens, cost. Governance changes go to the audit log in the same transaction.</p></div>
-  </div>
-</section>
-
-<!-- 03 Authorization -->
-<section class="band gateway" id="gateway" aria-labelledby="gateway-title">
-  <div class="head-split">
-    <h2 id="gateway-title">Permissions belong to the version, not the agent</h2>
-    <p>Two gates stand between an agent and a tool. <code>allowedTools</code> decides what a version is offered. Cedar decides what a call may do.</p>
-  </div>
-
-  <div class="authz" data-matrix>
-    <div class="ver-switch" role="group" aria-label="Version">
-      <button type="button" data-ver="1" aria-pressed="false">v1</button>
-      <button type="button" data-ver="2" aria-pressed="true">v2</button>
-      <button type="button" data-ver="3" aria-pressed="false">v3</button>
-    </div>
-    <table class="grid" data-show="2">
-      <caption class="visually-hidden">Operations each version may call. Select a cell to see how it is decided.</caption>
-      <thead><tr><th scope="col"><span class="visually-hidden">Operation</span></th><th scope="col" class="v1">v1<span>previous</span></th><th scope="col" class="v2">v2<span>live</span></th><th scope="col" class="v3">v3<span>awaiting_approval</span></th></tr></thead>
-      <tbody>
-        <tr class="grp"><th colspan="4" scope="colgroup">Orders API<span>shared key · agent role</span></th></tr>
-        <tr><th scope="row">getOrder</th><td class="v1"><button type="button" data-cell="getOrder|1"></button></td><td class="v2"><button type="button" data-cell="getOrder|2"></button></td><td class="v3"><button type="button" data-cell="getOrder|3"></button></td></tr>
-        <tr><th scope="row">listOrders</th><td class="v1"><button type="button" data-cell="listOrders|1"></button></td><td class="v2"><button type="button" data-cell="listOrders|2"></button></td><td class="v3"><button type="button" data-cell="listOrders|3"></button></td></tr>
-        <tr><th scope="row">refundOrder</th><td class="v1"><button type="button" data-cell="refundOrder|1"></button></td><td class="v2"><button type="button" data-cell="refundOrder|2"></button></td><td class="v3"><button type="button" data-cell="refundOrder|3"></button></td></tr>
-        <tr class="grp"><th colspan="4" scope="colgroup">GitHub<span>read-only · as the member</span></th></tr>
-        <tr><th scope="row">getAuthenticatedUser</th><td class="v1"><button type="button" data-cell="getAuthenticatedUser|1"></button></td><td class="v2"><button type="button" data-cell="getAuthenticatedUser|2"></button></td><td class="v3"><button type="button" data-cell="getAuthenticatedUser|3"></button></td></tr>
-        <tr><th scope="row">listRepositoryIssues</th><td class="v1"><button type="button" data-cell="listRepositoryIssues|1"></button></td><td class="v2"><button type="button" data-cell="listRepositoryIssues|2"></button></td><td class="v3"><button type="button" data-cell="listRepositoryIssues|3"></button></td></tr>
-      </tbody>
-    </table>
-
-    <div class="gates" data-decision aria-live="polite">
-      <p class="g-cell" data-d="cell">v2 · refundOrder</p>
-      <ol class="g-path" role="list" data-d="path"></ol>
-      <p class="g-note" data-d="note"></p>
+      <p class="ask-a" data-ask-out aria-live="polite">Asha connects her own GitHub. When Asha asks, the agent reads it as Asha.</p>
+      <p class="fine">Demo with made-up names.</p>
     </div>
   </div>
-  <p class="demo-note">Illustrative versions and operations. Selecting a cell changes this page only.</p>
+  <div class="mascot own-mascot" data-mascot="own" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" loading="lazy" alt=""></div>
 </section>
 
-<!-- 04 Version anatomy -->
-<section class="anatomy" id="anatomy" aria-labelledby="anatomy-title" data-anatomy>
-  <div class="anatomy-stage">
-    <div class="anatomy-copy">
-      <h2 id="anatomy-title">Six parts. One immutable version.</h2>
-      <ol class="parts" role="list">
-        <li data-part="0"><b>Specification</b><code>Support triage · limits</code></li>
-        <li data-part="1"><b>Model</b><code>us.amazon.nova-2-lite-v1:0</code></li>
-        <li data-part="2"><b>Connector revision</b><code>con_5a21f8… · r3f9a1c2d4e</code></li>
-        <li data-part="3"><b>Allowed operations</b><code>getOrder · listOrders</code></li>
-        <li data-part="4"><b>Cedar policy</b><code>cordin_dev_7c1e04b2…_v2</code></li>
-        <li data-part="5"><b>Execution identity</b><code>cordin-dev-agent-7c1e04b2…</code></li>
-      </ol>
-      <p class="anatomy-lead">Publishing pins all six. None can change afterwards; an edit becomes a new version.</p>
-    </div>
-    <figure class="iso-scene" aria-labelledby="iso-note">
-      <div class="iso" aria-hidden="true">
-        <div class="plate" style="--i:5"><span>Execution identity</span></div>
-        <div class="plate" style="--i:4"><span>Cedar policy</span></div>
-        <div class="plate" style="--i:3"><span>Allowed operations</span></div>
-        <div class="plate" style="--i:2"><span>Connector revision</span></div>
-        <div class="plate" style="--i:1"><span>Model</span></div>
-        <div class="plate" style="--i:0"><span>Specification</span></div>
-      </div>
-      <p class="seal" aria-hidden="true"><b>Version 2</b><span>spec_hash a91f3c…</span><em>immutable</em></p>
-      <figcaption id="iso-note" class="demo-note">Illustrative values. Part names follow Cordin's version record and compiler.</figcaption>
+<!-- dusk -->
+<section class="history" data-history aria-labelledby="history-title">
+  <div class="stars" aria-hidden="true"></div>
+  <span class="orb orb-moon" aria-hidden="true"></span>
+  <h2 id="history-title" data-reveal>See what your agents <span class="chip">did</span></h2>
+  <div class="split">
+    <ul class="facts" role="list">
+      <li class="patch" data-reveal><h3>Run history</h3><p>Turn it on for an agent to keep each message, answer and tool call for 30 days. The person who ran it can read them. Owners can read runs made with API keys.</p></li>
+      <li class="patch" data-reveal><h3>Budgets</h3><p>Set a monthly limit for a workspace. A run that does not fit is refused before it starts.</p></li>
+      <li class="patch" data-reveal><h3>Conversations and memory</h3><p>Agents can carry on a conversation. Long-term memory is optional, and members can read and delete it.</p></li>
+      <li class="patch" data-reveal><h3>Audit log</h3><p>Publishing, approvals and rollbacks are recorded with who did them.</p></li>
+    </ul>
+    <div class="run-box">
+    <div class="mascot watcher" data-mascot="watcher" aria-hidden="true"><img src="img/mascot-idle.webp" width="560" height="567" loading="lazy" alt=""></div>
+    <figure class="run patch" data-run>
+      <figcaption>Sample run</figcaption>
+      <p class="msg me">Where is order 4417?</p>
+      <p class="call" data-react="yes"><span class="dot"></span>getOrder <em>allowed</em></p>
+      <p class="msg bot">It left the warehouse this morning. It should arrive on Thursday.</p>
+      <p class="msg me">Refund it.</p>
+      <p class="call no" data-react="stop"><span class="dot"></span>refundOrder <em>not offered</em></p>
+      <p class="msg bot">I can’t issue refunds. I can pass this to your team.</p>
     </figure>
+    </div>
   </div>
 </section>
 
-<!-- 05 Identity -->
-<section class="band identity" id="identity" aria-labelledby="identity-title" data-identity data-lane="shared">
-  <div class="head-split">
-    <h2 id="identity-title">Two identities. One hard boundary.</h2>
-    <p>A team's API and a member's GitHub account never share a gateway or a credential.</p>
-  </div>
-
-  <div class="lane-switch" role="group" aria-label="Show a path">
-    <button type="button" data-lane-btn="shared" aria-pressed="true">Shared</button>
-    <button type="button" data-lane-btn="personal" aria-pressed="false">Personal</button>
-  </div>
-
-  <div class="paths">
-    <div class="path shared">
-      <p class="path-head"><b>Shared tools</b><span>signed as the agent</span></p>
-      <ol role="list">
-        <li><b>Agent version</b><code>role cordin-dev-agent-…</code></li>
-        <li class="hop"><code>IAM signature</code></li>
-        <li><b>Tool gateway</b><code>Cedar permit per version</code></li>
-        <li class="hop"><code>team API key</code></li>
-        <li><b>Your API</b><code>key held in a Cordin secret</code></li>
-      </ol>
+<!-- night -->
+<section class="night" id="api" aria-labelledby="api-title">
+  <div class="stars" aria-hidden="true"></div>
+  <div class="split api">
+    <div data-reveal>
+      <h2 id="api-title">Call your agent from <span class="chip coral">your app</span></h2>
+      <p class="lead">Create a key for the agents your app needs, then send a message. You get one answer or a live stream.</p>
+      <p class="lead">Cordin is used through its API today. Models run on Amazon Bedrock.</p>
     </div>
-    <div class="divide" aria-hidden="true"><span>identity boundary</span></div>
-    <div class="path personal">
-      <p class="path-head"><b>Personal tools</b><span>acting as the member</span></p>
-      <ol role="list">
-        <li><b>Member</b><code>signed in to Cordin</code></li>
-        <li class="hop"><code>token exchange</code></li>
-        <li><b>Per-user gateway</b><code>exchanged tokens only</code></li>
-        <li class="hop"><code>member's own grant</code></li>
-        <li><b>GitHub</b><code>read-only, as the member</code></li>
-      </ol>
-    </div>
-  </div>
-
-  <div class="consent" data-consent>
-    <div class="consent-q">
-      <h3>A consent link has one owner</h3>
-      <p>Member A's run returns <code>consent_required</code> with a link bound to A. Who opens it?</p>
-    </div>
-    <div class="opener" role="group" aria-label="Who opens the link">
-      <button type="button" data-opener-btn="a" aria-pressed="true">Member A</button>
-      <button type="button" data-opener-btn="b" aria-pressed="false">Member B</button>
-    </div>
-    <p class="c-out" data-consent-out aria-live="polite"></p>
-    <p class="consent-fact">Verified in a live test: another member's attempt was refused and stored nothing. API key runs can't use personal tools; they get <code>409 user_tools_need_a_member</code>. The buttons are a demo.</p>
-  </div>
-</section>
-
-<!-- 06 Release timeline -->
-<section class="band deploy" id="deploy" aria-labelledby="deploy-title" data-deploy>
-  <div class="head-split">
-    <h2 id="deploy-title">Publish, approve, promote. Roll back in one request.</h2>
-    <p>Two slots and one pointer. The previous version stays built, so returning to it rebuilds nothing.</p>
-  </div>
-
-  <div class="timeline" data-timeline>
-    <div class="tl-grid" role="table" aria-label="Illustrative release of version 2 across two slots">
-      <div class="tl-row tl-head" role="row">
-        <span role="columnheader" class="tl-lab"></span>
-        <button type="button" role="columnheader" data-t="0">v1 live</button>
-        <button type="button" role="columnheader" data-t="1">building</button>
-        <button type="button" role="columnheader" data-t="2" class="opt">awaiting_approval</button>
-        <button type="button" role="columnheader" data-t="3">promoting</button>
-        <button type="button" role="columnheader" data-t="4">v2 live</button>
-        <button type="button" role="columnheader" data-t="5">rolled back</button>
-      </div>
-      <div class="tl-row" role="row" data-lane="t">
-        <span role="rowheader" class="tl-lab">test endpoint</span>
-        <span role="cell" class="c empty" data-t="0">—</span><span role="cell" class="c build" data-t="1">v2 building</span><span role="cell" class="c note" data-t="2">v2 testable</span><span role="cell" class="c empty" data-t="3">—</span><span role="cell" class="c empty" data-t="4">—</span><span role="cell" class="c empty" data-t="5">—</span>
-      </div>
-      <div class="tl-row" role="row" data-lane="a">
-        <span role="rowheader" class="tl-lab">slot_a</span>
-        <span role="cell" class="c live" data-t="0">v1 live</span><span role="cell" class="c live" data-t="1">v1 live</span><span role="cell" class="c live" data-t="2">v1 live</span><span role="cell" class="c live" data-t="3">v1 live</span><span role="cell" class="c prev" data-t="4">v1 previous</span><span role="cell" class="c live" data-t="5">v1 live</span>
-      </div>
-      <div class="tl-row" role="row" data-lane="b">
-        <span role="rowheader" class="tl-lab">slot_b</span>
-        <span role="cell" class="c empty" data-t="0">—</span><span role="cell" class="c empty" data-t="1">—</span><span role="cell" class="c empty" data-t="2">—</span><span role="cell" class="c build" data-t="3">v2 building</span><span role="cell" class="c live" data-t="4">v2 live</span><span role="cell" class="c prev" data-t="5">v2 previous</span>
-      </div>
-    </div>
-    <div class="tl-detail">
-      <p class="tl-step" data-tl="step"></p>
-      <pre class="code" data-tl="code" tabindex="0" aria-label="Request for this step"><code></code></pre>
-      <div class="tl-controls">
-        <button type="button" class="btn primary small" data-tl-next>Next step</button>
-        <label class="switch"><input type="checkbox" data-tl-approval checked><span>Requires approval</span></label>
-      </div>
-      <p class="demo-note">Demo only: these controls change this drawing and call no API. <code>require_approval</code> is off by default and needs two owners.</p>
-    </div>
-  </div>
-
-  <div class="deploy-foot">
-    <div class="drift"><h3>Drift blocks the next publish</h3><p>Before each publish, Cordin compares what runs in AWS with each deployment's manifest. A change made outside Cordin (D1) blocks publishing; a model nearing end of life (D3) warns.</p></div>
-    <aside class="evidence" aria-labelledby="evidence-title">
-      <p class="big">11.6 s</p>
-      <div>
-        <h3 id="evidence-title">Development-stage acceptance test</h3>
-        <p>From the rollback request to version 1's answer, in acceptance gate 3 (17 December 2026, us-east-1, a deliberately bad version 2). The pointer flip took 0.02 s; the rest was the first run on version 1's slot after eight idle minutes.</p>
-        <a class="link" href="https://github.com/CodeGovindz/cordin-ai/blob/main/docs/research/task-09/findings-9.md">Read the findings</a>
-      </div>
-    </aside>
-  </div>
-</section>
-
-<!-- 07 Architecture -->
-<section class="band architecture" id="architecture" aria-labelledby="arch-title">
-  <div class="head-split">
-    <h2 id="arch-title">One request, four boundaries</h2>
-    <p>Each wire carries one kind of credential. Everything else stays behind its boundary.</p>
-  </div>
-
-  <figure class="arch" aria-labelledby="arch-desc">
-    <svg class="arch-wide" viewBox="0 0 1328 520" role="img" aria-labelledby="arch-desc">
-      <g class="bounds">
-        <line x1="256" y1="40" x2="256" y2="500"/><line x1="610" y1="40" x2="610" y2="500"/><line x1="928" y1="40" x2="928" y2="500"/>
-        <text x="256" y="26" text-anchor="middle">tokens never reach the browser</text>
-        <text x="610" y="26" text-anchor="middle">users never hold a runtime token</text>
-        <text x="928" y="26" text-anchor="middle">each call checked against the version</text>
-      </g>
-      <g class="wires">
-        <path d="M200 150 H330"/><path d="M200 300 C 262 300, 262 170, 330 170"/>
-        <path d="M540 160 H690"/>
-        <path d="M430 230 V300"/><path d="M430 340 V390"/>
-        <path d="M790 230 V330"/>
-        <path d="M880 140 C 930 140, 940 120, 990 120"/>
-        <path class="member" d="M880 180 C 930 180, 940 330, 990 330"/>
-        <path d="M1180 120 H1220"/><path class="member" d="M1180 330 H1220"/>
-      </g>
-      <g class="wire-labels">
-        <text x="265" y="138" text-anchor="middle">cookie or ck_ key</text>
-        <text x="615" y="96" text-anchor="middle">member or machine token</text>
-        <text x="935" y="104" text-anchor="middle">agent role</text>
-        <text x="935" y="300" text-anchor="middle" class="member">exchanged token</text>
-      </g>
-      <g class="nodes">
-        <rect x="40" y="110" width="160" height="80" rx="12"/><text x="60" y="144" class="n">Member</text><text x="60" y="168" class="s">session cookie</text>
-        <rect x="40" y="260" width="160" height="80" rx="12"/><text x="60" y="294" class="n">Your app</text><text x="60" y="318" class="s">API key, scoped</text>
-        <rect x="330" y="110" width="210" height="120" rx="12" class="core"/><text x="352" y="146" class="n">Cordin API</text><text x="352" y="172" class="s">session · CSRF · role</text><text x="352" y="194" class="s">key scope · budget</text>
-        <rect x="330" y="300" width="200" height="40" rx="10" class="sub"/><text x="348" y="325" class="s">Cognito · sign-in</text>
-        <rect x="330" y="390" width="200" height="40" rx="10" class="sub"/><text x="348" y="415" class="s">DynamoDB · records, audit</text>
-        <rect x="690" y="110" width="190" height="120" rx="12" class="core"/><text x="712" y="146" class="n">AgentCore Harness</text><text x="712" y="172" class="s">one per agent</text><text x="712" y="194" class="s">Cordin's clients only</text>
-        <rect x="690" y="330" width="190" height="40" rx="10" class="sub"/><text x="708" y="355" class="s">Bedrock · agent's role</text>
-        <rect x="990" y="80" width="190" height="80" rx="12"/><text x="1010" y="114" class="n">Tool gateway</text><text x="1010" y="138" class="s">Cedar permit per version</text>
-        <rect x="990" y="290" width="190" height="80" rx="12" class="member"/><text x="1010" y="324" class="n">Per-user gateway</text><text x="1010" y="348" class="s">exchanged tokens only</text>
-        <rect x="1220" y="96" width="88" height="48" rx="10" class="sub"/><text x="1264" y="125" class="n sm" text-anchor="middle">Your API</text>
-        <rect x="1220" y="306" width="88" height="48" rx="10" class="sub member"/><text x="1264" y="335" class="n sm" text-anchor="middle">GitHub</text>
-      </g>
-    </svg>
-    <svg class="arch-tall" viewBox="0 0 360 860" role="img" aria-labelledby="arch-desc">
-      <g class="bounds"><line x1="10" y1="150" x2="350" y2="150"/><line x1="10" y1="370" x2="350" y2="370"/><line x1="10" y1="560" x2="350" y2="560"/>
-        <text x="350" y="142" text-anchor="end">tokens never reach the browser</text><text x="350" y="362" text-anchor="end">users never hold a runtime token</text><text x="350" y="552" text-anchor="end">each call checked against the version</text></g>
-      <g class="wires"><path d="M95 110 V190"/><path d="M265 110 V170 C 265 182, 250 190, 230 190"/><path d="M180 290 V410"/><path d="M110 500 V600"/><path class="member" d="M250 500 V600"/><path d="M110 690 V740"/><path class="member" d="M250 690 V740"/></g>
-      <g class="wire-labels"><text x="104" y="174">cookie / ck_</text><text x="190" y="392">member or machine token</text><text x="20" y="588">agent role</text><text x="262" y="588" class="member">exchanged</text></g>
-      <g class="nodes">
-        <rect x="20" y="40" width="150" height="70" rx="12"/><text x="36" y="70" class="n">Member</text><text x="36" y="92" class="s">session cookie</text>
-        <rect x="190" y="40" width="150" height="70" rx="12"/><text x="206" y="70" class="n">Your app</text><text x="206" y="92" class="s">API key</text>
-        <rect x="20" y="190" width="320" height="100" rx="12" class="core"/><text x="38" y="224" class="n">Cordin API</text><text x="38" y="248" class="s">session · CSRF · role · key scope</text><text x="38" y="270" class="s">Cognito sign-in · DynamoDB records</text>
-        <rect x="20" y="410" width="320" height="90" rx="12" class="core"/><text x="38" y="444" class="n">AgentCore Harness</text><text x="38" y="468" class="s">one per agent · Bedrock models</text>
-        <rect x="20" y="600" width="170" height="90" rx="12"/><text x="34" y="632" class="n">Tool gateway</text><text x="34" y="656" class="s">Cedar per version</text>
-        <rect x="200" y="600" width="140" height="90" rx="12" class="member"/><text x="214" y="632" class="n">Per-user</text><text x="214" y="656" class="s">exchanged only</text>
-        <rect x="20" y="740" width="170" height="50" rx="10" class="sub"/><text x="105" y="771" class="n sm" text-anchor="middle">Your API</text>
-        <rect x="200" y="740" width="140" height="50" rx="10" class="sub member"/><text x="270" y="771" class="n sm" text-anchor="middle">GitHub</text>
-      </g>
-    </svg>
-    <p id="arch-desc" class="visually-hidden">Members reach the Cordin API with a session cookie and apps with a scoped API key; tokens never reach the browser. The API checks the session, CSRF token, role or key scope and the budget, keeps Cognito tokens on the server and stores records and the audit log in DynamoDB. It invokes the agent's AgentCore Harness with the member's token, or a machine token for API key runs; users never hold a token the runtime accepts. The harness runs Bedrock models with the agent's role. Shared tool calls are signed with the agent's role and checked by the tool gateway against the version's Cedar permit before reaching your API. Personal tool calls carry an exchanged member token, which only the per-user gateway accepts, before reaching GitHub as the member.</p>
-  </figure>
-
-  <p class="arch-links"><a class="link" href="https://github.com/CodeGovindz/cordin-ai/blob/main/docs/architecture.md">Read the architecture</a><a class="link" href="https://github.com/CodeGovindz/cordin-ai/tree/main/docs/adr">Read the decision records</a></p>
-</section>
-
-<!-- 08 API -->
-<section class="api" id="api" aria-labelledby="api-title">
-  <div class="api-inner">
-    <div class="api-side">
-      <h2 id="api-title">The whole lifecycle is an API</h2>
-      <p>Members call it with a session cookie, a CSRF header and a workspace header. Apps call published agents with an API key. The OpenAPI reference is at <code>/docs</code> when the backend runs locally.</p>
-      <div class="tabs" role="tablist" aria-label="API examples" aria-orientation="vertical">
-        <button type="button" role="tab" id="tab-create" aria-controls="panel-create" aria-selected="true"><b>Create</b><span>member, builder</span></button>
-        <button type="button" role="tab" id="tab-test" aria-controls="panel-test" aria-selected="false" tabindex="-1"><b>Test</b><span>member, builder</span></button>
-        <button type="button" role="tab" id="tab-publish" aria-controls="panel-publish" aria-selected="false" tabindex="-1"><b>Publish</b><span>member, builder</span></button>
-        <button type="button" role="tab" id="tab-approve" aria-controls="panel-approve" aria-selected="false" tabindex="-1"><b>Approve</b><span>another owner</span></button>
-        <button type="button" role="tab" id="tab-invoke" aria-controls="panel-invoke" aria-selected="false" tabindex="-1"><b>Invoke</b><span>any member or API key</span></button>
-        <button type="button" role="tab" id="tab-rollback" aria-controls="panel-rollback" aria-selected="false" tabindex="-1"><b>Roll back</b><span>member, builder</span></button>
-      </div>
-    </div>
-    <div class="editor">
-      <div class="editor-bar"><span>request.http</span><span class="dim">Example IDs and values · fields match the Cordin API</span></div>
-      <div role="tabpanel" id="panel-create" aria-labelledby="tab-create" class="io" tabindex="0">
-<pre class="req"><code><b>POST</b> /v1/agents
-Cookie: __Host-cordin_session=…
-X-CSRF-Token: …
-X-Workspace-Id: ws-3b0e…
-
-{
-  "name": "Support triage",
-  "instructions": "Sort new tickets by urgency…",
-  "model": { "provider": "bedrock",
-             "model_id": "us.amazon.nova-2-lite-v1:0" },
-  "limits": { "max_iterations": 10, "timeout_seconds": 300 }
-}</code></pre>
-<pre class="res"><code><i>201 Created</i>
-ETag: "1"
-
-{ "id": "agt_7c1e04…",
-  "revision": 1, … }</code></pre>
-      </div>
-      <div role="tabpanel" id="panel-test" aria-labelledby="tab-test" class="io" tabindex="0" hidden>
-<pre class="req"><code><b>POST</b> /v1/agents/agt_7c1e04…/test-chat
-
-{ "message": "Order 4417 arrived broken." }
-
-<s># Draft test runs have no tools.</s></code></pre>
-<pre class="res"><code><i>200 OK</i>  text/event-stream
-
-event: run_started
-event: text_delta
-data: {"text": "Urgent: damaged…"}
-event: done
-data: {"stop_reason": "end_turn"}</code></pre>
-      </div>
-      <div role="tabpanel" id="panel-publish" aria-labelledby="tab-publish" class="io" tabindex="0" hidden>
-<pre class="req"><code><s># 1. Freeze the draft</s>
-<b>POST</b> /v1/agents/agt_7c1e04…/versions
-If-Match: "4"
-
-<s># 2. Deploy it</s>
-<b>POST</b> /v1/agents/agt_7c1e04…/deployments
-{ "version": 2 }</code></pre>
-<pre class="res"><code><i>201 Created</i>
-{ "number": 2, "spec_hash": "a91f3c…", … }
-
-<i>202 Accepted</i>
-{ "id": "dep_41d9a6…",
-  "state": "building", … }</code></pre>
-      </div>
-      <div role="tabpanel" id="panel-approve" aria-labelledby="tab-approve" class="io" tabindex="0" hidden>
-<pre class="req"><code><s># Only when the workspace requires approval,</s>
-<s># by an owner other than the publisher</s>
-<b>POST</b> /v1/agents/agt_7c1e04…/deployments/
-     dep_41d9a6…/approve</code></pre>
-<pre class="res"><code><i>200 OK</i>
-{ "version": 2,
-  "state": "promoting",
-  "self_approved": false, … }</code></pre>
-      </div>
-      <div role="tabpanel" id="panel-invoke" aria-labelledby="tab-invoke" class="io" tabindex="0" hidden>
-<pre class="req"><code><b>POST</b> /v1/agents/agt_7c1e04…/invoke
+    <div class="window" data-reveal>
+      <p class="window-bar" aria-hidden="true"><i></i><i></i><i></i></p>
+      <pre tabindex="0" aria-label="Example request and response"><code data-code><b>POST</b> https://api.cordin.tech/v1/agents/{agent_id}/invoke
 Authorization: Bearer ck_…
 
-{ "message": "Order 4417 arrived broken." }</code></pre>
-<pre class="res"><code><i>200 OK</i>
-{ "run_id": "run_5f…", "version": 2,
-  "status": "succeeded",
-  "text": "Urgent: damaged…",
-  "input_tokens": 1208, "output_tokens": 164, … }</code></pre>
-      </div>
-      <div role="tabpanel" id="panel-rollback" aria-labelledby="tab-rollback" class="io" tabindex="0" hidden>
-<pre class="req"><code><b>POST</b> /v1/agents/agt_7c1e04…/rollback</code></pre>
-<pre class="res"><code><i>200 OK</i>
-{ "live": "dep_0b77e3…",
-  "previous": "dep_41d9a6…",
-  "candidate": null }</code></pre>
-      </div>
+{ "message": "Where is order 4417?" }
+
+<i>200 OK</i>
+{ "status": "succeeded",
+  "version": 2,
+  "text": "It left the warehouse this morning…",
+  "cost_micro_usd": 412 }</code></pre>
     </div>
   </div>
-</section>
 
-<!-- 09 Open source -->
-<section class="band closing" aria-labelledby="close-title">
-  <h2 class="statement" id="close-title">Open source. Every decision on the record.</h2>
-  <div class="closing-side">
-    <p class="closing-lead">Cordin AI is licensed under Apache 2.0. Each design decision has a record, and each live test has its findings.</p>
-    <a class="btn primary" href="https://github.com/CodeGovindz/cordin-ai">View on GitHub</a>
+  <div class="closing">
+    <h2 data-reveal>Give your agent tools. <br>Keep hold of <span class="chip coral">the cords</span>.</h2>
+    <p class="lead" data-reveal>Ask for an invitation, or read the code. Cordin is open source under Apache 2.0.</p>
+    <div class="actions" data-reveal>
+      <a class="btn sun" data-magnet href="mailto:govindsharma2022btech@jklu.edu.in?subject=Cordin%20access%20request">Request access</a>
+      <a class="btn light" data-magnet href="https://github.com/CodeGovindz/cordin-ai">View on GitHub</a>
+    </div>
+    <div class="mascot closing-mascot" data-mascot="closing" aria-hidden="true"><img src="img/mascot-yes.webp" width="560" height="567" loading="lazy" alt=""></div>
   </div>
-  <ul class="destinations" role="list">
-    <li><a href="https://github.com/CodeGovindz/cordin-ai"><b>GitHub repository</b><span>Backend, infrastructure, tests and CI</span></a></li>
-    <li><a href="https://github.com/CodeGovindz/cordin-ai/tree/main/docs"><b>Documentation</b><span>Runbooks, research findings and the plan</span></a></li>
-    <li><a href="https://github.com/CodeGovindz/cordin-ai/blob/main/docs/architecture.md"><b>Architecture</b><span>Design and the decision register</span></a></li>
-    <li><a href="https://github.com/CodeGovindz/cordin-ai/blob/main/LICENSE"><b>License</b><span>Apache License 2.0</span></a></li>
-  </ul>
+  <div class="fireflies" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <img class="ground" src="img/land-night.webp" width="2172" height="724" loading="lazy" alt="">
 </section>
 
 </main>
 
-<footer class="site-foot">
-  <span>© 2026 Cordin AI</span>
-  <a href="https://github.com/CodeGovindz/cordin-ai/blob/main/LICENSE">Apache License 2.0</a>
-  <a href="https://github.com/CodeGovindz/cordin-ai">GitHub</a>
-  <a href="https://www.linkedin.com/in/govind--sharma/">Contact</a>
-  <span class="font-credit">Set in Geist and Geist Mono (SIL Open Font License)</span>
+<footer class="foot">
+  <span>Cordin AI</span>
+  <a href="https://github.com/CodeGovindz/cordin-ai/tree/main/docs">Docs</a>
+  <a href="https://github.com/CodeGovindz/cordin-ai/tree/main/docs/adr">Decisions</a>
+  <a href="https://github.com/CodeGovindz/cordin-ai/blob/main/LICENSE">License</a>
+  <a href="fonts/OFL-Geist.txt">Geist font license</a>
+  <a href="vendor/LICENSE-lenis.txt">Lenis license</a>
 </footer>
 </body>
 </html>
