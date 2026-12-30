@@ -2,20 +2,18 @@
 
 # Cordin AI
 
-**Build, test, approve, publish and roll back AI agents, with tools that act as the person who runs them.**
+**Decide what your AI agents can touch.**
+
+Build, test, approve, publish and roll back AI agents on AWS. Each version can call only the tools you allowed.
 
 [![CI](https://github.com/CodeGovindz/cordin-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/CodeGovindz/cordin-ai/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-API--first-009688?logo=fastapi&logoColor=white)
+![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)
+![Amazon Bedrock AgentCore](https://img.shields.io/badge/agents-Bedrock%20AgentCore-232F3E?logo=amazonwebservices&logoColor=white)
 ![AWS CDK](https://img.shields.io/badge/infra-AWS%20CDK-FF9900?logo=amazonwebservices&logoColor=white)
-![Amazon Bedrock AgentCore](https://img.shields.io/badge/runtime-Bedrock%20AgentCore-232F3E?logo=amazonwebservices&logoColor=white)
-![mypy strict](https://img.shields.io/badge/types-mypy%20strict-2A6DB2)
-![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?logo=ruff&logoColor=black)
-![uv](https://img.shields.io/badge/packaging-uv-DE5FE9)
-![Status](https://img.shields.io/badge/status-v1%20in%20development-yellow)
 
-[Architecture](docs/architecture.md) · [Plan](docs/plan.md) · [Decisions (ADRs)](docs/adr) · [Runbooks](docs/runbooks) · [Research](docs/research)
+[Website](https://cordin.tech) · [API](https://api.cordin.tech) · [Request access](mailto:govindsharma2022btech@jklu.edu.in?subject=Cordin%20access%20request)
 
 </div>
 
@@ -23,178 +21,168 @@
 
 ## What is Cordin AI?
 
-Cordin AI is a multi-tenant platform for teams that want to put AI agents into real work
-safely. A builder describes an agent (instructions, model, limits, tools). The team tests
-it, publishes an immutable version, optionally has it approved by another owner, and can
-roll back to the previous version in seconds. Published agents are called over an API,
-by signed-in members or with scoped API keys.
+Cordin AI is a multi-tenant platform for teams that put AI agents into real work. You
+describe an agent with its instructions, model, limits and tools. Your team tests it,
+publishes a fixed version, approves it if you require that, and can roll it back. Your
+app calls the published agent over an API.
 
-The hard part of agents at work is **access**: which tools an agent may call, and with
-whose credentials. Cordin's answer:
+The hard part of agents at work is access: which tools an agent may call, and with whose
+credentials. Cordin answers both.
 
-- **Shared tools** (a team's own HTTP API with one key) go through a gateway where each
-  agent version is allowed exactly the operations it was published with.
-- **Personal tools** (a member's own GitHub) act as the member who runs the agent, with
-  that member's own account. Members connect accounts on a consent page, and a consent
-  link only ever works for the person it was created for.
+- **Team tools** use a key your team provides. Each agent version may call exactly the
+  operations it was published with.
+- **Personal tools** act as the member who runs the agent, using the account that member
+  connected.
 
-Agents run on [Strands Agents](https://strandsagents.com) and
-[Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/) Harness. The API
-speaks in product terms (agents, versions, deployments, connectors), not in AWS terms.
+## From draft to live
 
-> **Status:** v1 is in active development, API-first. The API is hosted at
-> `https://api.cordin.tech`, where sign-up is by invitation. There is no web UI yet; the API is
-> documented with OpenAPI at `/docs` when the backend runs locally.
+```mermaid
+flowchart LR
+    D["Draft"] --> T["Publish and test"] --> A["Approve"] --> L["Live"]
+    L -- roll back --> P["Previous version"]
+```
 
-## Highlights
+1. **Draft.** Edit instructions, model, limits and tools while the live version keeps
+   serving.
+2. **Test.** Publishing builds an immutable version and runs its test cases. A failing
+   version is held until an owner overrides it with a reason.
+3. **Approve.** With approval on, an owner who did not publish the version signs off,
+   and can try it with its real tools first.
+4. **Go live.** Calls move to the new version. The one before it stays built.
+5. **Roll back.** One request sends calls back. Nothing is rebuilt: in a live test, the
+   previous version answered again 11.6 seconds after the rollback.
 
-| Area | What works today |
+## Features
+
+### Tools
+
+| Tool | What the agent can do |
 |---|---|
-| **Agents** | Draft specs with optimistic concurrency (ETag / `If-Match`), model registry with prices, limits on tokens, iterations and time |
-| **Test chat** | Streaming test runs (Server-Sent Events) against the draft on a local Strands runner |
-| **Conversations and memory** | Private multi-turn conversations that carry on across publishes; opt-in long-term memory per member and agent on AgentCore Memory, which members can see and delete ([findings](docs/research/task-13/findings-13.md)) |
-| **Publishing** | Immutable versions; builds on AgentCore Harness in a durable background worker (about 4 minutes, one harness per deployment); approval by a second owner (optional per workspace) |
-| **Rollback** | A pointer flip: **v1 answered again 11.6 s after rolling back a bad v2** (measured live, [findings](docs/research/task-09/findings-9.md)) |
-| **Invoke** | Members of any role, or API keys (`ck_…`, hashed at rest, scoped to listed agents, expiring) |
-| **Shared-credential connectors** | Upload an OpenAPI 3 document plus an API key; each edit is a new immutable revision; versions pin revisions; SSRF checks on server addresses |
-| **Knowledge connectors** | Upload PDF, DOCX or text files; agents search them through Amazon Bedrock Managed Knowledge Bases, one per connector ([findings](docs/research/task-12/findings-12.md)) |
-| **Web connectors** | An owner lists hosts; agents read their pages through Cordin's own fetch function, which checks every redirect ([findings](docs/research/task-11/findings-11.md)) |
-| **Per-user connectors** | GitHub (read-only) through a token-exchange gateway and a managed consent page; **a consent link opened by another member is refused** ([findings](docs/research/task-10b/findings-10b.md)) |
-| **Tool permissions** | Exact tool selectors per version, plus a Cedar policy per version on the gateway (default deny) |
-| **Evaluation gate** | Test cases run against each new version before it can go live; a failure holds it until an owner overrides with an audited reason. AgentCore Evaluations adds quality scores, and each deployment has one report ([findings](docs/research/task-14/findings-14.md)) |
-| **Drift detection** | Compares what AWS runs with each deployment's manifest; out-of-band changes block publishing |
-| **Run history** | An agent's runs, newest first; for agents that record them, the message, answer and tool calls for 30 days, readable only by the person who ran it ([ADR-0018](docs/adr/0018-run-history.md)) |
-| **Budgets** | Estimated spend per platform, user, workspace and API key; reserve-then-settle; active-run and rate limits |
-| **Audit** | Every governance change is written in the same transaction as the change; owners read the log |
-| **Multi-tenancy** | Workspaces with owner / builder / viewer roles and invites; a cross-tenant security suite covers every `/v1` route |
-| **Hosting** | Serverless on AWS: the API on Lambda behind API Gateway with streaming, a publish worker fed by a queue, separate least-privilege roles, a daily drift check ([ADR-0017](docs/adr/0017-hosting-on-lambda.md), [findings](docs/research/task-15/findings-15.md)) |
+| **Your REST APIs** | Call the operations you pick from an OpenAPI 3 document. Each edit is a new revision, and a version stays on the revision it was published with |
+| **Documents** | Search PDF, Word and text files you upload, using Amazon Bedrock Knowledge Bases |
+| **Web pages** | Read pages on the hosts an owner listed. Every redirect is checked against the list |
+| **GitHub** | Read the running member's profile, public repositories and issues. It cannot change anything |
+
+Owners can block a shared tool at once, for every version that uses it.
+
+### Running agents
+
+- Get one JSON answer or a live stream of events.
+- Call from your app with an API key limited to the agents you list, with an expiry date.
+- Keep multi-turn conversations, private to the member who started them.
+- Turn on long-term memory per agent. Members can read and delete what it remembers.
+- Turn on run history to keep each message, answer and tool call for 30 days. The person
+  who ran the agent can read it, and owners can read runs made with API keys.
+
+### Control
+
+- **Workspaces** with owner, builder and viewer roles, and invites.
+- **Budgets.** Monthly spend limits. A run reserves its highest possible cost first and
+  is refused if that does not fit.
+- **Limits** on tokens, steps and time per run, and on how many runs can start.
+- **Audit log** of governance changes and who made them.
+- **Drift detection.** If what runs in AWS no longer matches what was published,
+  publishing is blocked until it is fixed.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    U["Member (browser)"] -->|session cookie| API["Cordin API<br/>FastAPI · BFF"]
-    K["API client"] -->|API key| API
-    API -->|sign-in| COG["Amazon Cognito"]
-    API -->|records| DB["DynamoDB<br/>single table"]
-    API -->|builds and invokes| H["AgentCore Harness<br/>one per agent"]
-    H -->|agent's own IAM role| GW1["Tool gateway (IAM)<br/>Cedar per version"]
-    H -->|member's exchanged token| GW2["Per-user gateway (JWT)"]
-    GW1 --> API1["Team APIs<br/>shared key"]
-    GW2 --> GH["GitHub<br/>member's own account"]
-    CP["Consent page"] -->|binds consent to the signed-in member| GW2
-    H --> BR["Amazon Bedrock models"]
+    M["Member"] -->|session cookie| API
+    K["Your app"] -->|API key| API
+    API["Cordin API<br/>FastAPI on Lambda<br/>behind API Gateway"]
+    API --> COG["Amazon Cognito"]
+    API --> DB["DynamoDB"]
+    API --> Q["SQS"] --> W["Publish worker<br/>on Lambda"]
+    W -->|builds| H["AgentCore Harness"]
+    API -->|invokes| H
+    H --> BR["Amazon Bedrock"]
+    H -->|agent's IAM role| GW1["Tool gateway<br/>Cedar policy per version"]
+    H -->|member's token| GW2["Personal tool gateway"]
+    GW1 --> T1["REST APIs · documents · web pages"]
+    GW2 --> GH["GitHub"]
+    M -->|connects account| CP["Consent portal"] --> ID["AgentCore Identity"]
+    GW2 -->|gets the member's GitHub token| ID
 ```
 
-- **The browser never holds a token.** The backend is a backend-for-frontend: Cognito
-  tokens stay on the server, and the browser gets an opaque session cookie.
-- **A leaked token does not cross workspaces.** Most agents accept no token at all, only
-  the backend's AWS sign-in; agents with personal tools require a claim naming their
-  workspace. The backend runs under its own role
-  ([ADR-0016](docs/adr/0016-backend-role-and-harness-sign-in.md)).
-- **Each published agent has its own least-privilege IAM role**, created inside a
-  permissions boundary.
-- **Every decision is recorded** with its alternatives, evidence and acceptance test.
-  [ADR-0001](docs/adr) to ADR-0018 cover the stack, versioning, identity, gateways,
-  governance, budgets, API keys, the runner, publishing and hosting.
+## Security
 
-## Security by design
-
-- Users never hold a token an agent's runtime accepts, and the per-user gateway refuses
-  the tokens the backend holds for members: only exchanged tokens reach personal tools
-  ([ADR-0003](docs/adr/0003-identity-and-delegated-access.md)).
-- The runner never sends per-call overrides, so a backend bug cannot widen an agent's
-  tools at run time ([ADR-0004](docs/adr/0004-gateway-topology-and-connectors.md)).
-- Secrets never pass through code, environment variables, the database or logs. Client
-  secrets are copied AWS-to-AWS; OAuth app secrets are entered by the owner with a
-  prompt that does not echo.
-- Infrastructure is checked by [cdk-nag](https://github.com/cdklabs/cdk-nag) on every CI
-  run; an unacknowledged finding fails the build.
-- The AWS account ID never appears in the repository; spike results are redacted.
+- **The browser never holds a token.** Sign-in tokens stay on the server, and the
+  browser gets an opaque session cookie.
+- **Deny by default.** A tool call must be on the version's list and pass its Cedar
+  policy.
+- **Least privilege.** Each published agent has its own IAM role inside a permissions
+  boundary.
+- **Your account stays yours.** A connection belongs to the person who signed in on the
+  consent portal to make it. API keys cannot use personal tools.
+- **Secrets stay out** of code, environment variables, the database and logs. API keys
+  are stored hashed and shown once.
+- **Workspaces are isolated.** Automated tests try to cross from one workspace into
+  another on every API route.
 
 ## Tech stack
 
-| Layer | Choice |
+| Layer | Technology |
 |---|---|
-| API | Python 3.12, FastAPI, Pydantic v2 |
-| Agents | Strands Agents (local runner), Amazon Bedrock AgentCore Harness (published) |
-| Models | Amazon Bedrock (Amazon Nova 2 Lite, Nova Micro) |
-| Identity | Amazon Cognito (Managed Login, Google federation, token exchange) |
-| Tools | AgentCore Gateway (MCP), Cedar policies, AgentCore Identity, Consent Portal |
-| Data | DynamoDB (single table; DynamoDB Local in tests) |
-| Infrastructure | AWS CDK (Python), cdk-nag |
-| Quality | pytest, mypy (strict), Ruff, pre-commit, GitHub Actions |
+| API | Python 3.12, FastAPI, Pydantic |
+| Agents | Amazon Bedrock AgentCore Harness, Strands Agents |
+| Models | Amazon Nova 2 Lite on Amazon Bedrock |
+| Tools | AgentCore Gateway (MCP), AgentCore Identity, Cedar |
+| Identity | Amazon Cognito with Google sign-in |
+| Data | DynamoDB |
+| Hosting | Lambda, API Gateway, SQS |
+| Infrastructure | AWS CDK, cdk-nag |
 
-## Repository layout
+## Using the API
 
-```
-backend/     FastAPI service: domain, repositories, services, runners, API (uv project)
-  spikes/    live AWS experiments behind the findings in docs/research
-  scripts/   local tooling (DynamoDB Local, environment, secret setup)
-infra/       AWS CDK app: auth, agents, tool gateways, per-user tools (uv project)
-docs/        architecture, plan, ADRs, runbooks, research findings
-```
-
-## Getting started
-
-### Prerequisites
-
-- [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for you)
-- Java 17, for DynamoDB Local in the tests
-- For anything that runs agents: an AWS account with Amazon Bedrock model access, and
-  Node.js for the CDK CLI
-
-### Run the tests (no AWS account needed)
+Call a published agent with an API key:
 
 ```bash
-cd backend
-uv sync
-uv run python scripts/dynamodb_local.py install   # once
-uv run pytest                                     # tests that spend AWS money are excluded
+curl https://api.cordin.tech/v1/agents/$AGENT_ID/invoke \
+  -H "Authorization: Bearer $CORDIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Where is order 4417?"}'
 ```
 
-```bash
-cd infra
-uv sync
-uv run pytest                                     # CDK template and security-rule tests
+```json
+{
+  "status": "succeeded",
+  "version": 2,
+  "text": "It left the warehouse this morning.",
+  "cost_micro_usd": 412
+}
 ```
 
-### Run the API locally
-
-```bash
-cd backend
-uv run uvicorn cordin.main:create_app --factory --no-access-log --port 8000
-# open http://localhost:8000/docs
-```
-
-Sign-in, publishing and tools need the AWS stacks. The runbooks walk through each step,
-from [AWS access](docs/runbooks/task-02-aws-access.md) to
-[publishing on AgentCore](docs/runbooks/task-09-publishing-agentcore.md) and
-[connectors](docs/runbooks/task-10-connectors.md).
-
-## API at a glance
+The example response is shortened. Add `-H "Accept: text/event-stream"` to stream the
+answer.
 
 | Area | Endpoints |
 |---|---|
-| Sign-in | `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /v1/me` |
-| Workspaces | `/v1/workspaces`, members, invites, settings, budget, usage, audit |
-| Agents | `/v1/agents` (CRUD), `POST /v1/agents/{id}/test-chat` |
-| Publishing | `/v1/agents/{id}/versions`, `/test-cases`, `/deployments`, `approve`, `reject`, `override`, `report`, `rollback`, `drift` |
-| Running | `POST /v1/agents/{id}/invoke` (JSON or SSE), `GET /v1/agents/{id}/runs`, `GET /v1/runs/{id}`, `/transcript` |
+| Sign-in | `/auth/login`, `/auth/logout`, `/v1/me` |
+| Workspaces | `/v1/workspaces`: members, invites, settings, budget, usage, audit |
+| Agents | `/v1/agents`, `/test-chat` |
+| Publishing | `/v1/agents/{id}`: `/versions`, `/test-cases`, `/deployments`, `/rollback`, `/drift` |
+| Running | `/v1/agents/{id}/invoke`, `/v1/agents/{id}/runs`, `/v1/runs/{id}` |
 | Conversations | `/v1/agents/{id}/conversations`, `/v1/agents/{id}/memory` |
-| Access | `/v1/workspaces/{ws}/api-keys` |
-| Tools | `/v1/workspaces/{ws}/connectors` (revisions, key, documents), `/v1/workspaces/{ws}/catalog` |
+| Tools and keys | `/v1/workspaces/{ws}`: `/connectors`, `/catalog`, `/api-keys` |
 
-## Contributing
+Cordin is used through its API today. Sign-up is by invitation.
 
-This is an early-stage project. Issues with questions, bugs or ideas are welcome.
-Please open an issue before sending a pull request.
+## Run it locally
+
+With [uv](https://docs.astral.sh/uv/) installed:
+
+```bash
+cd backend
+uv sync
+uv run uvicorn cordin.main:create_app --factory --no-access-log --port 8000
+```
+
+API documentation is then at `http://localhost:8000/docs`. Sign-in, publishing and tools
+need an AWS account.
 
 ## License
 
-Cordin AI is licensed under the [Apache License, Version 2.0](LICENSE).
-Copyright 2026 Govind Sharma. See [NOTICE](NOTICE).
-
-## Author
+[Apache License 2.0](LICENSE). Copyright 2026 Govind Sharma. See [NOTICE](NOTICE).
 
 Built by **Govind Sharma** · [LinkedIn](https://www.linkedin.com/in/govind--sharma/) · [GitHub](https://github.com/CodeGovindz)
