@@ -24,6 +24,7 @@ from cordin.api import (
     health,
     lifecycle,
     runs,
+    waitlist,
     workspaces,
 )
 from cordin.api import catalog as catalog_api
@@ -56,6 +57,7 @@ from cordin.integrations.cognito import (
 from cordin.integrations.cognito_admin import CognitoUserDirectory
 from cordin.integrations.dynamodb import create_dynamodb_client
 from cordin.integrations.job_queue import SqsJobRunner
+from cordin.integrations.owner_alerts import Notify, owner_notifier
 from cordin.integrations.reconnect import ReconnectRequests, create_reconnect_requests
 from cordin.integrations.tool_rules import DynamoToolRules
 from cordin.integrations.web_hosts import DynamoWebHosts
@@ -71,6 +73,7 @@ from cordin.repositories.run_texts import RunTextRepository
 from cordin.repositories.runs import RunRepository
 from cordin.repositories.sessions import SessionRepository
 from cordin.repositories.usage import UsageRepository
+from cordin.repositories.waitlist import WaitlistRepository
 from cordin.repositories.workspaces import WorkspaceRepository
 from cordin.runners.base import Runner
 from cordin.runners.harness import HarnessRunner, HarnessTarget
@@ -114,6 +117,7 @@ def create_app(
     reconnect: ReconnectRequests | None = None,
     memory: AgentCoreMemory | None = None,
     scorer: Scorer | None = None,
+    notify_owner: Notify | None = None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings and AWS clients."""
     settings = settings or get_settings()
@@ -233,6 +237,8 @@ def create_app(
         app.state.publishing.runner = app.state.job_runner
     if harness_runners is None and settings.auth_enabled:
         harness_runners = harness_runner_factory(settings)
+    app.state.waitlist = WaitlistRepository(dynamodb, settings.dynamodb_table)
+    app.state.notify_owner = notify_owner or owner_notifier(settings)
     app.state.api_keys = ApiKeyRepository(dynamodb, settings.dynamodb_table, clock=app.state.clock)
     app.state.run_service = RunService(
         app.state.agent_repository,
@@ -278,6 +284,7 @@ def create_app(
     app.include_router(connectors.router)
     app.include_router(catalog_api.router)
     app.include_router(connections.router)
+    app.include_router(waitlist.router)
     return app
 
 

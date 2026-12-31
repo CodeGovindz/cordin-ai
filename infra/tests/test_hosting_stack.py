@@ -84,6 +84,7 @@ def test_the_api_cannot_create_roles_or_harnesses(template: Template) -> None:
         "bedrock-agentcore:StopRuntimeSession",
     }
     assert "dynamodb:Scan" not in own
+    assert statements["TellTheOwner"] == ["sns:Publish"]
 
 
 def test_the_worker_publishes_and_keeps_the_denies(template: Template) -> None:

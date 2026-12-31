@@ -383,6 +383,10 @@ OWN_ACCOUNT_ONLY = {
 }
 
 
+# Routes anyone may call: no sign-in, and nothing tenant-owned in or out.
+PUBLIC = {("POST", "/v1/waitlist")}
+
+
 def test_every_v1_route_is_covered(auth_app: FastAPI) -> None:
     # FastAPI 0.165 nests included routers, so app.routes does not list them flat; the
     # OpenAPI document does. (Hidden routes would escape this check: none is under /v1,
@@ -394,8 +398,8 @@ def test_every_v1_route_is_covered(auth_app: FastAPI) -> None:
         if path.startswith("/v1")
         for method in operations
     }
-    missing = routes - set(ATTACKS) - OWN_ACCOUNT_ONLY
-    stale = (set(ATTACKS) | OWN_ACCOUNT_ONLY) - routes
+    missing = routes - set(ATTACKS) - OWN_ACCOUNT_ONLY - PUBLIC
+    stale = (set(ATTACKS) | OWN_ACCOUNT_ONLY | PUBLIC) - routes
     assert not missing, f"add a cross-tenant case for: {sorted(missing)}"
     assert not stale, f"remove cases for routes that no longer exist: {sorted(stale)}"
 

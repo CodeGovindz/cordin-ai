@@ -23,6 +23,8 @@
 | Routing pointer        | TENANT#<ws>#AGENT#<agent> | POINTER |
 | Agent's AWS resources  | TENANT#<ws>#AGENT#<agent> | HARNESS |
 | Publish worker job     | JOBS                    | JOB#<job_id> |
+| Waitlist entry         | WAITLIST                  | EMAIL#<email> |
+| Waitlist sign-ups a day | WAITLIST#DAYS            | DAY#<yyyy-mm-dd> |
 | API key (by key ID)    | APIKEY#<key_id>         | APIKEY |
 | API key (by workspace) | TENANT#<ws>             | APIKEY#<key_id> |
 | Connector              | TENANT#<ws>             | CONNECTOR#<connector_id> |
@@ -238,6 +240,19 @@ def platform_pk(platform_id: str) -> str:
 
 def usage_sk(month: str) -> str:
     return f"USAGE#{month}"
+
+
+WAITLIST_PK: Final = "WAITLIST"
+WAITLIST_DAYS_PK: Final = "WAITLIST#DAYS"
+WAITLIST_SK_PREFIX: Final = "EMAIL#"
+
+
+def waitlist_sk(email: str) -> str:
+    return f"{WAITLIST_SK_PREFIX}{email}"
+
+
+def waitlist_day_sk(day: str) -> str:
+    return f"DAY#{day}"
 
 
 def rate_sk(epoch_minute: int) -> str:

@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any
 
-import boto3
 from fastapi import FastAPI
 
 from cordin.domain.models import REGISTRY
@@ -60,22 +59,12 @@ def sweep(publishing: PublishingService, lifecycle: LifecycleRepository) -> int:
 
 
 def daily_check(app: FastAPI) -> list[str]:
-    settings = app.state.settings
-    topic = settings.alerts_topic_arn
-    sns = boto3.session.Session(region_name=settings.aws_region).client("sns")
-
-    def notify(subject: str, body: str) -> None:
-        if topic is None:
-            logger.warning("no alerts topic; findings are only logged", extra={"findings": body})
-            return
-        sns.publish(TopicArn=topic, Subject=subject[:100], Message=body)
-
     return DailyCheck(
         app.state.publishing,
         app.state.lifecycle,
         models=[m.model_id for m in REGISTRY],
         model_status=app.state.publishing.builder.model_lifecycle,
-        notify=notify,
+        notify=app.state.notify_owner,
     ).run()
 
 

@@ -268,6 +268,11 @@ class HostingStack(cdk.Stack):
             )
             return made
 
+        # The worker reports drift; the API reports waitlist requests.
+        tell_owner = iam.PolicyStatement(
+            sid="TellTheOwner", actions=["sns:Publish"], resources=[alerts.topic_arn]
+        )
+
         api_function = function(
             "api",
             handler="run.sh",
@@ -282,7 +287,7 @@ class HostingStack(cdk.Stack):
                 "PORT": "8080",
             },
             policies=[role.data_policy, backend.denies],
-            statements=[*invoke_statements(stage), *own_statements()],
+            statements=[*invoke_statements(stage), *own_statements(), tell_owner],
         )
         worker = function(
             "worker",
@@ -292,9 +297,7 @@ class HostingStack(cdk.Stack):
             statements=[
                 # Scan: the daily check reads every workspace's deployments.
                 *own_statements("dynamodb:Scan"),
-                iam.PolicyStatement(
-                    sid="TellTheOwner", actions=["sns:Publish"], resources=[alerts.topic_arn]
-                ),
+                tell_owner,
             ],
         )
         cdk.Validations.of(worker).acknowledge(
