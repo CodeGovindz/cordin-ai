@@ -409,3 +409,24 @@ def test_post_logout_landing_page_exists(api: TestClient) -> None:
 
     assert resp.status_code == 200
     assert resp.json()["sign_in"] == "/auth/login"
+
+
+@pytest.mark.parametrize(
+    ("description", "reason"),
+    [(f"PreSignUp failed with error {NOT_INVITED} (x)", "not_invited"), ("<script>", "failed")],
+)
+def test_the_hosted_app_gets_a_failed_sign_in_back(
+    auth_app: FastAPI, api: TestClient, description: str, reason: str
+) -> None:
+    auth_app.state.settings = auth_app.state.settings.model_copy(
+        update={"sign_in_page_url": "https://app.cordin.tech/login"}
+    )
+    response = api.get(
+        "/auth/callback",
+        params={"error": "invalid_request", "error_description": description},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    # Nothing from the address is repeated back.
+    assert response.headers["location"] == f"https://app.cordin.tech/login?error={reason}"
+    assert "__Host-cordin_session" not in response.headers.get("set-cookie", "")

@@ -173,6 +173,9 @@ class Settings(BaseSettings):
     stream_keepalive_seconds: int | None = Field(default=None, ge=5, le=240)
     # All of a version's test cases must finish within this, so the worker is never cut off.
     evaluation_budget_seconds: int | None = Field(default=None, ge=60, le=1740)
+    # The app's sign-in page. A failed sign-in goes back there; without it the API answers
+    # with its usual error.
+    sign_in_page_url: str | None = Field(default=None, pattern=r"^https://[a-z0-9.-]+/[a-z]+$")
     # Where the daily check writes to the owner. Without it, findings are only logged.
     alerts_topic_arn: str | None = Field(
         default=None, pattern=r"^arn:aws:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]{1,256}$"

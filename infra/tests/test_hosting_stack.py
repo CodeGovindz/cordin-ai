@@ -13,14 +13,14 @@ from app import build_app
 from cordin_infra import hosting_stack
 from cordin_infra.certificate_stack import CertificateStack
 from cordin_infra.hosting_stack import HostingStack
-from tests.package import stand_in_package
+from tests.package import stand_in_package, stand_in_site
 
 BACKEND_CONFIG = Path(__file__).resolve().parents[2] / "backend/src/cordin/core/config.py"
 API, WORKER = "cordin-dev-api", "cordin-dev-worker"
 
 
 def stacks() -> dict[str, Any]:
-    app = build_app({"lambda_package": stand_in_package()})
+    app = build_app({"lambda_package": stand_in_package(), "web_site": stand_in_site()})
     return {child.node.id: child for child in app.node.children}
 
 
@@ -109,7 +109,8 @@ def test_every_setting_named_for_the_functions_exists(template: Template) -> Non
         assert ours, name
         assert not [k for k in ours if k.removeprefix("CORDIN_").lower() not in fields]
         assert variables["CORDIN_ENV"] == "prod"
-        assert variables["CORDIN_AUTH_REDIRECT_URI"] == "https://api.cordin.tech/auth/callback"
+        assert variables["CORDIN_AUTH_REDIRECT_URI"] == "https://app.cordin.tech/auth/callback"
+        assert variables["CORDIN_SIGN_IN_PAGE_URL"] == "https://app.cordin.tech/login"
 
 
 def test_time_limits_fit_inside_each_other(template: Template) -> None:

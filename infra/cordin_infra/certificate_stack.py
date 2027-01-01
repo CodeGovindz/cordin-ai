@@ -16,14 +16,24 @@ from cordin_infra.config import StageConfig
 
 
 class CertificateStack(cdk.Stack):
-    def __init__(self, scope: Construct, cid: str, *, stage: StageConfig, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        scope: Construct,
+        cid: str,
+        *,
+        stage: StageConfig,
+        host: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """A certificate for `host`, or for the API's address without it."""
         super().__init__(scope, cid, **kwargs)
-        if stage.public_host is None:
+        host = host or stage.public_host
+        if host is None:
             raise ValueError("this stage has no public address")
         self.certificate = acm.Certificate(
             self,
             "Certificate",
-            domain_name=stage.public_host,
+            domain_name=host,
             validation=acm.CertificateValidation.from_dns(),
         )
-        cdk.CfnOutput(self, "CertificateFor", value=stage.public_host)
+        cdk.CfnOutput(self, "CertificateFor", value=host)

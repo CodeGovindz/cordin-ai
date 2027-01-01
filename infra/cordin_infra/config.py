@@ -35,15 +35,18 @@ class StageConfig:
     # The hosted API's address (Task 15b). Its DNS records are added by hand at the
     # registrar. None: the stage is not hosted.
     public_host: str | None = None
+    # The browser app's address, served by CloudFront in front of the API. Sign-in happens
+    # there, so the session cookie belongs to it. None: no app.
+    app_host: str | None = None
 
 
 DEV = StageConfig(
     name="dev",
     callback_urls=(
         "http://localhost:8000/auth/callback",
-        "https://api.cordin.tech/auth/callback",
+        "https://app.cordin.tech/auth/callback",
     ),
-    logout_urls=("http://localhost:8000/", "https://api.cordin.tech/"),
+    logout_urls=("http://localhost:8000/", "https://app.cordin.tech/"),
     domain_prefix="cordin-dev-auth",
     protect_user_pool=False,
     google_secret_name="cordin/dev/google-oauth",  # noqa: S106 (a secret's name)
@@ -51,6 +54,7 @@ DEV = StageConfig(
     user_tools_gateway_id="cordin-dev-user-tools-8pfltlpgmk",
     backend_user="cordin-dev",
     public_host="api.cordin.tech",
+    app_host="app.cordin.tech",
 )
 
 STAGES = {s.name: s for s in (DEV,)}

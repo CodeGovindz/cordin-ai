@@ -108,6 +108,8 @@ class HostingStack(cdk.Stack):
         if host is None or role is None:
             raise ValueError("hosting needs a public address and the backend's policies")
         name = f"cordin-{stage.name}"
+        # Where browsers sign in: the app's address, which passes /auth and /v1 on to here.
+        browser = f"https://{stage.app_host or host}"
 
         # ------------------------------------------------------------ storage and messages
         table = dynamodb.Table(
@@ -152,8 +154,8 @@ class HostingStack(cdk.Stack):
             "CORDIN_AUTH_USER_POOL_ID": auth.user_pool.user_pool_id,
             "CORDIN_AUTH_CLIENT_ID": auth.bff_client.user_pool_client_id,
             "CORDIN_AUTH_DOMAIN_URL": auth.domain.base_url(),
-            "CORDIN_AUTH_REDIRECT_URI": f"https://{host}/auth/callback",
-            "CORDIN_AUTH_POST_LOGOUT_URI": f"https://{host}/",
+            "CORDIN_AUTH_REDIRECT_URI": f"{browser}/auth/callback",
+            "CORDIN_AUTH_POST_LOGOUT_URI": f"{browser}/",
             "CORDIN_AUTH_GOOGLE_ENABLED": "true" if stage.google_secret_name else "false",
             "CORDIN_PUBLISH_TARGET": "agentcore",
             "CORDIN_AGENT_BOUNDARY_ARN": agents.boundary.managed_policy_arn,
@@ -183,6 +185,8 @@ class HostingStack(cdk.Stack):
             "CORDIN_STREAM_KEEPALIVE_SECONDS": str(KEEPALIVE_SECONDS),
             "CORDIN_EVALUATION_BUDGET_SECONDS": str(EVALUATION_BUDGET_SECONDS),
         }
+        if stage.app_host is not None:
+            environment["CORDIN_SIGN_IN_PAGE_URL"] = f"{browser}/login"
         if user_tools.github_provider is not None:
             environment["CORDIN_GITHUB_PROVIDER_ARN"] = (
                 user_tools.github_provider.attr_credential_provider_arn

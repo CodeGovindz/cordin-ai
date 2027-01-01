@@ -68,6 +68,22 @@ jobs:
       - name: Tests
         run: uv run pytest
 
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install dependencies (exactly as locked)
+        run: npm ci --no-fund --no-audit
+      - name: Dependency audit
+        run: npm audit --audit-level=low
+      - name: Type check and build
+        run: npm run build
   # Infrastructure code is checked here; nothing is deployed from CI (no AWS credentials).
   infra:
     runs-on: ubuntu-latest
@@ -107,5 +123,9 @@ jobs:
       - name: Build the Lambda package
         working-directory: backend
         run: uv run --no-project --python 3.12 python scripts/build_lambda.py
+      # The app's files, which synthesis packages too.
+      - name: Build the web app
+        working-directory: web
+        run: npm ci --no-fund --no-audit && npm run build
       - name: Synthesize
         run: npx cdk synth --quiet

@@ -22,9 +22,12 @@ from cordin_infra.tool_hook_stack import ToolHookStack
 from cordin_infra.tools_stack import ToolsStack
 from cordin_infra.user_tools_stack import UserToolsStack
 from cordin_infra.web_fetch_stack import WebFetchStack
+from cordin_infra.web_stack import WebStack
 
 # Built by `backend/scripts/build_lambda.py` before `cdk synth`, `diff` or `deploy`.
 LAMBDA_PACKAGE = Path(__file__).resolve().parents[1] / "backend" / "dist" / "lambda.zip"
+# Built by `npm run build` in web/.
+WEB_SITE = Path(__file__).resolve().parents[1] / "web" / "dist"
 
 
 def build_app(context: dict[str, str] | None = None) -> cdk.App:
@@ -80,6 +83,24 @@ def build_app(context: dict[str, str] | None = None) -> cdk.App:
             memory=memory,
             certificate=certificate.certificate,
             package=Path(str(package)) if package else LAMBDA_PACKAGE,
+            env=env,
+        )
+
+    if stage.app_host is not None and stage.public_host is not None:
+        app_certificate = CertificateStack(
+            app,
+            f"cordin-{stage.name}-web-certificate",
+            stage=stage,
+            host=stage.app_host,
+            env=env,
+        )
+        site = app.node.try_get_context("web_site")
+        WebStack(
+            app,
+            f"cordin-{stage.name}-web",
+            stage=stage,
+            certificate=app_certificate.certificate,
+            site=Path(str(site)) if site else WEB_SITE,
             env=env,
         )
 

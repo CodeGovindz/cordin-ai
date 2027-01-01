@@ -73,6 +73,16 @@ def login(
     return response
 
 
+def _sign_in_failed(page: str, failure: LoginFailedError) -> RedirectResponse:
+    """Back to the app's sign-in page. Only one of two fixed words goes in the address."""
+    reason = "not_invited" if NOT_INVITED in failure.message else "failed"
+    response = RedirectResponse(
+        f"{page}?error={reason}", status_code=HTTPStatus.SEE_OTHER, headers=_NO_STORE
+    )
+    _clear_cookie(response, LOGIN_COOKIE)
+    return response
+
+
 @router.get("/auth/callback", status_code=HTTPStatus.SEE_OTHER, responses=_errors)
 def callback(
     request: Request,
@@ -82,6 +92,26 @@ def callback(
     error_description: Annotated[str | None, Query(max_length=2048)] = None,
     login_state: Annotated[str | None, Cookie(alias=LOGIN_COOKIE, max_length=64)] = None,
     session_id: Annotated[str | None, Cookie(alias=SESSION_COOKIE, max_length=64)] = None,
+) -> RedirectResponse:
+    try:
+        return _finish_sign_in(
+            request, code, state, error, error_description, login_state, session_id
+        )
+    except LoginFailedError as failure:
+        page: str | None = request.app.state.settings.sign_in_page_url
+        if page is None:
+            raise
+        return _sign_in_failed(page, failure)
+
+
+def _finish_sign_in(
+    request: Request,
+    code: str | None,
+    state: str | None,
+    error: str | None,
+    error_description: str | None,
+    login_state: str | None,
+    session_id: str | None,
 ) -> RedirectResponse:
     if error is not None or not code or not state:
         # The sign-up trigger's own words, passed on by Cognito (Task 15b F129). Only
