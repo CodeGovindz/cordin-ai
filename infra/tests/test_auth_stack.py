@@ -21,7 +21,7 @@ from cordin_infra.auth_stack import (
 )
 from cordin_infra.config import DEV, REGION
 from cordin_infra.hosting_stack import WEB_ADAPTER_LAYER
-from tests.package import stand_in_package
+from tests.package import stand_in_package, stand_in_site
 
 
 @pytest.fixture(scope="module")
@@ -180,7 +180,7 @@ def test_outputs_never_include_the_client_secret(template: Template) -> None:
 
 
 def test_app_synthesizes_with_no_unacknowledged_security_findings(tmp_path: Path) -> None:
-    app = build_app({"lambda_package": stand_in_package()})
+    app = build_app({"lambda_package": stand_in_package(), "web_site": stand_in_site()})
     assembly = app.synth()
     report = json.loads((Path(assembly.directory) / "validation-report.json").read_text())
     violations = [v for r in report["pluginReports"] for v in r["violations"]]
@@ -189,7 +189,9 @@ def test_app_synthesizes_with_no_unacknowledged_security_findings(tmp_path: Path
 
 def test_template_names_no_aws_account(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CDK_DEFAULT_ACCOUNT", raising=False)
-    assembly = build_app({"lambda_package": stand_in_package()}).synth()
+    assembly = build_app(
+        {"lambda_package": stand_in_package(), "web_site": stand_in_site()}
+    ).synth()
     for path in Path(assembly.directory).glob("*.template.json"):
         # AWS's own account, which publishes the Lambda Web Adapter layer, is not ours.
         text = path.read_text().replace(WEB_ADAPTER_LAYER, "")
