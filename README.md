@@ -13,7 +13,7 @@ Build, test, approve, publish and roll back AI agents on AWS. Each version can c
 ![Amazon Bedrock AgentCore](https://img.shields.io/badge/agents-Bedrock%20AgentCore-232F3E?logo=amazonwebservices&logoColor=white)
 ![AWS CDK](https://img.shields.io/badge/infra-AWS%20CDK-FF9900?logo=amazonwebservices&logoColor=white)
 
-[Website](https://cordin.tech) · [API](https://api.cordin.tech) · [Request access](mailto:govindsharma2022btech@jklu.edu.in?subject=Cordin%20access%20request)
+[Website](https://cordin.tech) · [App](https://app.cordin.tech) · [API](https://api.cordin.tech) · [Request access](https://app.cordin.tech/waitlist)
 
 </div>
 
